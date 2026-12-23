@@ -14,13 +14,20 @@ namespace winrt::DittoFluent::implementation
         hstring PreviewText() const noexcept { return m_previewText; }
         hstring MetaSubtitle() const noexcept { return m_metaSubtitle; }
         hstring RelativeTime() const noexcept { return m_relativeTime; }
+        hstring CopiedDateTime() const noexcept { return m_copiedDateTime; }
+        hstring LastPastedDateTime() const noexcept { return m_lastPastedDateTime; }
+        hstring SourceAppName() const noexcept { return m_sourceAppName; }
+        hstring FormatsSummary() const noexcept { return m_formatsSummary; }
+        hstring SizeLabel() const noexcept { return m_sizeLabel; }
         hstring FormatGlyph() const noexcept { return m_formatGlyph; }
         hstring FormatBadge() const noexcept { return m_formatBadge; }
         hstring ShortcutLabel() const noexcept { return m_shortcutLabel; }
         hstring QuickPasteAlias() const noexcept { return m_quickPasteAlias; }
         hstring MatchSnippet() const noexcept { return m_matchSnippet; }
         hstring DomainBadge() const noexcept { return m_domainBadge; }
+
         hstring TooltipSummary() const noexcept { return m_tooltipSummary; }
+        void TooltipSummary(hstring const& value);
 
         bool IsPinned() const noexcept { return m_isPinned; }
         void IsPinned(bool value);
@@ -31,6 +38,9 @@ namespace winrt::DittoFluent::implementation
         bool IsLink() const noexcept { return m_isLink; }
         bool IsFiles() const noexcept { return m_isFiles; }
         bool IsEphemeral() const noexcept { return m_isEphemeral; }
+
+        int32_t ImageWidth() const noexcept { return m_imageWidth; }
+        int32_t ImageHeight() const noexcept { return m_imageHeight; }
 
         int32_t MaxPreviewLines() const noexcept { return m_maxLines; }
         void MaxPreviewLines(int32_t value);
@@ -57,6 +67,7 @@ namespace winrt::DittoFluent::implementation
         void PropertyChanged(event_token const& token) noexcept;
 
         static hstring FormatRelativeTime(int64_t epochSeconds);
+        static hstring FormatExactDateTime(int64_t epochSeconds);
         static hstring FormatByteSize(int64_t bytes);
 
     private:
@@ -66,6 +77,11 @@ namespace winrt::DittoFluent::implementation
         hstring m_previewText;
         hstring m_metaSubtitle;
         hstring m_relativeTime;
+        hstring m_copiedDateTime;
+        hstring m_lastPastedDateTime;
+        hstring m_sourceAppName;
+        hstring m_formatsSummary;
+        hstring m_sizeLabel;
         hstring m_formatGlyph;
         hstring m_formatBadge;
         hstring m_shortcutLabel;
@@ -82,6 +98,8 @@ namespace winrt::DittoFluent::implementation
         bool m_isFiles = false;
         bool m_isEphemeral = false;
         bool m_hasColor = false;
+        int32_t m_imageWidth = 0;
+        int32_t m_imageHeight = 0;
         int32_t m_maxLines = 2;
         double m_fontSize = 13.0;
 

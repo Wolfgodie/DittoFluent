@@ -90,7 +90,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalDependencies>dwmapi.lib;windowscodecs.lib;shlwapi.lib;psapi.lib;shell32.lib;comdlg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dwmapi.lib;windowscodecs.lib;shlwapi.lib;psapi.lib;shell32.lib;comdlg32.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>app.manifest %(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -165,6 +165,7 @@
     <ClInclude Include="src\Core\Database.h" />
     <ClInclude Include="src\Core\ClipboardMonitor.h" />
     <ClInclude Include="src\Core\TrayAndHotkey.h" />
+    <ClInclude Include="src\Core\UpdateManager.h" />
     <ClInclude Include="src\Core\AppController.h" />
     <ClInclude Include="src\UI\MainWindow.xaml.h">
       <DependentUpon>src\UI\MainWindow.xaml</DependentUpon>
@@ -197,6 +198,7 @@
     <ClCompile Include="src\Core\Database.cpp" />
     <ClCompile Include="src\Core\ClipboardMonitor.cpp" />
     <ClCompile Include="src\Core\TrayAndHotkey.cpp" />
+    <ClCompile Include="src\Core\UpdateManager.cpp" />
     <ClCompile Include="src\Core\AppController.cpp" />
     <ClCompile Include="src\UI\MainWindow.xaml.cpp">
       <DependentUpon>src\UI\MainWindow.xaml</DependentUpon>
@@ -298,7 +300,7 @@
     <Copy SourceFiles="@(_PriOnlyFiles)" DestinationFiles="@(_PriOnlyFiles->'$(_PriStage)%(RecursiveDir)%(Filename)%(Extension)')" />
     <Exec Command='"$(_MakePriExe)" createconfig /cf "$(_PriConfig)" /dq en-US /pv 10.0.0 /o' Condition="Exists('$(_MakePriExe)')" />
     <!-- Strip language split packaging so ONE clean resources.pri is generated without 70+ language .pri files -->
-    <Exec Command='powershell -NoProfile -Command "$c = Get-Content -Raw \"$(_PriConfig)\"; $c = [regex]::Replace($c, \"(?s)&lt;packaging&gt;.*?&lt;/packaging&gt;\", \"\"); Set-Content -Path \"$(_PriConfig)\" -Value $c -Encoding UTF8"' Condition="Exists('$(_PriConfig)')" />
+    <Exec Command='powershell -NoProfile -Command "$p = &apos;$(_PriConfig)&apos;; $c = Get-Content -Raw $p; $c = [regex]::Replace($c, &apos;(?s)&lt;packaging&gt;.*?&lt;/packaging&gt;&apos;, &apos;&apos;); Set-Content -Path $p -Value $c -Encoding UTF8"' Condition="Exists('$(_PriConfig)')" />
     <Exec Command='"$(_MakePriExe)" new /pr "$(_PriStage)." /cf "$(_PriConfig)" /of "$(OutDir)resources.pri" /o' Condition="Exists('$(_MakePriExe)')" />
   </Target>
 

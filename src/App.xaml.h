@@ -16,13 +16,14 @@ namespace winrt::DittoFluent::implementation
 
         void ToggleMainWindow();
         void ShowTrayFlyout(POINT pt);
-        void OpenSettingsWindow();
+        void OpenSettingsWindow(hstring const& sectionTag = L"");
         void RequestQuit();
 
     private:
         winrt::DittoFluent::MainWindow m_mainWindow{ nullptr };
         winrt::DittoFluent::SettingsWindow m_settingsWindow{ nullptr };
         winrt::DittoFluent::TrayFlyoutWindow m_trayFlyout{ nullptr };
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_startupUpdateTimer{ nullptr };
         HANDLE m_singleInstanceMutex = nullptr;
         bool m_isDuplicateInstance = false;
     };

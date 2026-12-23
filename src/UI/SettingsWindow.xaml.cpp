@@ -3,12 +3,12 @@
 #include "SettingsWindow.g.cpp"
 
 #include "Core/AppController.h"
+#include "Models/ClipItemViewModel.h"
 
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <iomanip>
 #include <sstream>
-#include <thread>
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml;
@@ -17,6 +17,50 @@ using namespace winrt::Microsoft::UI::Xaml::Media;
 
 namespace winrt::DittoFluent::implementation
 {
+    namespace
+    {
+        int SegmentsToComboIndex(int segs)
+        {
+            if (segs <= 4) return 0;
+            if (segs <= 8) return 1;
+            if (segs <= 12) return 2;
+            return 3;
+        }
+
+        int ComboIndexToSegments(int idx)
+        {
+            switch (idx)
+            {
+            case 0: return 4;
+            case 1: return 8;
+            case 2: return 12;
+            default: return 16;
+            }
+        }
+
+        std::wstring FormatBytesPretty(int64_t bytes)
+        {
+            std::wostringstream oss;
+            if (bytes < 1024)
+                oss << bytes << L" B";
+            else if (bytes < 1024 * 1024)
+                oss << std::fixed << std::setprecision(1) << (bytes / 1024.0) << L" KB";
+            else
+                oss << std::fixed << std::setprecision(2) << (bytes / (1024.0 * 1024.0)) << L" MB";
+            return oss.str();
+        }
+
+        std::wstring FormatEtaPretty(double secs)
+        {
+            if (secs <= 0.0 || secs > 86400.0) return L"";
+            int s = static_cast<int>(secs + 0.5);
+            if (s < 60) return std::to_wstring(s) + L"s";
+            int m = s / 60;
+            int r = s % 60;
+            return std::to_wstring(m) + L"m " + std::to_wstring(r) + L"s";
+        }
+    }
+
     SettingsWindow::SettingsWindow()
     {
         InitializeComponent();
@@ -30,16 +74,57 @@ namespace winrt::DittoFluent::implementation
         ExtendsContentIntoTitleBar(true);
         SetTitleBar(SettingsTitleBar());
 
-        AppWindow().Resize({ 880, 620 });
+        AppWindow().Resize({ 920, 660 });
         if (m_hwnd)
         {
             DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_ROUND;
             DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
+
+            wchar_t exePath[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            std::wstring p(exePath);
+            auto pos = p.find_last_of(L"\\/");
+            if (pos != std::wstring::npos)
+            {
+                m_installDir = p.substr(0, pos);
+                auto ico = m_installDir + L"\\Assets\\app.ico";
+                if (GetFileAttributesW(ico.c_str()) != INVALID_FILE_ATTRIBUTES)
+                    AppWindow().SetIcon(ico);
+            }
         }
 
+        // Hook live multi-segment download progress updates onto our UI thread
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ::DittoFluent::Core::AppController::Instance().Updater().onProgressChanged =
+            [weakWin, dispatcher](const ::DittoFluent::Core::UpdateProgress& prog) {
+                dispatcher.TryEnqueue([weakWin, prog]() {
+                    if (auto self = weakWin.get())
+                        self->ApplyUpdateProgressUi(prog);
+                });
+            };
+
+        Closed([](auto&&, auto&&) {
+            ::DittoFluent::Core::AppController::Instance().Updater().onProgressChanged = nullptr;
+        });
+
         LoadFromSettings();
+        PopulateAboutSection();
         ApplyAppearance();
         RefreshMetrics();
+        RefreshUpdateUiFromState();
+    }
+
+    void SettingsWindow::SelectSection(hstring const& tag)
+    {
+        if (!SettingsNav()) return;
+        if (tag == L"general") SettingsNav().SelectedItem(NavGeneral());
+        else if (tag == L"shortcuts") SettingsNav().SelectedItem(NavShortcuts());
+        else if (tag == L"appearance") SettingsNav().SelectedItem(NavAppearance());
+        else if (tag == L"performance") SettingsNav().SelectedItem(NavPerformance());
+        else if (tag == L"privacy") SettingsNav().SelectedItem(NavPrivacy());
+        else if (tag == L"data") SettingsNav().SelectedItem(NavData());
+        else if (tag == L"about") SettingsNav().SelectedItem(NavAbout());
     }
 
     void SettingsWindow::ApplyAppearance()
@@ -83,9 +168,26 @@ namespace winrt::DittoFluent::implementation
             if (vk == 0) return L"Disabled";
             return hstring(::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(m, vk));
         };
-        RecordOpenHotkeyBtn().Content(box_value(m_recordingTarget == L"open" ? L"Press keys…" : fmt(s.hotkeyModifiers, s.hotkeyVk)));
-        RecordPlainHotkeyBtn().Content(box_value(m_recordingTarget == L"plain" ? L"Press keys…" : fmt(s.plainPasteModifiers, s.plainPasteVk)));
-        RecordQueueHotkeyBtn().Content(box_value(m_recordingTarget == L"queue" ? L"Press keys…" : fmt(s.queuePasteModifiers, s.queuePasteVk)));
+        auto setBtn = [&](Button const& btn, const wchar_t* tag, uint32_t m, uint32_t vk) {
+            if (!btn) return;
+            btn.Content(box_value(m_recordingTarget == tag ? L"Press keys…" : fmt(m, vk)));
+        };
+
+        setBtn(RecordOpenHotkeyBtn(), L"open", s.hotkeyModifiers, s.hotkeyVk);
+        setBtn(RecordPlainHotkeyBtn(), L"plain", s.plainPasteModifiers, s.plainPasteVk);
+        setBtn(RecordQueueHotkeyBtn(), L"queue", s.queuePasteModifiers, s.queuePasteVk);
+
+        setBtn(RecordKbPasteBtn(), L"kb_paste", s.kbPaste.mods, s.kbPaste.vk);
+        setBtn(RecordKbPastePlainBtn(), L"kb_paste_plain", s.kbPastePlain.mods, s.kbPastePlain.vk);
+        setBtn(RecordKbPreviewBtn(), L"kb_preview", s.kbTogglePreview.mods, s.kbTogglePreview.vk);
+        setBtn(RecordKbPinBtn(), L"kb_pin", s.kbTogglePin.mods, s.kbTogglePin.vk);
+        setBtn(RecordKbEditBtn(), L"kb_edit", s.kbEditClip.mods, s.kbEditClip.vk);
+        setBtn(RecordKbDeleteBtn(), L"kb_delete", s.kbDeleteClip.mods, s.kbDeleteClip.vk);
+        setBtn(RecordKbSearchBtn(), L"kb_search", s.kbFocusSearch.mods, s.kbFocusSearch.vk);
+        setBtn(RecordKbSettingsBtn(), L"kb_settings", s.kbOpenSettings.mods, s.kbOpenSettings.vk);
+        setBtn(RecordKbQueueBtn(), L"kb_queue", s.kbAddToQueue.mods, s.kbAddToQueue.vk);
+        setBtn(RecordKbOcrBtn(), L"kb_ocr", s.kbOcrImage.mods, s.kbOcrImage.vk);
+        setBtn(RecordKbGroupBtn(), L"kb_group", s.kbNewGroup.mods, s.kbNewGroup.vk);
     }
 
     void SettingsWindow::LoadFromSettings()
@@ -99,6 +201,10 @@ namespace winrt::DittoFluent::implementation
         AutoPasteSwitch().IsOn(s.autoPasteOnSelect);
         HideOnDeactivateSwitch().IsOn(s.hideOnDeactivate);
         StartupSwitch().IsOn(s.launchAtStartup);
+
+        LeftClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.leftClickAction), 0, 8));
+        DoubleClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.doubleClickAction), 0, 8));
+        MiddleClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.middleClickAction), 0, 8));
 
         ThemeModeCombo().SelectedIndex(static_cast<int>(s.themeMode));
         BackdropModeCombo().SelectedIndex(static_cast<int>(s.backdropMode));
@@ -120,16 +226,22 @@ namespace winrt::DittoFluent::implementation
         ExcludedAppsBox().Text(hstring(s.excludedApps));
         DittoPathBox().Text(hstring(s.dittoSourceDbPath));
 
+        UpdateFrequencyCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.updateFrequency), 0, 5));
+        DownloadSegmentsCombo().SelectedIndex(SegmentsToComboIndex(s.downloadSegments));
+
         m_loading = false;
     }
 
     void SettingsWindow::SaveFromControls()
     {
-        if (m_loading || !RecordOpenHotkeyBtn() || !FontSizeValueText() || !DittoPathBox() || !AutoExpireSecretsSwitch()) return;
+        if (m_loading || !RecordOpenHotkeyBtn() || !FontSizeValueText() || !DittoPathBox() ||
+            !AutoExpireSecretsSwitch() || !LeftClickActionCombo() || !UpdateFrequencyCombo() || !DownloadSegmentsCombo())
+            return;
+
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
         auto& s = ctrl.Settings();
 
-        s.positionMode = static_cast<::DittoFluent::Core::PopupPositionMode>((std::max)(0, PositionModeCombo().SelectedIndex()));
+        s.positionMode = static_cast<::DittoFluent::Core::PopupPositionMode>(std::max<int>(0, PositionModeCombo().SelectedIndex()));
         s.autoPasteOnSelect = AutoPasteSwitch().IsOn();
         s.hideOnDeactivate = HideOnDeactivateSwitch().IsOn();
 
@@ -140,8 +252,12 @@ namespace winrt::DittoFluent::implementation
             ctrl.SettingsMgr().ApplyStartupRegistration(wantStartup);
         }
 
-        s.themeMode = static_cast<::DittoFluent::Core::AppThemeMode>((std::max)(0, ThemeModeCombo().SelectedIndex()));
-        s.backdropMode = static_cast<::DittoFluent::Core::BackdropMode>((std::max)(0, BackdropModeCombo().SelectedIndex()));
+        s.leftClickAction = static_cast<::DittoFluent::Core::MouseClickAction>(std::clamp<int>(LeftClickActionCombo().SelectedIndex(), 0, 8));
+        s.doubleClickAction = static_cast<::DittoFluent::Core::MouseClickAction>(std::clamp<int>(DoubleClickActionCombo().SelectedIndex(), 0, 8));
+        s.middleClickAction = static_cast<::DittoFluent::Core::MouseClickAction>(std::clamp<int>(MiddleClickActionCombo().SelectedIndex(), 0, 8));
+
+        s.themeMode = static_cast<::DittoFluent::Core::AppThemeMode>(std::max<int>(0, ThemeModeCombo().SelectedIndex()));
+        s.backdropMode = static_cast<::DittoFluent::Core::BackdropMode>(std::max<int>(0, BackdropModeCombo().SelectedIndex()));
         s.fontSize = static_cast<int>(FontSizeSlider().Value());
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
 
@@ -165,6 +281,9 @@ namespace winrt::DittoFluent::implementation
         s.excludedApps = ExcludedAppsBox().Text().c_str();
         s.dittoSourceDbPath = DittoPathBox().Text().c_str();
 
+        s.updateFrequency = static_cast<::DittoFluent::Core::UpdateCheckFrequency>(std::clamp<int>(UpdateFrequencyCombo().SelectedIndex(), 0, 5));
+        s.downloadSegments = ComboIndexToSegments(DownloadSegmentsCombo().SelectedIndex());
+
         ctrl.NotifySettingsChanged();
     }
 
@@ -185,9 +304,22 @@ namespace winrt::DittoFluent::implementation
             auto tag = std::wstring(unbox_value_or<hstring>(btn.Tag(), L"open").c_str());
             auto& ctrl = ::DittoFluent::Core::AppController::Instance();
             auto& s = ctrl.Settings();
+
             if (tag == L"open") { s.hotkeyModifiers = 0; s.hotkeyVk = 0; ctrl.Tray().UpdateHotkey(0, 0); OpenHotkeyStatusText().Text(L"Disabled"); }
             else if (tag == L"plain") { s.plainPasteModifiers = 0; s.plainPasteVk = 0; ctrl.Tray().UpdatePlainPasteHotkey(0, 0); PlainHotkeyStatusText().Text(L"Disabled"); }
             else if (tag == L"queue") { s.queuePasteModifiers = 0; s.queuePasteVk = 0; ctrl.Tray().UpdateQueuePasteHotkey(0, 0); QueueHotkeyStatusText().Text(L"Disabled"); }
+            else if (tag == L"kb_paste") s.kbPaste = { 0, 0 };
+            else if (tag == L"kb_paste_plain") s.kbPastePlain = { 0, 0 };
+            else if (tag == L"kb_preview") s.kbTogglePreview = { 0, 0 };
+            else if (tag == L"kb_pin") s.kbTogglePin = { 0, 0 };
+            else if (tag == L"kb_edit") s.kbEditClip = { 0, 0 };
+            else if (tag == L"kb_delete") s.kbDeleteClip = { 0, 0 };
+            else if (tag == L"kb_search") s.kbFocusSearch = { 0, 0 };
+            else if (tag == L"kb_settings") s.kbOpenSettings = { 0, 0 };
+            else if (tag == L"kb_queue") s.kbAddToQueue = { 0, 0 };
+            else if (tag == L"kb_ocr") s.kbOcrImage = { 0, 0 };
+            else if (tag == L"kb_group") s.kbNewGroup = { 0, 0 };
+
             m_recordingTarget.clear();
             RefreshHotkeyButtons();
             ctrl.NotifySettingsChanged();
@@ -222,39 +354,357 @@ namespace winrt::DittoFluent::implementation
         if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
         if ((GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) mods |= MOD_WIN;
 
-        // Require at least one modifier unless it's a Function key F1-F12
-        if (mods == 0 && !(vk >= VK_F1 && vk <= VK_F12))
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto& s = ctrl.Settings();
+
+        bool isGlobal = (m_recordingTarget == L"open" || m_recordingTarget == L"plain" || m_recordingTarget == L"queue");
+        if (isGlobal)
         {
+            // Global hotkeys require at least one modifier unless F1-F12
+            if (mods == 0 && !(vk >= VK_F1 && vk <= VK_F12))
+            {
+                e.Handled(true);
+                return;
+            }
+
+            bool ok = false;
+            if (m_recordingTarget == L"open")
+            {
+                ok = ctrl.Tray().UpdateHotkey(mods, vk);
+                if (ok) { s.hotkeyModifiers = mods; s.hotkeyVk = vk; }
+                OpenHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use by another app or Windows");
+            }
+            else if (m_recordingTarget == L"plain")
+            {
+                ok = ctrl.Tray().UpdatePlainPasteHotkey(mods, vk);
+                if (ok) { s.plainPasteModifiers = mods; s.plainPasteVk = vk; }
+                PlainHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use");
+            }
+            else if (m_recordingTarget == L"queue")
+            {
+                ok = ctrl.Tray().UpdateQueuePasteHotkey(mods, vk);
+                if (ok) { s.queuePasteModifiers = mods; s.queuePasteVk = vk; }
+                QueueHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use");
+            }
+
+            m_recordingTarget.clear();
+            RefreshHotkeyButtons();
+            if (ok) ctrl.NotifySettingsChanged();
             e.Handled(true);
             return;
         }
 
-        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        auto& s = ctrl.Settings();
-        bool ok = false;
-        if (m_recordingTarget == L"open")
-        {
-            ok = ctrl.Tray().UpdateHotkey(mods, vk);
-            if (ok) { s.hotkeyModifiers = mods; s.hotkeyVk = vk; }
-            OpenHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use by another app or Windows");
-        }
-        else if (m_recordingTarget == L"plain")
-        {
-            ok = ctrl.Tray().UpdatePlainPasteHotkey(mods, vk);
-            if (ok) { s.plainPasteModifiers = mods; s.plainPasteVk = vk; }
-            PlainHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use");
-        }
-        else if (m_recordingTarget == L"queue")
-        {
-            ok = ctrl.Tray().UpdateQueuePasteHotkey(mods, vk);
-            if (ok) { s.queuePasteModifiers = mods; s.queuePasteVk = vk; }
-            QueueHotkeyStatusText().Text(ok ? L"Registered successfully" : L"Conflict — shortcut already in use");
-        }
+        // In-app keyboard shortcuts allow single keys (Enter, Space, Delete, F1..F12) OR any modifier combo
+        ::DittoFluent::Core::KeyBinding kb{ mods, vk };
+        if (m_recordingTarget == L"kb_paste") s.kbPaste = kb;
+        else if (m_recordingTarget == L"kb_paste_plain") s.kbPastePlain = kb;
+        else if (m_recordingTarget == L"kb_preview") s.kbTogglePreview = kb;
+        else if (m_recordingTarget == L"kb_pin") s.kbTogglePin = kb;
+        else if (m_recordingTarget == L"kb_edit") s.kbEditClip = kb;
+        else if (m_recordingTarget == L"kb_delete") s.kbDeleteClip = kb;
+        else if (m_recordingTarget == L"kb_search") s.kbFocusSearch = kb;
+        else if (m_recordingTarget == L"kb_settings") s.kbOpenSettings = kb;
+        else if (m_recordingTarget == L"kb_queue") s.kbAddToQueue = kb;
+        else if (m_recordingTarget == L"kb_ocr") s.kbOcrImage = kb;
+        else if (m_recordingTarget == L"kb_group") s.kbNewGroup = kb;
 
         m_recordingTarget.clear();
         RefreshHotkeyButtons();
-        if (ok) ctrl.NotifySettingsChanged();
+        ctrl.NotifySettingsChanged();
         e.Handled(true);
+    }
+
+    void SettingsWindow::ResetShortcutsButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        ctrl.SettingsMgr().ResetShortcutsToDefaults();
+        const auto& s = ctrl.Settings();
+        ctrl.Tray().UpdateHotkey(s.hotkeyModifiers, s.hotkeyVk);
+        ctrl.Tray().UpdatePlainPasteHotkey(s.plainPasteModifiers, s.plainPasteVk);
+        ctrl.Tray().UpdateQueuePasteHotkey(s.queuePasteModifiers, s.queuePasteVk);
+        m_recordingTarget.clear();
+        LoadFromSettings();
+        OpenHotkeyStatusText().Text(L"Restored to default");
+        PlainHotkeyStatusText().Text(L"Restored to default");
+        QueueHotkeyStatusText().Text(L"Restored to default");
+        ctrl.NotifySettingsChanged();
+    }
+
+    void SettingsWindow::PopulateAboutSection()
+    {
+        if (!AboutVersionBadgeText()) return;
+        AboutVersionBadgeText().Text(hstring(std::wstring(L"v") + ::DittoFluent::Core::kAppVersion));
+        AboutPublisherText().Text(::DittoFluent::Core::kAppPublisher);
+        AboutVersionDetailText().Text(hstring(std::wstring(::DittoFluent::Core::kAppVersion) + L" (x64 · Native C++20 / C++/WinRT)"));
+        AboutLicenseText().Text(::DittoFluent::Core::kAppLicense);
+        AboutInstallPathText().Text(hstring(m_installDir.empty() ? L"Unknown" : m_installDir));
+        AboutDataPathText().Text(hstring(::DittoFluent::Core::AppController::Instance().SettingsMgr().DataDirectory()));
+
+        bool writable = !m_installDir.empty() && ::DittoFluent::Core::UpdateManager::IsDirectoryWritable(m_installDir);
+        if (writable)
+        {
+            UpdateElevationHintText().Text(
+                L"Seamless install: Installed in a user-writable folder, so updates install and restart automatically with zero UAC prompts.");
+        }
+        else
+        {
+            UpdateElevationHintText().Text(
+                L"Protected install folder detected: Installing an update will request Windows administrator approval before restarting automatically.");
+        }
+    }
+
+    void SettingsWindow::RefreshUpdateUiFromState()
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        int64_t lastCheck = ctrl.Settings().lastUpdateCheckEpoch;
+        if (lastCheck > 0)
+        {
+            LastUpdateCheckText().Text(L"Last checked: " + ClipItemViewModel::FormatExactDateTime(lastCheck));
+        }
+        else
+        {
+            LastUpdateCheckText().Text(L"Last checked: Never");
+        }
+
+        auto info = ctrl.Updater().GetLastReleaseInfo();
+        if (info.checkSucceeded)
+            ApplyReleaseInfoUi(info);
+
+        auto prog = ctrl.Updater().GetProgress();
+        if (prog.state != ::DittoFluent::Core::UpdateDownloadState::Idle)
+            ApplyUpdateProgressUi(prog);
+    }
+
+    void SettingsWindow::ApplyReleaseInfoUi(const ::DittoFluent::Core::UpdateReleaseInfo& info)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        int64_t lastCheck = ctrl.Settings().lastUpdateCheckEpoch;
+        if (lastCheck > 0)
+            LastUpdateCheckText().Text(L"Last checked: " + ClipItemViewModel::FormatExactDateTime(lastCheck));
+
+        if (!info.checkSucceeded)
+        {
+            UpdateReleasePanel().Visibility(Visibility::Collapsed);
+            UpdateStatusInfoBar().Severity(InfoBarSeverity::Error);
+            UpdateStatusInfoBar().Title(L"Update check failed");
+            UpdateStatusInfoBar().Message(hstring(info.errorMessage.empty() ? L"Could not reach GitHub Releases." : info.errorMessage));
+            UpdateStatusInfoBar().IsOpen(true);
+            return;
+        }
+
+        if (!info.updateAvailable)
+        {
+            UpdateReleasePanel().Visibility(Visibility::Collapsed);
+            UpdateStatusInfoBar().Severity(InfoBarSeverity::Success);
+            UpdateStatusInfoBar().Title(L"You're up to date");
+            UpdateStatusInfoBar().Message(hstring(L"DittoFluent v" + std::wstring(::DittoFluent::Core::kAppVersion) + L" is the latest release (latest on GitHub: v" + info.latestVersion + L")."));
+            UpdateStatusInfoBar().IsOpen(true);
+            return;
+        }
+
+        UpdateStatusInfoBar().Severity(InfoBarSeverity::Informational);
+        UpdateStatusInfoBar().Title(hstring(L"New version available: v" + info.latestVersion));
+        UpdateStatusInfoBar().Message(L"Click Download Update to fetch the release using multi-segment acceleration.");
+        UpdateStatusInfoBar().IsOpen(true);
+
+        UpdateReleaseTitleText().Text(hstring(info.releaseTitle.empty() ? (L"DittoFluent v" + info.latestVersion) : info.releaseTitle));
+        std::wstring meta = info.assetName;
+        if (info.assetSizeBytes > 0) meta += L" · " + FormatBytesPretty(info.assetSizeBytes);
+        UpdateReleaseMetaText().Text(hstring(meta));
+        UpdateReleaseNotesText().Text(hstring(info.releaseNotes.empty() ? L"See GitHub Releases for full changelog." : info.releaseNotes));
+        UpdateReleasePanel().Visibility(Visibility::Visible);
+    }
+
+    void SettingsWindow::ApplyUpdateProgressUi(const ::DittoFluent::Core::UpdateProgress& prog)
+    {
+        using S = ::DittoFluent::Core::UpdateDownloadState;
+
+        if (prog.state == S::Checking)
+        {
+            CheckUpdatesButton().IsEnabled(false);
+            CheckUpdatesButton().Content(box_value(L"Checking…"));
+            return;
+        }
+        CheckUpdatesButton().IsEnabled(true);
+        CheckUpdatesButton().Content(box_value(L"Check for Updates"));
+
+        if (prog.state == S::Idle || prog.state == S::UpToDate || prog.state == S::UpdateAvailable)
+        {
+            UpdateDownloadPanel().Visibility(Visibility::Collapsed);
+            return;
+        }
+
+        if (prog.state == S::Cancelled)
+        {
+            UpdateDownloadPanel().Visibility(Visibility::Collapsed);
+            DownloadUpdateButton().IsEnabled(true);
+            UpdateStatusInfoBar().Severity(InfoBarSeverity::Warning);
+            UpdateStatusInfoBar().Title(L"Download cancelled");
+            UpdateStatusInfoBar().Message(L"Partial update files have been removed.");
+            UpdateStatusInfoBar().IsOpen(true);
+            return;
+        }
+
+        if (prog.state == S::Error)
+        {
+            UpdateDownloadPanel().Visibility(Visibility::Visible);
+            UpdateProgressStatusText().Text(hstring(prog.statusText.empty() ? L"Download error" : prog.statusText));
+            PauseResumeDownloadButton().Content(box_value(L"Resume"));
+            PauseResumeDownloadButton().Visibility(Visibility::Visible);
+            CancelDownloadButton().Visibility(Visibility::Visible);
+            InstallUpdateButton().Visibility(Visibility::Collapsed);
+            DownloadUpdateButton().IsEnabled(true);
+            return;
+        }
+
+        UpdateDownloadPanel().Visibility(Visibility::Visible);
+        UpdateProgressStatusText().Text(hstring(prog.statusText));
+
+        double pct = 0.0;
+        if (prog.totalBytes > 0)
+            pct = std::clamp<double>((static_cast<double>(prog.downloadedBytes) * 100.0) / static_cast<double>(prog.totalBytes), 0.0, 100.0);
+        UpdateProgressBar().IsIndeterminate(prog.totalBytes <= 0 && prog.state == S::Downloading);
+        UpdateProgressBar().Value(pct);
+
+        std::wostringstream pctTxt;
+        pctTxt << std::fixed << std::setprecision(1) << pct << L"%";
+        UpdateProgressPercentText().Text(hstring(pctTxt.str()));
+
+        std::wostringstream det;
+        det << FormatBytesPretty(prog.downloadedBytes);
+        if (prog.totalBytes > 0) det << L" / " << FormatBytesPretty(prog.totalBytes);
+        if (prog.state == S::Downloading && prog.speedBytesPerSec > 1024.0)
+        {
+            det << L" · " << FormatBytesPretty(static_cast<int64_t>(prog.speedBytesPerSec)) << L"/s";
+            if (prog.activeSegments > 0) det << L" · " << prog.activeSegments << L" streams";
+            auto eta = FormatEtaPretty(prog.etaSeconds);
+            if (!eta.empty()) det << L" · ETA " << eta;
+        }
+        UpdateProgressDetailsText().Text(hstring(det.str()));
+
+        if (prog.state == S::Downloading)
+        {
+            DownloadUpdateButton().IsEnabled(false);
+            PauseResumeDownloadButton().Content(box_value(L"Pause"));
+            PauseResumeDownloadButton().Visibility(Visibility::Visible);
+            CancelDownloadButton().Visibility(Visibility::Visible);
+            InstallUpdateButton().Visibility(Visibility::Collapsed);
+        }
+        else if (prog.state == S::Paused)
+        {
+            DownloadUpdateButton().IsEnabled(false);
+            PauseResumeDownloadButton().Content(box_value(L"Resume"));
+            PauseResumeDownloadButton().Visibility(Visibility::Visible);
+            CancelDownloadButton().Visibility(Visibility::Visible);
+            InstallUpdateButton().Visibility(Visibility::Collapsed);
+        }
+        else if (prog.state == S::ReadyToInstall)
+        {
+            DownloadUpdateButton().IsEnabled(false);
+            PauseResumeDownloadButton().Visibility(Visibility::Collapsed);
+            CancelDownloadButton().Visibility(Visibility::Visible);
+            InstallUpdateButton().Visibility(Visibility::Visible);
+            UpdateStatusInfoBar().Severity(InfoBarSeverity::Success);
+            UpdateStatusInfoBar().Title(L"Update ready to install");
+            UpdateStatusInfoBar().Message(L"Click Install & Restart Now to apply the update seamlessly.");
+            UpdateStatusInfoBar().IsOpen(true);
+        }
+        else if (prog.state == S::Installing)
+        {
+            PauseResumeDownloadButton().Visibility(Visibility::Collapsed);
+            CancelDownloadButton().Visibility(Visibility::Collapsed);
+            InstallUpdateButton().IsEnabled(false);
+            InstallUpdateButton().Content(box_value(L"Restarting…"));
+        }
+    }
+
+    void SettingsWindow::OpenRepoButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ShellExecuteW(nullptr, L"open", ::DittoFluent::Core::kAppRepoUrl, nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SettingsWindow::OpenReleasesButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        std::wstring url = std::wstring(::DittoFluent::Core::kAppRepoUrl) + L"/releases";
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SettingsWindow::OpenIssuesButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        std::wstring url = std::wstring(::DittoFluent::Core::kAppRepoUrl) + L"/issues";
+        ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SettingsWindow::OpenInstallFolderButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_installDir.empty())
+            ShellExecuteW(nullptr, L"open", m_installDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SettingsWindow::CheckUpdatesButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        CheckUpdatesButton().IsEnabled(false);
+        CheckUpdatesButton().Content(box_value(L"Checking…"));
+        UpdateStatusInfoBar().IsOpen(false);
+
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ::DittoFluent::Core::AppController::Instance().TriggerManualUpdateCheck(
+            [weakWin, dispatcher](::DittoFluent::Core::UpdateReleaseInfo info) {
+                dispatcher.TryEnqueue([weakWin, info]() {
+                    if (auto self = weakWin.get())
+                    {
+                        self->CheckUpdatesButton().IsEnabled(true);
+                        self->CheckUpdatesButton().Content(box_value(L"Check for Updates"));
+                        self->ApplyReleaseInfoUi(info);
+                    }
+                });
+            });
+    }
+
+    void SettingsWindow::DownloadUpdateButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto info = ctrl.Updater().GetLastReleaseInfo();
+        if (info.assetDownloadUrl.empty()) return;
+        DownloadUpdateButton().IsEnabled(false);
+        ctrl.Updater().StartDownload(info, ctrl.Settings().downloadSegments);
+    }
+
+    void SettingsWindow::PauseResumeDownloadButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& upd = ::DittoFluent::Core::AppController::Instance().Updater();
+        auto st = upd.GetProgress().state;
+        if (st == ::DittoFluent::Core::UpdateDownloadState::Downloading)
+        {
+            upd.PauseDownload();
+        }
+        else if (st == ::DittoFluent::Core::UpdateDownloadState::Paused || st == ::DittoFluent::Core::UpdateDownloadState::Error)
+        {
+            upd.ResumeDownload();
+        }
+    }
+
+    void SettingsWindow::CancelDownloadButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ::DittoFluent::Core::AppController::Instance().Updater().CancelDownload();
+    }
+
+    void SettingsWindow::InstallUpdateButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        std::wstring err;
+        if (ctrl.Updater().LaunchInstallerAndPrepareQuit(err))
+        {
+            if (ctrl.onRequestQuit) ctrl.onRequestQuit();
+        }
+        else
+        {
+            UpdateStatusInfoBar().Severity(InfoBarSeverity::Error);
+            UpdateStatusInfoBar().Title(L"Install could not start");
+            UpdateStatusInfoBar().Message(hstring(err.empty() ? L"Failed to launch updater script." : err));
+            UpdateStatusInfoBar().IsOpen(true);
+        }
     }
 
     void SettingsWindow::PopulateLargestClips()
@@ -305,14 +755,8 @@ namespace winrt::DittoFluent::implementation
             info.Children().Append(fmt);
             Grid::SetColumn(info, 0);
 
-            std::wostringstream sz;
-            if (item.bytes >= 1024 * 1024)
-                sz << std::fixed << std::setprecision(2) << (item.bytes / (1024.0 * 1024.0)) << L" MB";
-            else
-                sz << std::fixed << std::setprecision(1) << (item.bytes / 1024.0) << L" KB";
-
             TextBlock sizeTxt;
-            sizeTxt.Text(hstring(sz.str()));
+            sizeTxt.Text(hstring(FormatBytesPretty(item.bytes)));
             sizeTxt.FontSize(12);
             sizeTxt.VerticalAlignment(VerticalAlignment::Center);
             sizeTxt.Margin({ 10, 0, 10, 0 });
@@ -343,10 +787,7 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
-    void SettingsWindow::RefreshLargestButton_Click(IInspectable const&, RoutedEventArgs const&)
-    {
-        PopulateLargestClips();
-    }
+    void SettingsWindow::RefreshLargestButton_Click(IInspectable const&, RoutedEventArgs const&) { PopulateLargestClips(); }
 
     void SettingsWindow::RefreshMetrics()
     {
@@ -373,16 +814,22 @@ namespace winrt::DittoFluent::implementation
         auto tag = unbox_value_or<hstring>(item.Tag(), L"general");
 
         SectionGeneral().Visibility(tag == L"general" ? Visibility::Visible : Visibility::Collapsed);
+        SectionShortcuts().Visibility(tag == L"shortcuts" ? Visibility::Visible : Visibility::Collapsed);
         SectionAppearance().Visibility(tag == L"appearance" ? Visibility::Visible : Visibility::Collapsed);
         SectionPerformance().Visibility(tag == L"performance" ? Visibility::Visible : Visibility::Collapsed);
         SectionPrivacy().Visibility(tag == L"privacy" ? Visibility::Visible : Visibility::Collapsed);
         SectionData().Visibility(tag == L"data" ? Visibility::Visible : Visibility::Collapsed);
-        SectionShortcuts().Visibility(tag == L"shortcuts" ? Visibility::Visible : Visibility::Collapsed);
+        SectionAbout().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
 
         if (tag == L"performance")
         {
             RefreshMetrics();
             PopulateLargestClips();
+        }
+        else if (tag == L"about")
+        {
+            PopulateAboutSection();
+            RefreshUpdateUiFromState();
         }
     }
 

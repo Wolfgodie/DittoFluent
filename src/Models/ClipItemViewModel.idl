@@ -10,13 +10,18 @@ namespace DittoFluent
         String PreviewText { get; };
         String MetaSubtitle { get; };
         String RelativeTime { get; };
+        String CopiedDateTime { get; };
+        String LastPastedDateTime { get; };
+        String SourceAppName { get; };
+        String FormatsSummary { get; };
+        String SizeLabel { get; };
         String FormatGlyph { get; };
         String FormatBadge { get; };
         String ShortcutLabel { get; };
         String QuickPasteAlias { get; };
         String MatchSnippet { get; };
         String DomainBadge { get; };
-        String TooltipSummary { get; };
+        String TooltipSummary { get; set; };
 
         Boolean IsPinned { get; set; };
         Boolean IsGroup { get; };
@@ -25,6 +30,8 @@ namespace DittoFluent
         Boolean IsLink { get; };
         Boolean IsFiles { get; };
         Boolean IsEphemeral { get; };
+        Int32 ImageWidth { get; };
+        Int32 ImageHeight { get; };
         Int32 MaxPreviewLines { get; set; };
         Double ItemFontSize { get; set; };
 

@@ -6,6 +6,7 @@
 #include "Core/ClipboardMonitor.h"
 #include "Core/ImageUtils.h"
 #include "Core/TrayAndHotkey.h"
+#include "Core/UpdateManager.h"
 
 #include <condition_variable>
 #include <deque>
@@ -32,6 +33,11 @@ namespace DittoFluent::Core
         ClipboardMonitor& Clipboard() noexcept { return *m_clipboard; }
         ThumbnailCache& Thumbnails() noexcept { return m_thumbnails; }
         TrayAndHotkey& Tray() noexcept { return m_tray; }
+        UpdateManager& Updater() noexcept { return *m_updater; }
+
+        // Background scheduled update check (honors user frequency)
+        void CheckUpdatesIfDue();
+        void TriggerManualUpdateCheck(std::function<void(UpdateReleaseInfo)> cb = nullptr);
 
         // Fast in-memory metadata & sub-millisecond search
         void ReloadIndex();
@@ -83,6 +89,8 @@ namespace DittoFluent::Core
         std::function<void()> onToggleMainWindow;
         std::function<void(POINT)> onShowTrayFlyout;
         std::function<void()> onOpenSettingsWindow;
+        std::function<void()> onOpenAboutUpdates;
+        std::function<void(UpdateReleaseInfo)> onUpdateAvailableBanner;
         std::function<void()> onRequestQuit;
 
         void NotifySettingsChanged();
@@ -94,6 +102,7 @@ namespace DittoFluent::Core
         SettingsManager m_settings;
         Database m_db;
         std::unique_ptr<ClipboardMonitor> m_clipboard;
+        std::unique_ptr<UpdateManager> m_updater;
         ThumbnailCache m_thumbnails;
         TrayAndHotkey m_tray;
 

@@ -7,7 +7,7 @@
     Title="DittoFluent">
 
     <Grid x:Name="RootGrid"
-          KeyDown="RootGrid_KeyDown"
+          PreviewKeyDown="RootGrid_KeyDown"
           Background="Transparent">
         <Grid.RowDefinitions>
             <RowDefinition Height="40" />      <!-- Custom Fluent TitleBar -->
@@ -131,6 +131,22 @@
                             Style="{StaticResource AccentButtonStyle}"
                             CornerRadius="6"
                             Click="BannerImportButton_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+
+            <!-- Automatic Update Available Banner -->
+            <InfoBar x:Name="UpdateAvailableBanner"
+                     IsOpen="False"
+                     Severity="Informational"
+                     Title="Update available"
+                     Message="A new version of DittoFluent is ready to download."
+                     CornerRadius="8">
+                <InfoBar.ActionButton>
+                    <Button x:Name="BannerOpenUpdateButton"
+                            Content="View &amp; Update"
+                            Style="{StaticResource AccentButtonStyle}"
+                            CornerRadius="6"
+                            Click="BannerOpenUpdateButton_Click" />
                 </InfoBar.ActionButton>
             </InfoBar>
 
@@ -339,6 +355,7 @@
                           ShowsScrollingPlaceholders="False"
                           ItemContainerStyle="{StaticResource FluentClipItemContainerStyle}"
                           ItemClick="ClipListView_ItemClick"
+                          DoubleTapped="ClipListView_DoubleTapped"
                           SelectionChanged="ClipListView_SelectionChanged"
                           ContainerContentChanging="ClipListView_ContainerContentChanging"
                           RightTapped="ClipListView_RightTapped"
@@ -361,7 +378,8 @@
                                     Drop="ClipCard_Drop"
                                     PointerEntered="ClipCard_PointerEntered"
                                     PointerExited="ClipCard_PointerExited"
-                                    ToolTipService.ToolTip="{x:Bind TooltipSummary}">
+                                    PointerPressed="ClipCard_PointerPressed"
+                                    ToolTipService.ToolTip="{x:Bind TooltipSummary, Mode=OneWay}">
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />   <!-- Icon / Thumbnail / Color Swatch -->
@@ -576,10 +594,11 @@
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1"
                     Padding="12">
-                <Grid RowSpacing="10">
+                <Grid RowSpacing="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
@@ -684,8 +703,47 @@
                         </StackPanel>
                     </ScrollViewer>
 
+                    <!-- Rich Clip Metadata Details Card -->
+                    <Border x:Name="PreviewMetaCard"
+                            Grid.Row="2"
+                            Visibility="Collapsed"
+                            CornerRadius="8"
+                            Padding="10,8"
+                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <Grid RowSpacing="4" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="74" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Copied" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMetaCopiedText" Grid.Row="0" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Last pasted" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMetaPastedText" Grid.Row="1" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Source app" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMetaSourceText" Grid.Row="2" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Formats" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMetaFormatsText" Grid.Row="3" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Details" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                            <TextBlock x:Name="PreviewMetaDetailsText" Grid.Row="4" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Border>
+
                     <!-- Preview Footer Quick Actions -->
-                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6">
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
                         <Button Content="Paste"
                                 Style="{StaticResource AccentButtonStyle}"
                                 CornerRadius="6"
@@ -736,7 +794,7 @@
                            Text=""
                            Style="{StaticResource FluentCaptionStyle}"
                            VerticalAlignment="Center"
-                           ToolTipService.ToolTip="Live memory &amp; FTS5 search latency · Enter: Paste · Shift+Enter: Plain · Space: Preview · Ctrl+Click: Multi-select" />
+                           ToolTipService.ToolTip="Live memory footprint &amp; FTS5 search latency" />
             </StackPanel>
         </Grid>
     </Grid>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SettingsWindow.g.h"
+#include "Core/UpdateManager.h"
 
 namespace winrt::DittoFluent::implementation
 {
@@ -11,6 +12,7 @@ namespace winrt::DittoFluent::implementation
         HWND GetHwnd() const noexcept { return m_hwnd; }
         void ApplyAppearance();
         void RefreshMetrics();
+        void SelectSection(hstring const& tag);
 
         void SettingsNav_SelectionChanged(Microsoft::UI::Xaml::Controls::NavigationView const& sender, Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const& args);
         void SettingControl_Changed(Windows::Foundation::IInspectable const& sender, Windows::Foundation::IInspectable const& args);
@@ -29,16 +31,33 @@ namespace winrt::DittoFluent::implementation
         void RecordHotkeyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void ClearHotkeyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void HotkeyRecorder_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args);
+        void ResetShortcutsButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+
+        // About & Updates handlers
+        void OpenRepoButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OpenReleasesButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OpenIssuesButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void OpenInstallFolderButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void CheckUpdatesButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void DownloadUpdateButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void PauseResumeDownloadButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void CancelDownloadButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void InstallUpdateButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
 
     private:
         void LoadFromSettings();
         void SaveFromControls();
         void PopulateLargestClips();
         void RefreshHotkeyButtons();
+        void PopulateAboutSection();
+        void RefreshUpdateUiFromState();
+        void ApplyUpdateProgressUi(const ::DittoFluent::Core::UpdateProgress& prog);
+        void ApplyReleaseInfoUi(const ::DittoFluent::Core::UpdateReleaseInfo& info);
 
         HWND m_hwnd = nullptr;
         bool m_loading = true;
         std::wstring m_recordingTarget;
+        std::wstring m_installDir;
     };
 }
 

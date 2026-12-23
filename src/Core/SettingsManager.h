@@ -25,9 +25,11 @@ namespace DittoFluent::Core
         bool ApplyStartupRegistration(bool enable) const;
         bool ImportClassicDittoSettings();
         bool IsProcessExcluded(const std::wstring& exeName) const;
+        void ResetShortcutsToDefaults();
 
         static std::wstring FormatHotkeyDisplay(uint32_t mods, uint32_t vk);
         static void DecodeDittoHotkeyWord(uint32_t dittoWord, uint32_t& outMods, uint32_t& outVk);
+        static int64_t UpdateIntervalSeconds(UpdateCheckFrequency freq);
 
     private:
         AppSettings m_settings;

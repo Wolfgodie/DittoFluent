@@ -125,6 +125,19 @@ namespace DittoFluent::Core
             auto asInt = [&](int fallback) {
                 try { return std::stoi(val); } catch (...) { return fallback; }
             };
+            auto asInt64 = [&](int64_t fallback) {
+                try { return std::stoll(val); } catch (...) { return fallback; }
+            };
+            auto parseKb = [&](KeyBinding& kb) {
+                auto sep = val.find(':');
+                if (sep != std::string::npos)
+                {
+                    try {
+                        kb.mods = static_cast<uint32_t>(std::stoul(val.substr(0, sep)));
+                        kb.vk = static_cast<uint32_t>(std::stoul(val.substr(sep + 1)));
+                    } catch (...) {}
+                }
+            };
 
             if (key == "launchAtStartup") m_settings.launchAtStartup = asBool();
             else if (key == "startMinimized") m_settings.startMinimized = asBool();
@@ -138,6 +151,23 @@ namespace DittoFluent::Core
             else if (key == "plainPasteVk") m_settings.plainPasteVk = static_cast<uint32_t>(asInt('V'));
             else if (key == "queuePasteModifiers") m_settings.queuePasteModifiers = static_cast<uint32_t>(asInt(0x0003));
             else if (key == "queuePasteVk") m_settings.queuePasteVk = static_cast<uint32_t>(asInt('V'));
+            else if (key == "leftClickAction") m_settings.leftClickAction = static_cast<MouseClickAction>(std::clamp(asInt(0), 0, 8));
+            else if (key == "doubleClickAction") m_settings.doubleClickAction = static_cast<MouseClickAction>(std::clamp(asInt(2), 0, 8));
+            else if (key == "middleClickAction") m_settings.middleClickAction = static_cast<MouseClickAction>(std::clamp(asInt(3), 0, 8));
+            else if (key == "kbPaste") parseKb(m_settings.kbPaste);
+            else if (key == "kbPastePlain") parseKb(m_settings.kbPastePlain);
+            else if (key == "kbTogglePreview") parseKb(m_settings.kbTogglePreview);
+            else if (key == "kbTogglePin") parseKb(m_settings.kbTogglePin);
+            else if (key == "kbEditClip") parseKb(m_settings.kbEditClip);
+            else if (key == "kbDeleteClip") parseKb(m_settings.kbDeleteClip);
+            else if (key == "kbFocusSearch") parseKb(m_settings.kbFocusSearch);
+            else if (key == "kbOpenSettings") parseKb(m_settings.kbOpenSettings);
+            else if (key == "kbAddToQueue") parseKb(m_settings.kbAddToQueue);
+            else if (key == "kbOcrImage") parseKb(m_settings.kbOcrImage);
+            else if (key == "kbNewGroup") parseKb(m_settings.kbNewGroup);
+            else if (key == "updateFrequency") m_settings.updateFrequency = static_cast<UpdateCheckFrequency>(std::clamp(asInt(2), 0, 5));
+            else if (key == "lastUpdateCheckEpoch") m_settings.lastUpdateCheckEpoch = asInt64(0);
+            else if (key == "downloadSegments") m_settings.downloadSegments = std::clamp(asInt(8), 1, 16);
             else if (key == "themeMode") m_settings.themeMode = static_cast<AppThemeMode>(std::clamp(asInt(0), 0, 2));
             else if (key == "backdropMode") m_settings.backdropMode = static_cast<BackdropMode>(std::clamp(asInt(0), 0, 3));
             else if (key == "compactDensity") m_settings.compactDensity = asBool();
@@ -186,8 +216,28 @@ namespace DittoFluent::Core
         writeKV("hotkeyVk", std::to_string(m_settings.hotkeyVk));
         writeKV("plainPasteModifiers", std::to_string(m_settings.plainPasteModifiers));
         writeKV("plainPasteVk", std::to_string(m_settings.plainPasteVk));
+        auto fmtKb = [](const KeyBinding& kb) {
+            return std::to_string(kb.mods) + ":" + std::to_string(kb.vk);
+        };
         writeKV("queuePasteModifiers", std::to_string(m_settings.queuePasteModifiers));
         writeKV("queuePasteVk", std::to_string(m_settings.queuePasteVk));
+        writeKV("leftClickAction", std::to_string(static_cast<int>(m_settings.leftClickAction)));
+        writeKV("doubleClickAction", std::to_string(static_cast<int>(m_settings.doubleClickAction)));
+        writeKV("middleClickAction", std::to_string(static_cast<int>(m_settings.middleClickAction)));
+        writeKV("kbPaste", fmtKb(m_settings.kbPaste));
+        writeKV("kbPastePlain", fmtKb(m_settings.kbPastePlain));
+        writeKV("kbTogglePreview", fmtKb(m_settings.kbTogglePreview));
+        writeKV("kbTogglePin", fmtKb(m_settings.kbTogglePin));
+        writeKV("kbEditClip", fmtKb(m_settings.kbEditClip));
+        writeKV("kbDeleteClip", fmtKb(m_settings.kbDeleteClip));
+        writeKV("kbFocusSearch", fmtKb(m_settings.kbFocusSearch));
+        writeKV("kbOpenSettings", fmtKb(m_settings.kbOpenSettings));
+        writeKV("kbAddToQueue", fmtKb(m_settings.kbAddToQueue));
+        writeKV("kbOcrImage", fmtKb(m_settings.kbOcrImage));
+        writeKV("kbNewGroup", fmtKb(m_settings.kbNewGroup));
+        writeKV("updateFrequency", std::to_string(static_cast<int>(m_settings.updateFrequency)));
+        writeKV("lastUpdateCheckEpoch", std::to_string(m_settings.lastUpdateCheckEpoch));
+        writeKV("downloadSegments", std::to_string(m_settings.downloadSegments));
         writeKV("themeMode", std::to_string(static_cast<int>(m_settings.themeMode)));
         writeKV("backdropMode", std::to_string(static_cast<int>(m_settings.backdropMode)));
         writeKV("compactDensity", b(m_settings.compactDensity));
@@ -351,8 +401,42 @@ namespace DittoFluent::Core
         return false;
     }
 
+    void SettingsManager::ResetShortcutsToDefaults()
+    {
+        AppSettings defaults;
+        m_settings.leftClickAction = defaults.leftClickAction;
+        m_settings.doubleClickAction = defaults.doubleClickAction;
+        m_settings.middleClickAction = defaults.middleClickAction;
+        m_settings.kbPaste = defaults.kbPaste;
+        m_settings.kbPastePlain = defaults.kbPastePlain;
+        m_settings.kbTogglePreview = defaults.kbTogglePreview;
+        m_settings.kbTogglePin = defaults.kbTogglePin;
+        m_settings.kbEditClip = defaults.kbEditClip;
+        m_settings.kbDeleteClip = defaults.kbDeleteClip;
+        m_settings.kbFocusSearch = defaults.kbFocusSearch;
+        m_settings.kbOpenSettings = defaults.kbOpenSettings;
+        m_settings.kbAddToQueue = defaults.kbAddToQueue;
+        m_settings.kbOcrImage = defaults.kbOcrImage;
+        m_settings.kbNewGroup = defaults.kbNewGroup;
+    }
+
+    int64_t SettingsManager::UpdateIntervalSeconds(UpdateCheckFrequency freq)
+    {
+        switch (freq)
+        {
+        case UpdateCheckFrequency::Daily:       return 86400LL;
+        case UpdateCheckFrequency::Every3Days:  return 86400LL * 3;
+        case UpdateCheckFrequency::Weekly:      return 86400LL * 7;
+        case UpdateCheckFrequency::Every2Weeks: return 86400LL * 14;
+        case UpdateCheckFrequency::Monthly:     return 86400LL * 30;
+        case UpdateCheckFrequency::ManualOnly:
+        default:                                return 0LL;
+        }
+    }
+
     std::wstring SettingsManager::FormatHotkeyDisplay(uint32_t mods, uint32_t vk)
     {
+        if (vk == 0) return L"Disabled";
         std::wstring out;
         if (mods & MOD_CONTROL) out += L"Ctrl + ";
         if (mods & MOD_ALT) out += L"Alt + ";
@@ -360,6 +444,13 @@ namespace DittoFluent::Core
         if (mods & MOD_WIN) out += L"Win + ";
 
         if (vk == VK_OEM_3) out += L"`";
+        else if (vk == VK_RETURN) out += L"Enter";
+        else if (vk == VK_SPACE) out += L"Space";
+        else if (vk == VK_DELETE) out += L"Delete";
+        else if (vk == VK_BACK) out += L"Backspace";
+        else if (vk == VK_TAB) out += L"Tab";
+        else if (vk == VK_OEM_COMMA) out += L",";
+        else if (vk == VK_OEM_PERIOD) out += L".";
         else if (vk >= 'A' && vk <= 'Z') out += static_cast<wchar_t>(vk);
         else if (vk >= '0' && vk <= '9') out += static_cast<wchar_t>(vk);
         else if (vk >= VK_F1 && vk <= VK_F12) out += L"F" + std::to_wstring(vk - VK_F1 + 1);

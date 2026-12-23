@@ -3,6 +3,7 @@
 #include "MainWindow.g.h"
 #include "Models/ClipModels.h"
 #include "Models/ClipItemViewModel.h"
+#include "Core/UpdateManager.h"
 
 namespace winrt::DittoFluent::implementation
 {
@@ -21,6 +22,7 @@ namespace winrt::DittoFluent::implementation
         void RefreshClipsFromController();
         void RefreshQueueBanner();
         void ApplyAppearanceAndSettings();
+        void ShowUpdateAvailableBanner(::DittoFluent::Core::UpdateReleaseInfo const& info);
 
         // XAML event handlers
         void RootGrid_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
@@ -47,8 +49,10 @@ namespace winrt::DittoFluent::implementation
         void SettingsButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void CloseToTrayButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BannerImportButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void BannerOpenUpdateButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void ClipListView_ItemClick(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::ItemClickEventArgs const& e);
+        void ClipListView_DoubleTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const& e);
         void ClipListView_SelectionChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
         void ClipListView_ContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const& sender, Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const& args);
         void ClipListView_RightTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::RightTappedRoutedEventArgs const& e);
@@ -56,6 +60,7 @@ namespace winrt::DittoFluent::implementation
 
         void ClipCard_PointerEntered(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void ClipCard_PointerExited(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        void ClipCard_PointerPressed(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void ClipCard_DragOver(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::DragEventArgs const& e);
         void ClipCard_Drop(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::DragEventArgs const& e);
 
@@ -101,6 +106,8 @@ namespace winrt::DittoFluent::implementation
             std::vector<uint8_t> bytes);
         void ExecutePasteSelected(::DittoFluent::Core::PasteTransform transform);
         void ExecutePasteById(int64_t clipId, ::DittoFluent::Core::PasteTransform transform);
+        void ExecuteMouseAction(::DittoFluent::Core::MouseClickAction action, winrt::DittoFluent::ClipItemViewModel const& vm);
+        void BuildRichHoverToolTip(Microsoft::UI::Xaml::FrameworkElement const& fe, winrt::DittoFluent::ClipItemViewModel const& vm);
         void ShowClipContextMenu(winrt::DittoFluent::ClipItemViewModel const& item, Windows::Foundation::Point const& pt);
         winrt::fire_and_forget ShowEditClipDialogAsync(int64_t clipId);
         winrt::fire_and_forget ShowNewGroupDialogAsync();

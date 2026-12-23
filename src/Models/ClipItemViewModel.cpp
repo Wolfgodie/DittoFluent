@@ -33,6 +33,17 @@ namespace winrt::DittoFluent::implementation
         return hstring(buf);
     }
 
+    hstring ClipItemViewModel::FormatExactDateTime(int64_t epochSeconds)
+    {
+        if (epochSeconds <= 0) return L"Unknown";
+        std::time_t tt = static_cast<std::time_t>(epochSeconds);
+        std::tm localTm{};
+        if (localtime_s(&localTm, &tt) != 0) return L"Unknown";
+        wchar_t buf[64]{};
+        wcsftime(buf, 64, L"%b %d, %Y · %I:%M:%S %p", &localTm);
+        return hstring(buf);
+    }
+
     hstring ClipItemViewModel::FormatByteSize(int64_t bytes)
     {
         if (bytes <= 0) return L"";
@@ -60,11 +71,18 @@ namespace winrt::DittoFluent::implementation
           m_isFiles(meta.kind == ::DittoFluent::Core::ClipKind::Files),
           m_isEphemeral(meta.isEphemeral),
           m_hasColor(meta.hasColor),
+          m_imageWidth(meta.imageWidth),
+          m_imageHeight(meta.imageHeight),
           m_maxLines(maxLines),
           m_fontSize(fontSize)
     {
         m_previewText = hstring(meta.title.empty() ? L"(Empty clip)" : meta.title);
         m_relativeTime = FormatRelativeTime(meta.createdEpoch);
+        m_copiedDateTime = FormatExactDateTime(meta.createdEpoch);
+        m_lastPastedDateTime = (meta.lastPastedEpoch > 0) ? FormatExactDateTime(meta.lastPastedEpoch) : L"Never pasted";
+        m_sourceAppName = hstring(meta.sourceApp.empty() ? L"Unknown" : meta.sourceApp);
+        m_formatsSummary = hstring(meta.formatsSummary);
+        m_sizeLabel = FormatByteSize(meta.totalBytes);
         m_quickPasteAlias = hstring(meta.quickPasteText);
         m_matchSnippet = hstring(meta.matchSnippet);
         if (m_isLink)
@@ -124,11 +142,10 @@ namespace winrt::DittoFluent::implementation
 
         // Concise metadata line (badge + size + source app)
         std::wstring sub = m_formatBadge.c_str();
-        auto szStr = FormatByteSize(meta.totalBytes);
-        if (!szStr.empty() && !m_isGroup)
+        if (!m_sizeLabel.empty() && !m_isGroup)
         {
             sub += L" · ";
-            sub += szStr.c_str();
+            sub += m_sizeLabel.c_str();
         }
         if (!meta.sourceApp.empty() && meta.sourceApp != L"Ditto Import")
         {
@@ -137,13 +154,38 @@ namespace winrt::DittoFluent::implementation
         }
         m_metaSubtitle = hstring(sub);
 
-        // Rich tooltip summary for hover clarity
-        std::wstring tip = m_isGroup ? L"Open group" : L"Click or press Enter to paste · Shift+Enter for plain text";
-        if (!m_shortcutLabel.empty())
-            tip += L" · Alt+" + std::wstring(m_shortcutLabel.c_str());
-        if (!meta.formatsSummary.empty() && !m_isGroup)
-            tip += L"\nFormats: " + meta.formatsSummary;
-        m_tooltipSummary = hstring(tip);
+        // Content preview + full metadata fallback tooltip (never shortcut hints)
+        std::wostringstream tip;
+        if (m_isGroup)
+        {
+            tip << L"Group: " << m_previewText.c_str()
+                << L"\nCreated: " << m_copiedDateTime.c_str();
+        }
+        else
+        {
+            std::wstring body = meta.title;
+            if (body.size() > 360) body = body.substr(0, 360) + L"…";
+            tip << body << L"\n\n"
+                << L"Copied: " << m_copiedDateTime.c_str();
+            if (meta.lastPastedEpoch > 0)
+                tip << L"\nLast pasted: " << m_lastPastedDateTime.c_str();
+            if (!meta.sourceApp.empty())
+                tip << L"\nSource app: " << meta.sourceApp;
+            if (!meta.formatsSummary.empty())
+                tip << L"\nFormats: " << meta.formatsSummary;
+            if (!m_sizeLabel.empty())
+                tip << L" (" << m_sizeLabel.c_str() << L")";
+        }
+        m_tooltipSummary = hstring(tip.str());
+    }
+
+    void ClipItemViewModel::TooltipSummary(hstring const& value)
+    {
+        if (m_tooltipSummary != value)
+        {
+            m_tooltipSummary = value;
+            RaisePropertyChanged(L"TooltipSummary");
+        }
     }
 
     void ClipItemViewModel::IsPinned(bool value)

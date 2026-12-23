@@ -27,7 +27,7 @@ namespace winrt::DittoFluent::implementation
 
         auto appWin = AppWindow();
         appWin.IsShownInSwitchers(false);
-        appWin.Resize({ 260, 290 });
+        appWin.Resize({ 260, 326 });
         if (auto presenter = appWin.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
         {
             presenter.IsResizable(false);
@@ -154,6 +154,14 @@ namespace winrt::DittoFluent::implementation
     {
         HideFlyout();
         if (auto cb = ::DittoFluent::Core::AppController::Instance().onOpenSettingsWindow) cb();
+    }
+
+    void TrayFlyoutWindow::OpenAboutUpdates_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        HideFlyout();
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        if (ctrl.onOpenAboutUpdates) ctrl.onOpenAboutUpdates();
+        else if (ctrl.onOpenSettingsWindow) ctrl.onOpenSettingsWindow();
     }
 
     void TrayFlyoutWindow::QuitApp_Click(IInspectable const&, RoutedEventArgs const&)

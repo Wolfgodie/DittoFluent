@@ -7,6 +7,43 @@
 
 namespace DittoFluent::Core
 {
+    inline constexpr const wchar_t* kAppName = L"DittoFluent";
+    inline constexpr const wchar_t* kAppVersion = L"1.1.0";
+    inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
+    inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
+    inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
+    inline constexpr const wchar_t* kAppRepoUrl = L"https://github.com/Wolfgodie/DittoFluent";
+    inline constexpr const wchar_t* kAppLicense = L"MIT License";
+
+    enum class MouseClickAction : int
+    {
+        SelectOnly = 0,
+        SelectAndPreview = 1,
+        PasteDefault = 2,
+        PastePlainText = 3,
+        EditClip = 4,
+        TogglePin = 5,
+        AddToQueue = 6,
+        DeleteClip = 7,
+        None = 8
+    };
+
+    enum class UpdateCheckFrequency : int
+    {
+        Daily = 0,
+        Every3Days = 1,
+        Weekly = 2,
+        Every2Weeks = 3,
+        Monthly = 4,
+        ManualOnly = 5
+    };
+
+    struct KeyBinding
+    {
+        uint32_t mods = 0; // MOD_CONTROL=2, MOD_ALT=1, MOD_SHIFT=4, MOD_WIN=8
+        uint32_t vk = 0;
+    };
+
     enum class ClipKind : uint8_t
     {
         Text = 0,
@@ -157,6 +194,29 @@ namespace DittoFluent::Core
         // Global Sequential Queue Paste Hotkey (default Ctrl + Alt + V)
         uint32_t queuePasteModifiers = 0x0002 | 0x0001; // MOD_CONTROL | MOD_ALT
         uint32_t queuePasteVk = 'V';                    // 0 = disabled
+
+        // Mouse Click Actions (Left click defaults to SelectOnly so user can preview; Double-click pastes!)
+        MouseClickAction leftClickAction = MouseClickAction::SelectOnly;
+        MouseClickAction doubleClickAction = MouseClickAction::PasteDefault;
+        MouseClickAction middleClickAction = MouseClickAction::PastePlainText;
+
+        // Customizable In-App Keyboard Shortcuts
+        KeyBinding kbPaste = { 0, VK_RETURN };                         // Enter
+        KeyBinding kbPastePlain = { MOD_SHIFT, VK_RETURN };            // Shift+Enter
+        KeyBinding kbTogglePreview = { 0, VK_SPACE };                  // Space
+        KeyBinding kbTogglePin = { MOD_CONTROL, 'P' };                 // Ctrl+P
+        KeyBinding kbEditClip = { MOD_CONTROL, 'E' };                  // Ctrl+E
+        KeyBinding kbDeleteClip = { 0, VK_DELETE };                    // Delete
+        KeyBinding kbFocusSearch = { MOD_CONTROL, 'F' };               // Ctrl+F
+        KeyBinding kbOpenSettings = { MOD_CONTROL, VK_OEM_COMMA };     // Ctrl+,
+        KeyBinding kbAddToQueue = { MOD_CONTROL, 'Q' };                // Ctrl+Q
+        KeyBinding kbOcrImage = { MOD_CONTROL, 'O' };                  // Ctrl+O
+        KeyBinding kbNewGroup = { MOD_CONTROL, 'N' };                  // Ctrl+N
+
+        // Updates
+        UpdateCheckFrequency updateFrequency = UpdateCheckFrequency::Weekly;
+        int64_t lastUpdateCheckEpoch = 0;
+        int downloadSegments = 8;
 
         // Appearance (Fluent / WinUI 3)
         AppThemeMode themeMode = AppThemeMode::System;

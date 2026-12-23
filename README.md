@@ -19,10 +19,11 @@
 ## Quick Start
 
 ### Option 1 — Download Standalone Release (Recommended)
-1. Download **`DittoFluent-v1.0.0-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
+1. Download **`DittoFluent-v1.1.0-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
 2. Extract anywhere (e.g. `%LOCALAPPDATA%\Programs\DittoFluent`) and run **`DittoFluent.exe`**.
    - Fully self-contained Windows App SDK 1.7 runtime included—no installer, no MSIX certificate, no `.NET` required.
-3. Press **`Win + \``** (or **`Ctrl + \``**—fully customizable in **Settings → General**) to open DittoFluent anywhere in Windows.
+   - Future updates download right inside **Settings → About & Updates** with multi-segment acceleration and install seamlessly with automatic restart (zero UAC prompts when installed in a user-writable folder).
+3. Press **`Win + \``** (or **`Ctrl + \``**—fully customizable in **Settings → Shortcuts & Mouse**) to open DittoFluent anywhere in Windows.
 
 ### Option 2 — Migrate from Classic Ditto Automatically
 If you already use classic [Ditto](https://ditto-cp.sourceforge.io/), run once to safely import your registry shortcuts/settings (`HKCU\Software\Ditto`) and full `Ditto.db` history (leaving your original `Ditto.db` untouched):
@@ -45,7 +46,10 @@ Or click **Import Now** in the first-run banner / **Settings → Import & Data**
 | **Code & Link Previews** | Plain text | **Syntax-highlighted code**, live hex color swatches, link domain pills, file size explorer |
 | **Multi-Select & Queue** | Basic multi-paste | **Extended multi-select bar** (Newline / CSV) + **FIFO Sequential Paste Queue** |
 | **Secret / OTP Privacy** | App exclusion list | **Windows privacy flags + automatic OTP / JWT / API key auto-expiry** |
-| **Idle CPU / RAM** | ~0% CPU | **~0% idle CPU & ~1.6 MB trimmed tray working set** |
+| **Mouse & Shortcuts** | Basic hotkey list | **Customizable Left/Double/Middle-click actions + 3 Global Hotkeys + 11 In-App Shortcut Recorders** |
+| **Hover Preview & Metadata** | Basic tooltip | **Rich hover tooltip with actual clip content / image preview + exact timestamps, source app, formats & size** (also shown in Preview Side Panel) |
+| **Updates** | Manual download | **Configurable auto-update schedule + 8-stream multi-segment downloader (Pause/Resume/Cancel) + zero-UAC seamless auto-restart** |
+| **Idle CPU / RAM** | ~0% CPU | **~0% idle CPU & ~1.3–1.6 MB trimmed tray working set** |
 
 ---
 
@@ -55,7 +59,9 @@ Or click **Import Now** in the first-run banner / **Settings → Import & Data**
 - **Materials & Depth:** Live-switchable **Mica Alt**, **Mica**, **Desktop Acrylic**, and **Solid** backdrops across Light, Dark, and System themes, plus Windows 11 DWM rounded window corners and subtle card elevation.
 - **Official Typography & Geometry:** **Segoe UI Variable** (`Display`, `Text`, `Small`), `Cascadia Mono` for code, consistent rounded radii (`4px` keycaps, `6px` controls, `8px` cards/menus/tooltips, `14px` filter pills), and system Accent active indicators.
 - **Hover Quick-Actions:** Hover any clip card to reveal a floating Acrylic pill bar for 1-click *Paste Plain*, *Pin*, *Add to Queue*, and *Delete*.
-- **6-Section Windows 11 Settings:** Built with `NavigationView` and Settings Cards — General (interactive hotkey recorders), Appearance, Performance (live resource monitor + Largest Clips storage cleaner), Privacy, Import & Data, and Shortcuts.
+- **7-Section Windows 11 Settings:** Built with `NavigationView` and Settings Cards — General, **Shortcuts & Mouse** (mouse click actions + global hotkeys + 11 in-app shortcut recorders + 1-click reset), Appearance, Performance (live resource monitor + Largest Clips storage cleaner), Privacy, Import & Data, and **About & Updates**.
+- **Rich Hover Preview Tooltips & Preview Side-Panel Metadata:** Hovering any clip shows a live preview of what is inside the clip (full text snippet, file list, or image thumbnail) plus exact **Copied date/time**, **Last pasted date/time**, **Source app**, **Formats**, and **Size** — never a generic shortcut hint. The same structured metadata card is always visible inside the Preview Side Panel.
+- **Fast Multi-Segment Auto-Updater:** Configurable update check frequency (*Daily*, *Every 3 days*, *Weekly*, *Every 2 weeks*, *Monthly*, *Manual only*), parallel HTTP `Range` downloading (4–16 streams) with live speed/ETA, true **Pause / Resume** (preserving exact per-segment byte offsets), **Cancel** with partial cleanup, and seamless zero-input auto-install & restart (zero UAC prompt when installed in a user-writable folder).
 
 ### Productivity & Type-Aware Intelligence
 - **Built-in Screenshot OCR:** Extract text from any copied image using Windows 11's native `OcrEngine` with one click (`Preview → Copy Text (OCR)` or right-click menu).
@@ -72,7 +78,7 @@ Or click **Import Now** in the first-run banner / **Settings → Import & Data**
 - **Paste Transformations:** Right-click any clip → *Transform & Paste* (*Trim Whitespace*, *UPPERCASE*, *lowercase*, *Join into Single Line*).
 
 ### Privacy & Security
-- **100% Local & Offline:** Zero telemetry, zero network requests. Data lives exclusively in `%LOCALAPPDATA%\DittoFluent\`.
+- **100% Local Clipboard Data:** Zero telemetry, zero cloud sync. Clipboard history stays exclusively in `%LOCALAPPDATA%\DittoFluent\`. The only optional outbound request is checking `api.github.com` for DittoFluent releases (configurable to *Manual only*).
 - **Password-Manager Protection:** Automatically respects `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`, and `Clipboard Viewer Ignore` (1Password, Bitwarden, KeePass, Windows Passwords), plus custom excluded `.exe` names.
 - **Smart OTP & Secret Auto-Expiry:** Automatically detects 6–8 digit OTP codes, JWTs, API keys (`sk-`, `ghp_`, `AKIA`, `AIza`, `Bearer `), and tokenized URLs, tagging them with an *Auto-Expire* badge and purging them after a configurable timeout (default 120s).
 
@@ -92,13 +98,16 @@ Measured on Windows 11 x64 (`Release|x64`, LTCG) against a real migrated 558-cli
 
 ---
 
-## Keyboard Shortcuts
+## Mouse Actions & Keyboard Shortcuts *(All Customizable in Settings → Shortcuts & Mouse)*
 
-| Shortcut | Action |
+| Input | Default Action |
 | :--- | :--- |
-| `Win + \`` *(configurable)* | Open / hide DittoFluent |
-| `Ctrl + Shift + V` *(configurable)* | Global plain-text paste (strips formatting anywhere in Windows) |
-| `Ctrl + Alt + V` *(configurable)* | Paste next item from Sequential Paste Queue (FIFO) |
+| **Left Click** | Select clip only (view in Preview Side Panel) |
+| **Double Click** | Paste selected clip |
+| **Middle Click** | Paste as plain unformatted text |
+| `Win + \`` *(global)* | Open / hide DittoFluent |
+| `Ctrl + Shift + V` *(global)* | Global plain-text paste (strips formatting anywhere in Windows) |
+| `Ctrl + Alt + V` *(global)* | Paste next item from Sequential Paste Queue (FIFO) |
 | `Enter` | Paste selected clip(s) |
 | `Shift + Enter` | Paste selected clip as plain unformatted text |
 | `Alt + 1` .. `Alt + 9` | Instant quick-paste top 9 clips |
@@ -106,6 +115,9 @@ Measured on Windows 11 x64 (`Release|x64`, LTCG) against a real migrated 558-cli
 | `Ctrl + F` | Focus full-text search bar |
 | `Ctrl + P` | Pin or unpin selected clip |
 | `Ctrl + E` | Edit clip title, content, and quick-paste alias |
+| `Ctrl + Q` | Add selected clip(s) to Sequential Paste Queue |
+| `Ctrl + O` | Extract text from selected image clip (Windows 11 OCR) |
+| `Ctrl + N` | Create new clip group |
 | `Ctrl + ,` | Open Settings window |
 | `Ctrl + Click` / `Shift + Click` | Multi-select clips for combined paste, queue, or delete |
 | `Delete` | Delete selected clip(s) |

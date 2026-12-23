@@ -126,6 +126,20 @@
                 </StackPanel>
             </Button>
 
+            <!-- About & Check for Updates -->
+            <Button HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="6"
+                    Padding="10,7"
+                    Click="OpenAboutUpdates_Click">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xE946;" FontFamily="{StaticResource FluentIconFont}" FontSize="13" />
+                    <TextBlock Text="About &amp; Check for Updates" FontFamily="{StaticResource FluentTextFont}" FontSize="13" />
+                </StackPanel>
+            </Button>
+
             <MenuFlyoutSeparator Margin="4,0" />
 
             <!-- Quit -->

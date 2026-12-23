@@ -2,6 +2,24 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.1.0] — 2026-12-23
+
+### Added
+- **Supercharged Shortcuts & Mouse Actions (`Settings → Shortcuts & Mouse`)**
+  - Configurable **Left Click** (default: *Select clip only* so you can inspect it in the preview pane), **Double Click** (default: *Paste clip*), and **Middle Click** (default: *Paste as plain text*) with 9 selectable actions each.
+  - All 3 **Global System Hotkeys** (*Open*, *Global Plain-Text Paste*, *Sequential Queue Paste*) plus **11 customizable In-App Keyboard Shortcuts** (*Paste*, *Paste Plain*, *Toggle Preview*, *Pin*, *Edit*, *Delete*, *Focus Search*, *Open Settings*, *Add to Queue*, *OCR Image*, *New Group*) with live interactive key recorders and one-click **Reset All to Defaults**.
+  - Switched main shortcut handling to tunneling `PreviewKeyDown` so `Space` and custom shortcuts always respond even when a list item has focus.
+- **Rich Hover Preview Tooltips & Preview Side-Panel Metadata**
+  - Hovering over any clip now shows a rich Fluent tooltip containing the **actual clip content** (text snippet, syntax-styled code, file paths, or image thumbnail) plus structured metadata: exact **Copied date & time**, **Last pasted date & time**, **Source app**, **Formats**, and **Size** (replacing the old shortcut hint tooltip).
+  - Added a persistent **Metadata Details Card** to the Preview Side Panel showing Copied date/time, Last pasted date/time, Source app, Formats, and Size / character-word-line stats or image resolution.
+- **Dedicated About & Updates Page (`Settings → About & Updates` + Tray Flyout entry)**
+  - Displays app version (`1.1.0`), publisher (`Wolfgodie`), license (`MIT`), engine stack, install/data folders, quick links (GitHub Repository, Releases, Report Issue, Open Install Folder), and **Check for Updates**.
+  - Embedded `VS_VERSION_INFO` into `DittoFluent.exe` (`1.1.0.0`, Publisher `Wolfgodie`).
+- **Configurable Auto-Update Scheduler & Fast Multi-Segment Downloader**
+  - Configurable automatic background update schedule (*Daily*, *Every 3 days*, *Weekly*, *Every 2 weeks*, *Monthly*, *Manual only*) with a non-intrusive **Update Available** banner in the main window.
+  - Native WinHTTP **multi-segment parallel HTTP `Range` downloader** (4–16 concurrent streams, default 8) with live speed/ETA telemetry, **true Pause & Resume** (preserving per-segment byte offsets), **Cancel** with partial file cleanup, and ZIP integrity verification.
+  - **Seamless zero-input atomic updater & automatic restart**: installs cleanly with **no UAC prompt** when installed in a user-writable directory (such as `%LOCALAPPDATA%\Programs\DittoFluent`), and only requests elevation if the install directory requires administrator rights.
+
 ## [1.0.0] — 2026-12-23
 
 ### Added

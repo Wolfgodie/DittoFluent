@@ -59,6 +59,7 @@ namespace DittoFluent::Core
             return false;
 
         m_clipboard = std::make_unique<ClipboardMonitor>(m_db, m_settings);
+        m_updater = std::make_unique<UpdateManager>(m_settings.DataDirectory());
 
         ReloadIndex();
 
@@ -108,6 +109,7 @@ namespace DittoFluent::Core
                 ReloadIndex();
                 if (onClipsChanged) onClipsChanged();
             }
+            CheckUpdatesIfDue();
         };
         cb.isCapturePaused = [this]() {
             return m_settings.Settings().capturePaused;
@@ -131,6 +133,7 @@ namespace DittoFluent::Core
         m_initialized = false;
         m_settings.Save();
         m_tray.Shutdown();
+        if (m_updater) m_updater->CancelDownload();
 
         {
             std::lock_guard lock(m_workerMutex);
@@ -515,6 +518,36 @@ namespace DittoFluent::Core
         ReloadIndex();
         if (onClipsChanged) onClipsChanged();
         return n;
+    }
+
+    void AppController::CheckUpdatesIfDue()
+    {
+        if (!m_updater) return;
+        auto& s = m_settings.Settings();
+        if (!m_updater->IsUpdateDue(s.updateFrequency, s.lastUpdateCheckEpoch)) return;
+
+        // Stamp immediately so concurrent 15s ticks don't double-check
+        using namespace std::chrono;
+        s.lastUpdateCheckEpoch = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+        m_settings.Save();
+
+        m_updater->CheckForUpdatesAsync([this](UpdateReleaseInfo info) {
+            if (info.checkSucceeded && info.updateAvailable && onUpdateAvailableBanner)
+            {
+                onUpdateAvailableBanner(info);
+            }
+        });
+    }
+
+    void AppController::TriggerManualUpdateCheck(std::function<void(UpdateReleaseInfo)> cb)
+    {
+        if (!m_updater) return;
+        m_updater->CheckForUpdatesAsync([this, cb = std::move(cb)](UpdateReleaseInfo info) {
+            using namespace std::chrono;
+            m_settings.Settings().lastUpdateCheckEpoch = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+            m_settings.Save();
+            if (cb) cb(info);
+        });
     }
 
     void AppController::NotifySettingsChanged()
