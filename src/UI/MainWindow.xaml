@@ -382,12 +382,10 @@
             <Grid Grid.Column="0">
                 <ListView x:Name="ClipListView"
                           SelectionMode="Extended"
-                          IsItemClickEnabled="True"
+                          IsItemClickEnabled="False"
                           CanDragItems="True"
                           ShowsScrollingPlaceholders="False"
                           ItemContainerStyle="{StaticResource FluentClipItemContainerStyle}"
-                          ItemClick="ClipListView_ItemClick"
-                          DoubleTapped="ClipListView_DoubleTapped"
                           SelectionChanged="ClipListView_SelectionChanged"
                           ContainerContentChanging="ClipListView_ContainerContentChanging"
                           RightTapped="ClipListView_RightTapped"
@@ -410,7 +408,6 @@
                                     Drop="ClipCard_Drop"
                                     PointerEntered="ClipCard_PointerEntered"
                                     PointerExited="ClipCard_PointerExited"
-                                    PointerPressed="ClipCard_PointerPressed"
                                     ToolTipService.ToolTip="{x:Bind TooltipSummary, Mode=OneWay}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions>

@@ -25,6 +25,7 @@ namespace DittoFluent::Core
         constexpr UINT IDM_TRAY_QUIT = 1005;
 
         const wchar_t* kTrayClassName = L"DittoFluentHiddenTrayWnd";
+        TrayAndHotkey* g_activeTrayInstance = nullptr;
     }
 
     TrayAndHotkey::TrayAndHotkey() = default;
@@ -82,6 +83,15 @@ namespace DittoFluent::Core
         // Event-driven clipboard listener (0.0% idle CPU)
         AddClipboardFormatListener(m_hwnd);
 
+        // Track the real external foreground window continuously so clicking Tray Icon or Start Menu never overwrites it with Shell_TrayWnd!
+        g_activeTrayInstance = this;
+        HWND curFg = GetForegroundWindow();
+        if (IsRealExternalTargetWindow(curFg)) m_lastExternalHwnd = curFg;
+        m_fgHook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+            nullptr, &TrayAndHotkey::ForegroundEventProc,
+            0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+
         // Load app icon or crisp stock icon fallback
         wchar_t exePath[MAX_PATH]{};
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -102,6 +112,13 @@ namespace DittoFluent::Core
 
     void TrayAndHotkey::Shutdown()
     {
+        if (m_fgHook)
+        {
+            UnhookWinEvent(m_fgHook);
+            m_fgHook = nullptr;
+        }
+        if (g_activeTrayInstance == this) g_activeTrayInstance = nullptr;
+
         if (m_hwnd)
         {
             KillTimer(m_hwnd, TIMER_MAINTENANCE);
@@ -270,17 +287,47 @@ namespace DittoFluent::Core
         if (m_hwnd) SetTimer(m_hwnd, TIMER_DELAYED_TRIM, delayMs, nullptr);
     }
 
+    bool TrayAndHotkey::IsRealExternalTargetWindow(HWND hwnd)
+    {
+        if (!hwnd || !IsWindow(hwnd) || !IsWindowVisible(hwnd)) return false;
+
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == 0 || pid == GetCurrentProcessId()) return false;
+
+        wchar_t cls[128]{};
+        if (GetClassNameW(hwnd, cls, 128) > 0)
+        {
+            std::wstring c(cls);
+            // Never treat Windows Taskbar, System Tray, Start Menu, or Desktop wallpaper as a paste target!
+            if (c == L"Shell_TrayWnd" ||
+                c == L"Shell_SecondaryTrayWnd" ||
+                c == L"NotifyIconOverflowWindow" ||
+                c == L"TopLevelWindowForOverflowXamlIsland" ||
+                c == L"TaskListThumbnailWnd" ||
+                c == L"Progman" ||
+                c == L"WorkerW" ||
+                c == L"Windows.UI.Core.CoreWindow" ||
+                c == L"XamlExplorerHostIslandWindow")
+                return false;
+        }
+        return true;
+    }
+
+    void CALLBACK TrayAndHotkey::ForegroundEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD)
+    {
+        if (g_activeTrayInstance && IsRealExternalTargetWindow(hwnd))
+        {
+            g_activeTrayInstance->m_lastExternalHwnd = hwnd;
+        }
+    }
+
     void TrayAndHotkey::CaptureExternalForeground(HWND ownMainHwnd, HWND ownSettingsHwnd)
     {
         HWND fg = GetForegroundWindow();
-        if (fg && fg != ownMainHwnd && fg != ownSettingsHwnd && fg != m_hwnd)
+        if (fg && fg != ownMainHwnd && fg != ownSettingsHwnd && fg != m_hwnd && IsRealExternalTargetWindow(fg))
         {
-            DWORD fgPid = 0;
-            GetWindowThreadProcessId(fg, &fgPid);
-            if (fgPid != GetCurrentProcessId())
-            {
-                m_lastExternalHwnd = fg;
-            }
+            m_lastExternalHwnd = fg;
         }
     }
 

@@ -384,7 +384,10 @@ namespace DittoFluent::Core
         {
             EmptyClipboard();
 
-            if (transform != PasteTransform::Default || hasVars)
+            // If user requested PlainText/Transform on a clip that has text, paste transformed plain text;
+            // if the clip is an image/file with no plain text, gracefully fall back to pasting its native formats!
+            bool useTextPath = (transform != PasteTransform::Default || hasVars) && !rawPlain.empty();
+            if (useTextPath)
             {
                 std::wstring expanded = hasVars
                     ? TextTransforms::ExpandSnippetVariables(rawPlain, currentClipboardText)
@@ -447,26 +450,41 @@ namespace DittoFluent::Core
 
         if (sendCtrlV)
         {
-            if (targetHwnd && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(targetHwnd))
+            HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
+            if (effectiveTarget && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
             {
                 if (outTargetElevated) *outTargetElevated = true;
                 return true;
             }
-            // Perform focus restore + Ctrl+V safely without capturing `this`
-            std::thread([targetHwnd]() {
-                if (targetHwnd && IsWindow(targetHwnd))
+
+            // If target window is NOT already foreground (e.g. user focused SearchBox), restore foreground SYNCHRONOUSLY while we still have focus rights!
+            if (effectiveTarget && IsWindow(effectiveTarget) && GetForegroundWindow() != effectiveTarget)
+            {
+                DWORD curThread = GetCurrentThreadId();
+                DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+                DWORD targetThread = GetWindowThreadProcessId(effectiveTarget, nullptr);
+                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
+                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
+
+                if (IsIconic(effectiveTarget)) ShowWindow(effectiveTarget, SW_RESTORE);
+                BringWindowToTop(effectiveTarget);
+                SetForegroundWindow(effectiveTarget);
+
+                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
+                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
+            }
+
+            // Inject Ctrl+V after waiting briefly for target focus & modifier release
+            std::thread([effectiveTarget]() {
+                if (effectiveTarget && IsWindow(effectiveTarget))
                 {
-                    DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                    DWORD targetThread = GetWindowThreadProcessId(targetHwnd, nullptr);
-                    if (fgThread != targetThread)
-                        AttachThreadInput(fgThread, targetThread, TRUE);
-
-                    SetForegroundWindow(targetHwnd);
-
-                    if (fgThread != targetThread)
-                        AttachThreadInput(fgThread, targetThread, FALSE);
+                    for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
+                    {
+                        SetForegroundWindow(effectiveTarget);
+                        Sleep(12);
+                    }
                 }
-                Sleep(45);
+                Sleep(30);
                 ClipboardMonitor::SendCtrlVInput();
             }).detach();
         }
@@ -542,21 +560,33 @@ namespace DittoFluent::Core
 
         if (sendCtrlV)
         {
-            if (targetHwnd && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(targetHwnd))
+            HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
+            if (effectiveTarget && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
             {
                 if (outTargetElevated) *outTargetElevated = true;
                 return true;
             }
-            std::thread([targetHwnd]() {
-                if (targetHwnd && IsWindow(targetHwnd))
+            if (effectiveTarget && IsWindow(effectiveTarget) && GetForegroundWindow() != effectiveTarget)
+            {
+                DWORD curThread = GetCurrentThreadId();
+                DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+                DWORD targetThread = GetWindowThreadProcessId(effectiveTarget, nullptr);
+                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
+                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
+                SetForegroundWindow(effectiveTarget);
+                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
+                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
+            }
+            std::thread([effectiveTarget]() {
+                if (effectiveTarget && IsWindow(effectiveTarget))
                 {
-                    DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                    DWORD targetThread = GetWindowThreadProcessId(targetHwnd, nullptr);
-                    if (fgThread != targetThread) AttachThreadInput(fgThread, targetThread, TRUE);
-                    SetForegroundWindow(targetHwnd);
-                    if (fgThread != targetThread) AttachThreadInput(fgThread, targetThread, FALSE);
+                    for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
+                    {
+                        SetForegroundWindow(effectiveTarget);
+                        Sleep(12);
+                    }
                 }
-                Sleep(45);
+                Sleep(30);
                 ClipboardMonitor::SendCtrlVInput();
             }).detach();
         }
@@ -565,22 +595,36 @@ namespace DittoFluent::Core
 
     void ClipboardMonitor::SendCtrlVInput()
     {
-        // Release any held Shift/Alt/Win keys (e.g. from Shift+Enter or Alt+1) before injecting Ctrl+V
+        // Release ALL currently held left/right modifier keys (critical when triggered via Ctrl+Alt+V, Ctrl+Shift+V, Shift+Enter, Alt+1..9)
         std::vector<INPUT> inputs;
         auto addKey = [&](WORD vk, DWORD flags) {
             INPUT in{};
             in.type = INPUT_KEYBOARD;
             in.ki.wVk = vk;
+            in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
             in.ki.dwFlags = flags;
             inputs.push_back(in);
         };
 
-        if (GetAsyncKeyState(VK_SHIFT) & 0x8000) addKey(VK_SHIFT, KEYEVENTF_KEYUP);
-        if (GetAsyncKeyState(VK_LSHIFT) & 0x8000) addKey(VK_LSHIFT, KEYEVENTF_KEYUP);
-        if (GetAsyncKeyState(VK_RSHIFT) & 0x8000) addKey(VK_RSHIFT, KEYEVENTF_KEYUP);
-        if (GetAsyncKeyState(VK_MENU) & 0x8000) addKey(VK_MENU, KEYEVENTF_KEYUP);
-        if (GetAsyncKeyState(VK_LWIN) & 0x8000) addKey(VK_LWIN, KEYEVENTF_KEYUP);
-        if (GetAsyncKeyState(VK_RWIN) & 0x8000) addKey(VK_RWIN, KEYEVENTF_KEYUP);
+        const WORD heldMods[] = {
+            VK_LSHIFT, VK_RSHIFT, VK_SHIFT,
+            VK_LMENU, VK_RMENU, VK_MENU,
+            VK_LWIN, VK_RWIN,
+            VK_LCONTROL, VK_RCONTROL, VK_CONTROL
+        };
+        for (WORD mod : heldMods)
+        {
+            if (GetAsyncKeyState(mod) & 0x8000)
+                addKey(mod, KEYEVENTF_KEYUP);
+        }
+
+        // Wait briefly if user is still releasing hotkey chord, then send clean Ctrl+V
+        if (!inputs.empty())
+        {
+            SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
+            inputs.clear();
+            Sleep(25);
+        }
 
         addKey(VK_CONTROL, 0);
         addKey('V', 0);

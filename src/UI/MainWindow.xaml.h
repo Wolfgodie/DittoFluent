@@ -63,7 +63,6 @@ namespace winrt::DittoFluent::implementation
         void BannerOpenUpdateButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void ClipListView_ItemClick(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::ItemClickEventArgs const& e);
-        void ClipListView_DoubleTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const& e);
         void ClipListView_SelectionChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const& e);
         void ClipListView_ContainerContentChanging(Microsoft::UI::Xaml::Controls::ListViewBase const& sender, Microsoft::UI::Xaml::Controls::ContainerContentChangingEventArgs const& args);
         void ClipListView_RightTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::RightTappedRoutedEventArgs const& e);
@@ -72,6 +71,8 @@ namespace winrt::DittoFluent::implementation
         void ClipCard_PointerEntered(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void ClipCard_PointerExited(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
         void ClipCard_PointerPressed(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        void ClipCard_PointerReleased(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        void ClipCard_DoubleTapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const& e);
         void ClipCard_DragOver(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::DragEventArgs const& e);
         void ClipCard_Drop(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::DragEventArgs const& e);
 
@@ -94,6 +95,12 @@ namespace winrt::DittoFluent::implementation
 
     private:
         void ConfigureWindowChrome();
+        void InstallNoActivateHooks();
+        void InstallOutsideClickHook();
+        void RemoveOutsideClickHook();
+        bool ShouldAllowMouseActivateAtScreenPoint(POINT screenPt);
+        static LRESULT CALLBACK NoActivateSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData);
+        static LRESULT CALLBACK OutsideClickMouseHookProc(int nCode, WPARAM wParam, LPARAM lParam);
         void PositionPopupWindow();
         void SaveCurrentGeometry();
         void PopulateList();
@@ -140,6 +147,12 @@ namespace winrt::DittoFluent::implementation
         winrt::DittoFluent::ClipItemViewModel SelectedClip();
 
         HWND m_hwnd = nullptr;
+        HWND m_bridgeHwnd = nullptr;
+        HHOOK m_outsideClickHook = nullptr;
+        int64_t m_middlePressedClipId = -1;
+        int64_t m_leftPressedClipId = -1;
+        int64_t m_lastClickedClipId = -1;
+        uint64_t m_lastClickTick = 0;
         bool m_initialized = false;
         bool m_allowRealClose = false;
         bool m_dialogOpen = false;

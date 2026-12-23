@@ -48,6 +48,7 @@ namespace DittoFluent::Core
 
         HWND LastExternalForeground() const noexcept { return m_lastExternalHwnd; }
         void CaptureExternalForeground(HWND ownMainHwnd, HWND ownSettingsHwnd);
+        static bool IsRealExternalTargetWindow(HWND hwnd);
 
         // Low-resource & elevation helpers
         static void TrimWorkingSet();
@@ -60,6 +61,7 @@ namespace DittoFluent::Core
 
     private:
         static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+        static void CALLBACK ForegroundEventProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD);
         LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
         void ShowTrayContextMenu();
         void AddTrayIcon();
@@ -67,6 +69,7 @@ namespace DittoFluent::Core
 
         HWND m_hwnd = nullptr;
         HWND m_lastExternalHwnd = nullptr;
+        HWINEVENTHOOK m_fgHook = nullptr;
         TrayCallbacks m_callbacks;
         UINT m_taskbarCreatedMsg = 0;
         UINT m_activateExistingMsg = 0;

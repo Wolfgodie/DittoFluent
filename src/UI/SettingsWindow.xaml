@@ -755,7 +755,7 @@
                                                     VerticalAlignment="Center"
                                                     Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                                 <TextBlock x:Name="AboutVersionBadgeText"
-                                                           Text="v1.2.2"
+                                                           Text="v1.2.3"
                                                            FontFamily="{StaticResource FluentSmallFont}"
                                                            FontSize="11"
                                                            FontWeight="SemiBold"
@@ -785,7 +785,7 @@
                                     <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.2 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.3 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
                                     <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentCaptionStyle}" />

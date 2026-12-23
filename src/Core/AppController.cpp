@@ -511,7 +511,12 @@ namespace DittoFluent::Core
         }
         if (onQueueChanged) onQueueChanged();
         if (!m_clipboard) return false;
-        return m_clipboard->PasteClip(nextId, PasteTransform::Default, GetForegroundWindow(), true);
+        HWND fg = GetForegroundWindow();
+        HWND target = TrayAndHotkey::IsRealExternalTargetWindow(fg) ? fg : m_tray.LastExternalForeground();
+        bool elevated = false;
+        bool ok = m_clipboard->PasteClip(nextId, PasteTransform::Default, target, true, &elevated);
+        if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+        return ok;
     }
 
     bool AppController::TogglePin(int64_t clipId)

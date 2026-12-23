@@ -7,6 +7,7 @@
 #include "Core/OcrAndSyntax.h"
 #include "Core/TextTransforms.h"
 
+#include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -15,6 +16,7 @@
 #include <iomanip>
 #include <sstream>
 
+#pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "comdlg32.lib")
 
@@ -53,6 +55,9 @@ namespace winrt::DittoFluent::implementation
             }
             return false;
         }
+
+        constexpr UINT WM_APP_DISMISS_OUTSIDE = WM_APP + 215;
+        MainWindow* g_activeMainWindow = nullptr;
 
         void CountTextStats(const std::wstring& text, size_t& outChars, size_t& outWords, size_t& outLines)
         {
@@ -120,6 +125,17 @@ namespace winrt::DittoFluent::implementation
         m_items = single_threaded_observable_vector<winrt::DittoFluent::ClipItemViewModel>();
         ClipListView().ItemsSource(m_items);
 
+        // Register PointerPressed & PointerReleased with handledEventsToo=true so WinUI ListViewItem
+        // can NEVER swallow Left-Click, Double-Click, or Middle-Click even in WS_EX_NOACTIVATE mode!
+        ClipListView().AddHandler(
+            UIElement::PointerPressedEvent(),
+            box_value(PointerEventHandler(this, &MainWindow::ClipCard_PointerPressed)),
+            true);
+        ClipListView().AddHandler(
+            UIElement::PointerReleasedEvent(),
+            box_value(PointerEventHandler(this, &MainWindow::ClipCard_PointerReleased)),
+            true);
+
         ConfigureWindowChrome();
         ApplyAppearanceAndSettings();
         UpdateFilterPillStates();
@@ -129,6 +145,11 @@ namespace winrt::DittoFluent::implementation
             {
                 args.Cancel(true);
                 HidePopupWindow();
+            }
+            else
+            {
+                RemoveOutsideClickHook();
+                if (g_activeMainWindow == this) g_activeMainWindow = nullptr;
             }
         });
 
@@ -170,6 +191,10 @@ namespace winrt::DittoFluent::implementation
 
         if (m_hwnd)
         {
+            // Non-activating floating popup style (like Windows Clipboard Win+V) so target app NEVER loses focus!
+            LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE | WS_EX_TOPMOST);
+
             DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_ROUND;
             DwmSetWindowAttribute(m_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref, sizeof(pref));
 
@@ -183,6 +208,7 @@ namespace winrt::DittoFluent::implementation
                 if (GetFileAttributesW(ico.c_str()) != INVALID_FILE_ATTRIBUTES)
                     appWin.SetIcon(ico);
             }
+            InstallNoActivateHooks();
         }
 
         auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
@@ -194,6 +220,111 @@ namespace winrt::DittoFluent::implementation
         int initW = s.windowWidth + (m_previewOpen ? (s.previewPaneWidth + 7) : 0);
         appWin.Resize({ initW, s.windowHeight });
         SetPreviewPaneOpen(m_previewOpen);
+    }
+
+    bool MainWindow::ShouldAllowMouseActivateAtScreenPoint(POINT screenPt)
+    {
+        if (m_dialogOpen || !m_hwnd) return true;
+        // Allow activation ONLY when clicking inside the SearchBox so typing search queries works smoothly;
+        // all clip clicks, double-clicks, middle-clicks, scrolling & preview clicks stay non-activating (MA_NOACTIVATE)!
+        try
+        {
+            POINT clientPt = screenPt;
+            ScreenToClient(m_hwnd, &clientPt);
+            UINT dpi = GetDpiForWindow(m_hwnd);
+            double scale = (dpi > 0) ? (static_cast<double>(dpi) / 96.0) : 1.0;
+            auto transform = SearchBox().TransformToVisual(RootGrid());
+            auto topLeft = transform.TransformPoint({ 0.0f, 0.0f });
+            double x0 = topLeft.X * scale;
+            double y0 = topLeft.Y * scale;
+            double x1 = (topLeft.X + SearchBox().ActualWidth() - 130.0) * scale;
+            double y1 = (topLeft.Y + SearchBox().ActualHeight()) * scale;
+            if (clientPt.x >= x0 && clientPt.x <= x1 && clientPt.y >= y0 && clientPt.y <= y1)
+                return true;
+        }
+        catch (...) {}
+        return false;
+    }
+
+    LRESULT CALLBACK MainWindow::NoActivateSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR dwRefData)
+    {
+        auto* self = reinterpret_cast<MainWindow*>(dwRefData);
+        if (msg == WM_MOUSEACTIVATE && self)
+        {
+            POINT pt{};
+            GetCursorPos(&pt);
+            if (!self->ShouldAllowMouseActivateAtScreenPoint(pt))
+                return MA_NOACTIVATE;
+            return MA_ACTIVATE;
+        }
+        if (msg == WM_APP_DISMISS_OUTSIDE && self && hwnd == self->m_hwnd)
+        {
+            auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
+            if (self->IsWindowVisibleNow() && s.hideOnDeactivate && !s.keepOpenPinned && !self->m_dialogOpen)
+                self->HidePopupWindow();
+            return 0;
+        }
+        return DefSubclassProc(hwnd, msg, wParam, lParam);
+    }
+
+    LRESULT CALLBACK MainWindow::OutsideClickMouseHookProc(int nCode, WPARAM wParam, LPARAM lParam)
+    {
+        if (nCode == HC_ACTION && g_activeMainWindow &&
+            (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN || wParam == WM_MBUTTONDOWN))
+        {
+            auto* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lParam);
+            HWND mainHwnd = g_activeMainWindow->m_hwnd;
+            if (mainHwnd && IsWindowVisible(mainHwnd))
+            {
+                RECT rc{};
+                GetWindowRect(mainHwnd, &rc);
+                bool insideMain = PtInRect(&rc, ms->pt) != FALSE;
+                if (!insideMain)
+                {
+                    // Don't dismiss if clicking on a DittoFluent context menu, tooltip, or Settings window
+                    HWND hit = WindowFromPoint(ms->pt);
+                    DWORD hitPid = 0;
+                    if (hit) GetWindowThreadProcessId(hit, &hitPid);
+                    if (hitPid != GetCurrentProcessId())
+                    {
+                        PostMessageW(mainHwnd, WM_APP_DISMISS_OUTSIDE, 0, 0);
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    void MainWindow::InstallNoActivateHooks()
+    {
+        if (!m_hwnd) return;
+        g_activeMainWindow = this;
+        SetWindowSubclass(m_hwnd, &MainWindow::NoActivateSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+
+        HWND child = FindWindowExW(m_hwnd, nullptr, L"Microsoft.UI.Content.DesktopChildSiteBridge", nullptr);
+        if (child && child != m_bridgeHwnd)
+        {
+            m_bridgeHwnd = child;
+            SetWindowSubclass(m_bridgeHwnd, &MainWindow::NoActivateSubclassProc, 2, reinterpret_cast<DWORD_PTR>(this));
+        }
+    }
+
+    void MainWindow::InstallOutsideClickHook()
+    {
+        if (!m_outsideClickHook)
+        {
+            g_activeMainWindow = this;
+            m_outsideClickHook = SetWindowsHookExW(WH_MOUSE_LL, &MainWindow::OutsideClickMouseHookProc, GetModuleHandleW(nullptr), 0);
+        }
+    }
+
+    void MainWindow::RemoveOutsideClickHook()
+    {
+        if (m_outsideClickHook)
+        {
+            UnhookWindowsHookEx(m_outsideClickHook);
+            m_outsideClickHook = nullptr;
+        }
     }
 
     void MainWindow::UpdateDynamicShortcutToolTips()
@@ -269,8 +400,9 @@ namespace winrt::DittoFluent::implementation
             break;
         }
 
+        // Keep popup topmost while open just like Windows Clipboard (Win+V)
         if (auto presenter = AppWindow().Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
-            presenter.IsAlwaysOnTop(s.keepOpenPinned);
+            presenter.IsAlwaysOnTop(true);
 
         PinWindowToggleButton().IsChecked(s.keepOpenPinned);
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
@@ -347,12 +479,6 @@ namespace winrt::DittoFluent::implementation
     {
         ::DittoFluent::Core::AppController::Instance().TouchActivity();
         PositionPopupWindow();
-        if (m_hwnd)
-        {
-            ShowWindow(m_hwnd, SW_SHOW);
-            SetForegroundWindow(m_hwnd);
-        }
-        Activate();
         if (m_dirtyWhileHidden || m_items.Size() == 0)
         {
             m_dirtyWhileHidden = false;
@@ -364,15 +490,26 @@ namespace winrt::DittoFluent::implementation
         }
         RefreshQueueBanner();
 
-        SearchBox().Focus(FocusState::Programmatic);
-        SearchBox().SelectAll();
-
         if (m_items.Size() > 0 && ClipListView().SelectedIndex() < 0)
             ClipListView().SelectedIndex(0);
+
+        if (m_hwnd)
+        {
+            // Ensure bridge child is subclassed too, then show WITHOUT stealing focus from the user's active app!
+            InstallNoActivateHooks();
+            SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
+        }
+        InstallOutsideClickHook();
     }
 
     void MainWindow::HidePopupWindow()
     {
+        RemoveOutsideClickHook();
+        m_middlePressedClipId = -1;
+        m_leftPressedClipId = -1;
+        m_lastClickedClipId = -1;
+        m_lastClickTick = 0;
         SaveCurrentGeometry();
         ClearPreviewSurfaces();
         ToastInfoBar().IsOpen(false);
@@ -421,15 +558,15 @@ namespace winrt::DittoFluent::implementation
             auto hk = ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(
                 ctrl.Settings().queuePasteModifiers, ctrl.Settings().queuePasteVk);
             std::wostringstream hdr;
-            hdr << L"Paste Queue · " << count << (count == 1 ? L" item" : L" items")
+            hdr << L"Sequential Paste Queue · " << count << (count == 1 ? L" item left" : L" items left")
                 << (mode ? L" (Recording copies)" : L"");
             QueueHeaderText().Text(hstring(hdr.str()));
 
             auto nextTitle = ctrl.PeekQueueTitle();
             if (!nextTitle.empty())
-                QueueNextText().Text(hstring(L"Next (" + hk + L"): " + nextTitle));
+                QueueNextText().Text(hstring(L"Press " + hk + L" to paste #1: " + nextTitle));
             else
-                QueueNextText().Text(hstring(L"Copy items in order, then press " + hk + L" to paste one-by-one"));
+                QueueNextText().Text(hstring(L"Copy items (#1, #2, #3…), then press " + hk + L" in each field to paste in order"));
         }
     }
 
@@ -647,8 +784,8 @@ namespace winrt::DittoFluent::implementation
         if (ids.size() >= 2)
         {
             auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-            if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
             ctrl.PasteMultipleClips(ids, L"\r\n", ctrl.Settings().autoPasteOnSelect);
+            if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
             return;
         }
 
@@ -672,8 +809,9 @@ namespace winrt::DittoFluent::implementation
     {
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
         bool autoPaste = ctrl.Settings().autoPasteOnSelect;
-        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
+        // Paste FIRST (restores focus synchronously if needed while we still hold rights), THEN dismiss popup!
         ctrl.PasteClip(clipId, transform, autoPaste);
+        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
     }
 
     void MainWindow::RootGrid_KeyDown(IInspectable const&, KeyRoutedEventArgs const& e)
@@ -921,8 +1059,8 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::QueuePasteNextButton_Click(IInspectable const&, RoutedEventArgs const&)
     {
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
         ctrl.PasteNextFromQueue();
+        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
     }
 
     void MainWindow::QueueClearButton_Click(IInspectable const&, RoutedEventArgs const&)
@@ -936,8 +1074,8 @@ namespace winrt::DittoFluent::implementation
         auto ids = GetSelectedClipIds();
         if (ids.empty()) return;
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
         ctrl.PasteMultipleClips(ids, L"\r\n", ctrl.Settings().autoPasteOnSelect);
+        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
     }
 
     void MainWindow::MultiPasteComma_Click(IInspectable const&, RoutedEventArgs const&)
@@ -945,8 +1083,8 @@ namespace winrt::DittoFluent::implementation
         auto ids = GetSelectedClipIds();
         if (ids.empty()) return;
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
         ctrl.PasteMultipleClips(ids, L", ", ctrl.Settings().autoPasteOnSelect);
+        if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
     }
 
     void MainWindow::MultiQueueAll_Click(IInspectable const&, RoutedEventArgs const&)
@@ -1128,50 +1266,108 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
-    void MainWindow::ClipListView_ItemClick(IInspectable const&, ItemClickEventArgs const& e)
+    void MainWindow::ClipListView_ItemClick(IInspectable const&, ItemClickEventArgs const&)
     {
-        // Let Ctrl+Click / Shift+Click build multi-selection cleanly
-        if (IsKeyDownNow(VirtualKey::Control) || IsKeyDownNow(VirtualKey::Shift))
-            return;
-
-        if (auto vm = e.ClickedItem().try_as<winrt::DittoFluent::ClipItemViewModel>())
-        {
-            auto action = ::DittoFluent::Core::AppController::Instance().Settings().leftClickAction;
-            ExecuteMouseAction(action, vm);
-        }
+        // Handled cleanly via handledEventsToo PointerPressed/PointerReleased below
     }
 
-    void MainWindow::ClipListView_DoubleTapped(IInspectable const&, DoubleTappedRoutedEventArgs const& e)
+    void MainWindow::ClipCard_DoubleTapped(IInspectable const&, DoubleTappedRoutedEventArgs const&)
+    {
+        // Handled deterministically in ClipCard_PointerReleased
+    }
+
+    void MainWindow::ClipCard_PointerPressed(IInspectable const&, PointerRoutedEventArgs const& e)
     {
         auto orig = e.OriginalSource().try_as<DependencyObject>();
         if (orig && IsDescendantOfButton(orig, ClipListView())) return;
 
-        auto fe = e.OriginalSource().try_as<FrameworkElement>();
+        DependencyObject cur = orig;
         winrt::DittoFluent::ClipItemViewModel vm{ nullptr };
-        while (fe && !vm)
+        while (cur && !vm)
         {
-            vm = fe.DataContext().try_as<winrt::DittoFluent::ClipItemViewModel>();
-            if (!vm) fe = VisualTreeHelper::GetParent(fe).try_as<FrameworkElement>();
+            if (auto fe = cur.try_as<FrameworkElement>())
+                vm = fe.DataContext().try_as<winrt::DittoFluent::ClipItemViewModel>();
+            if (!vm) cur = VisualTreeHelper::GetParent(cur);
         }
         if (!vm) return;
 
-        auto action = ::DittoFluent::Core::AppController::Instance().Settings().doubleClickAction;
-        ExecuteMouseAction(action, vm);
-        e.Handled(true);
+        auto props = e.GetCurrentPoint(ClipListView()).Properties();
+        if (props.IsMiddleButtonPressed())
+        {
+            m_middlePressedClipId = vm.ClipId();
+            m_leftPressedClipId = -1;
+            e.Handled(true);
+            return;
+        }
+        if (props.IsLeftButtonPressed())
+        {
+            // Let Ctrl+Click / Shift+Click build multi-selection cleanly
+            if (IsKeyDownNow(VirtualKey::Control) || IsKeyDownNow(VirtualKey::Shift))
+            {
+                m_leftPressedClipId = -1;
+                return;
+            }
+            m_leftPressedClipId = vm.ClipId();
+        }
     }
 
-    void MainWindow::ClipCard_PointerPressed(IInspectable const& sender, PointerRoutedEventArgs const& e)
+    void MainWindow::ClipCard_PointerReleased(IInspectable const&, PointerRoutedEventArgs const& e)
     {
-        auto fe = sender.try_as<FrameworkElement>();
-        if (!fe) return;
-        auto pt = e.GetCurrentPoint(fe);
-        if (!pt.Properties().IsMiddleButtonPressed()) return;
-
-        if (auto vm = fe.DataContext().try_as<winrt::DittoFluent::ClipItemViewModel>())
+        auto orig = e.OriginalSource().try_as<DependencyObject>();
+        if (orig && IsDescendantOfButton(orig, ClipListView()))
         {
+            m_middlePressedClipId = -1;
+            m_leftPressedClipId = -1;
+            return;
+        }
+
+        DependencyObject cur = orig;
+        winrt::DittoFluent::ClipItemViewModel vm{ nullptr };
+        while (cur && !vm)
+        {
+            if (auto fe = cur.try_as<FrameworkElement>())
+                vm = fe.DataContext().try_as<winrt::DittoFluent::ClipItemViewModel>();
+            if (!vm) cur = VisualTreeHelper::GetParent(cur);
+        }
+        if (!vm)
+        {
+            m_middlePressedClipId = -1;
+            m_leftPressedClipId = -1;
+            return;
+        }
+
+        // 1. Middle-Click release -> execute middleClickAction (default: PastePlainText)
+        if (m_middlePressedClipId == vm.ClipId())
+        {
+            m_middlePressedClipId = -1;
             auto action = ::DittoFluent::Core::AppController::Instance().Settings().middleClickAction;
             ExecuteMouseAction(action, vm);
             e.Handled(true);
+            return;
+        }
+
+        // 2. Left-Click release -> detect Double-Click vs Single Left-Click deterministically!
+        if (m_leftPressedClipId == vm.ClipId())
+        {
+            m_leftPressedClipId = -1;
+            uint64_t nowTick = GetTickCount64();
+            uint64_t dblMs = static_cast<uint64_t>(GetDoubleClickTime());
+            if (dblMs < 250 || dblMs > 1200) dblMs = 500;
+
+            if (vm.ClipId() == m_lastClickedClipId && (nowTick - m_lastClickTick) <= dblMs)
+            {
+                m_lastClickedClipId = -1;
+                m_lastClickTick = 0;
+                auto dblAction = ::DittoFluent::Core::AppController::Instance().Settings().doubleClickAction;
+                ExecuteMouseAction(dblAction, vm);
+                e.Handled(true);
+                return;
+            }
+
+            m_lastClickedClipId = vm.ClipId();
+            m_lastClickTick = nowTick;
+            auto leftAction = ::DittoFluent::Core::AppController::Instance().Settings().leftClickAction;
+            ExecuteMouseAction(leftAction, vm);
         }
     }
 

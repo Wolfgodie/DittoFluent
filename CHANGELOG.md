@@ -2,6 +2,15 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.2.3] — 2026-12-23
+
+### Fixed
+- **Zero-Focus-Loss Overlay (Like Windows Clipboard `Win+V`):** Added `WS_EX_NOACTIVATE` + `WM_MOUSEACTIVATE (MA_NOACTIVATE)` subclassing on `MainWindow` and its XAML bridge plus click-outside dismiss, so opening DittoFluent and clicking/double-clicking/middle-clicking clips **never steals focus** from your active app (clicking directly inside the Search box still activates seamlessly for typing).
+- **Direct Paste on Double-Click & Middle-Click:**
+  - Added continuous `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` tracking that ignores Windows Taskbar (`Shell_TrayWnd`), Start Menu, and Desktop wallpaper so your real target window is never overwritten.
+  - Restores focus synchronously before hiding the popup, binds `DoubleTapped` directly on clip cards, and triggers middle-click on button release (`PointerReleased`) so `Ctrl+V` pastes directly into your active app instead of only queueing onto the clipboard.
+- **Sequential Paste (`Ctrl+Alt+V`) & Global Plain-Text Paste (`Ctrl+Shift+V`):** Fixed `SendCtrlVInput()` to release all left/right modifier keys (`VK_LMENU`, `VK_RMENU`, `VK_LSHIFT`, `VK_RSHIFT`, `VK_LCONTROL`, `VK_RCONTROL`, `VK_LWIN`, `VK_RWIN`) with hardware scan codes before injecting `Ctrl+V`, and clarified step-by-step instructions in the Sequential Paste Queue banner.
+
 ## [1.2.2] — 2026-12-23
 
 ### Added

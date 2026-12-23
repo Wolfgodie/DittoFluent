@@ -19,7 +19,7 @@
 ## Quick Start
 
 ### Option 1 — Download Standalone Release (Recommended)
-1. Download **`DittoFluent-v1.2.2-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
+1. Download **`DittoFluent-v1.2.3-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
 2. Extract anywhere (e.g. `%LOCALAPPDATA%\Programs\DittoFluent`) and run **`DittoFluent.exe`**.
    - Fully self-contained Windows App SDK 1.7 runtime included—no installer, no MSIX certificate, no `.NET` required.
    - Future updates download right inside **Settings → About & Updates** with multi-segment acceleration, SHA-256 verification, persistent pause/resume across restarts, and zero-UAC automatic restart.
