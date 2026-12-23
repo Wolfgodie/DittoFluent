@@ -75,7 +75,7 @@ namespace winrt::DittoFluent::implementation
             }
         }
 
-        Windows::Foundation::IAsyncOperation<BitmapImage> CreateBitmapFromPngBytesAsync(std::vector<uint8_t> bytes)
+        Windows::Foundation::IAsyncOperation<BitmapImage> CreateBitmapFromPngBytesAsync(std::vector<uint8_t> bytes, int decodeWidth = 0)
         {
             InMemoryRandomAccessStream stream;
             DataWriter writer(stream);
@@ -85,6 +85,7 @@ namespace winrt::DittoFluent::implementation
             stream.Seek(0);
 
             BitmapImage bmp;
+            if (decodeWidth > 0) bmp.DecodePixelWidth(decodeWidth);
             co_await bmp.SetSourceAsync(stream);
             co_return bmp;
         }
@@ -344,6 +345,7 @@ namespace winrt::DittoFluent::implementation
 
     void MainWindow::ShowPopupWindow()
     {
+        ::DittoFluent::Core::AppController::Instance().TouchActivity();
         PositionPopupWindow();
         if (m_hwnd)
         {
@@ -383,6 +385,8 @@ namespace winrt::DittoFluent::implementation
         if (ctrl.Settings().trimMemoryOnHide)
         {
             m_items.Clear();
+            m_appIconCache.clear();
+            m_lastSelectedVm = nullptr;
             m_dirtyWhileHidden = true;
             ctrl.ReclaimIdleMemory();
         }
@@ -579,27 +583,15 @@ namespace winrt::DittoFluent::implementation
         UpdateStatusBar(searchMicros);
     }
 
-    void MainWindow::UpdateStatusBar(double searchMicros)
+    void MainWindow::UpdateStatusBar(double)
     {
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
         auto stats = ctrl.GetPerfStats();
-        auto hk = ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(
-            ctrl.Settings().hotkeyModifiers, ctrl.Settings().hotkeyVk);
 
         std::wostringstream left;
-        left << stats.totalClips << L" clips";
+        left << stats.totalClips << (stats.totalClips == 1 ? L" clip" : L" clips");
         if (stats.pinnedClips > 0) left << L" · " << stats.pinnedClips << L" pinned";
-        left << L" · " << hk;
         StatusLeftText().Text(hstring(left.str()));
-
-        std::wostringstream perf;
-        perf << std::fixed << std::setprecision(1) << stats.workingSetMB << L" MB RAM";
-        if (searchMicros > 0.0)
-        {
-            if (searchMicros < 1000.0) perf << L" · " << static_cast<int>(searchMicros) << L" µs";
-            else perf << L" · " << std::setprecision(2) << (searchMicros / 1000.0) << L" ms";
-        }
-        StatusPerfText().Text(hstring(perf.str()));
     }
 
     winrt::DittoFluent::ClipItemViewModel MainWindow::SelectedClip()
@@ -1182,6 +1174,7 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::ClipListView_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (!m_initialized) return;
+        ::DittoFluent::Core::AppController::Instance().TouchActivity();
         UpdateSelectedCardAccent();
         UpdateMultiSelectBar();
         if (m_previewOpen) UpdatePreviewPane(SelectedClip());
@@ -1196,7 +1189,13 @@ namespace winrt::DittoFluent::implementation
             if (auto badges = FindDescendantByName(container, L"CardBadgesPanel")) badges.Visibility(Visibility::Visible);
         }
 
-        if (args.InRecycleQueue()) return;
+        if (args.InRecycleQueue())
+        {
+            // Release off-screen decoded image thumbnails to prevent RAM spikes while scrolling
+            if (auto vm = args.Item().try_as<winrt::DittoFluent::ClipItemViewModel>(); vm && vm.IsImage())
+                vm.ThumbnailSource(nullptr);
+            return;
+        }
         auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
 
         if (auto vm = args.Item().try_as<winrt::DittoFluent::ClipItemViewModel>())
@@ -1524,21 +1523,29 @@ namespace winrt::DittoFluent::implementation
         try
         {
             if (!item || bytes.empty()) co_return;
-            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes));
+            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes), 96);
             if (item && bmp) item.ThumbnailSource(bmp);
         }
         catch (...) {}
     }
 
     winrt::fire_and_forget MainWindow::ApplyAppIconBytesAsync(
+        winrt::weak_ref<MainWindow> weakWin,
+        std::wstring exeKey,
         winrt::DittoFluent::ClipItemViewModel item,
         std::vector<uint8_t> bytes)
     {
         try
         {
             if (!item || bytes.empty()) co_return;
-            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes));
-            if (item && bmp) item.AppIconSource(bmp);
+            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes), 16);
+            if (!bmp) co_return;
+            if (auto self = weakWin.get())
+            {
+                if (self->m_appIconCache.size() < 48)
+                    self->m_appIconCache[exeKey] = bmp;
+            }
+            if (item) item.AppIconSource(bmp);
         }
         catch (...) {}
     }
@@ -1548,19 +1555,33 @@ namespace winrt::DittoFluent::implementation
         if (!item) return;
         std::wstring exeName(item.SourceAppName().c_str());
         if (exeName.empty() || exeName == L"Unknown" || exeName == L"Ditto Import") return;
+
+        // Instant zero-allocation cache hit: share 1 tiny BitmapImage across all clips from the same app!
+        auto key = ::DittoFluent::Core::Database::ToLowerFast(exeName);
+        if (auto it = m_appIconCache.find(key); it != m_appIconCache.end())
+        {
+            item.AppIconSource(it->second);
+            return;
+        }
+
         uint64_t gen = m_listGeneration;
         auto dispatcher = DispatcherQueue();
         auto weakWin = get_weak();
         winrt::DittoFluent::ClipItemViewModel itemCopy = item;
 
-        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([exeName, gen, itemCopy, weakWin, dispatcher]() mutable {
+        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([exeName, key, gen, itemCopy, weakWin, dispatcher]() mutable {
             std::vector<uint8_t> png;
             if (!::DittoFluent::Core::TextTransforms::GetAppIconPng(exeName, png) || png.empty()) return;
-            dispatcher.TryEnqueue([weakWin, gen, itemCopy, bytes = std::move(png)]() mutable {
+            dispatcher.TryEnqueue([weakWin, gen, key, itemCopy, bytes = std::move(png)]() mutable {
                 if (auto self = weakWin.get())
                 {
                     if (self->m_listGeneration != gen) return;
-                    MainWindow::ApplyAppIconBytesAsync(std::move(itemCopy), std::move(bytes));
+                    if (auto it = self->m_appIconCache.find(key); it != self->m_appIconCache.end())
+                    {
+                        itemCopy.AppIconSource(it->second);
+                        return;
+                    }
+                    MainWindow::ApplyAppIconBytesAsync(weakWin, std::move(key), std::move(itemCopy), std::move(bytes));
                 }
             });
         });
@@ -1574,7 +1595,7 @@ namespace winrt::DittoFluent::implementation
         try
         {
             if (bytes.empty()) co_return;
-            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes));
+            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes), 520);
             if (auto self = weakWin.get())
             {
                 auto cur = self->SelectedClip();

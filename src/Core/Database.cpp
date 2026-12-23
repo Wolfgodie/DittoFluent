@@ -238,12 +238,12 @@ namespace DittoFluent::Core
             return false;
         }
 
-        // High-performance, low-memory SQLite pragmas
+        // High-performance, ultra-low-memory SQLite pragmas (no 64 MB mmap working-set bloat!)
         ExecSql("PRAGMA journal_mode = WAL;");
         ExecSql("PRAGMA synchronous = NORMAL;");
         ExecSql("PRAGMA temp_store = MEMORY;");
-        ExecSql("PRAGMA cache_size = -8000;");      // Bounded 8 MB page cache
-        ExecSql("PRAGMA mmap_size = 67108864;");    // 64 MB mmap for instant reads
+        ExecSql("PRAGMA cache_size = -2000;");      // Bounded 2 MB page cache
+        ExecSql("PRAGMA mmap_size = 0;");           // Keep BLOB pages out of process Working Set
         ExecSql("PRAGMA foreign_keys = ON;");
         ExecSql("PRAGMA busy_timeout = 3000;");
 
@@ -320,6 +320,8 @@ namespace DittoFluent::Core
         ExecSql("ALTER TABLE Clips ADD COLUMN expires_at_epoch INTEGER NOT NULL DEFAULT 0;");
         ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_mods INTEGER NOT NULL DEFAULT 0;");
         ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_vk INTEGER NOT NULL DEFAULT 0;");
+        // Self-heal any legacy mojibake multiplication sign in previously captured image titles
+        ExecSql("UPDATE Clips SET title = REPLACE(title, '\xC3\x83\xE2\x80\x94', '\xC3\x97') WHERE title LIKE '%\xC3\x83\xE2\x80\x94%';");
         BackfillFtsIfNeeded();
         return true;
     }
@@ -1167,10 +1169,20 @@ namespace DittoFluent::Core
         return ok;
     }
 
+    void Database::OptimizeQuietly()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return;
+        ExecSql("PRAGMA wal_checkpoint(PASSIVE);");
+        ExecSql("PRAGMA optimize;");
+        ExecSql("PRAGMA shrink_memory;");
+    }
+
     void Database::ShrinkMemory()
     {
         std::lock_guard lock(m_mutex);
         if (!m_db) return;
+        ExecSql("PRAGMA wal_checkpoint(PASSIVE);");
         ExecSql("PRAGMA shrink_memory;");
     }
 

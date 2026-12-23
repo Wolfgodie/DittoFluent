@@ -68,6 +68,7 @@ namespace DittoFluent::Core
         // Maintenance & Performance
         void EnforceLimits(int maxClips, int expireDays);
         bool VacuumAndOptimize();
+        void OptimizeQuietly();
         void ShrinkMemory();
         double GetDatabaseSizeMB() const;
 

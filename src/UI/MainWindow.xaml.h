@@ -4,6 +4,7 @@
 #include "Models/ClipModels.h"
 #include "Models/ClipItemViewModel.h"
 #include "Core/UpdateManager.h"
+#include <unordered_map>
 
 namespace winrt::DittoFluent::implementation
 {
@@ -116,6 +117,8 @@ namespace winrt::DittoFluent::implementation
             winrt::DittoFluent::ClipItemViewModel item,
             std::vector<uint8_t> bytes);
         static winrt::fire_and_forget ApplyAppIconBytesAsync(
+            winrt::weak_ref<MainWindow> weakWin,
+            std::wstring exeKey,
             winrt::DittoFluent::ClipItemViewModel item,
             std::vector<uint8_t> bytes);
         static winrt::fire_and_forget ApplyPreviewBytesAsync(
@@ -152,6 +155,7 @@ namespace winrt::DittoFluent::implementation
         int64_t m_activeGroupId = -1;
         std::wstring m_activeGroupName;
         winrt::DittoFluent::ClipItemViewModel m_lastSelectedVm{ nullptr };
+        std::unordered_map<std::wstring, Microsoft::UI::Xaml::Media::Imaging::BitmapImage> m_appIconCache;
 
         Windows::Foundation::Collections::IObservableVector<winrt::DittoFluent::ClipItemViewModel> m_items{ nullptr };
     };

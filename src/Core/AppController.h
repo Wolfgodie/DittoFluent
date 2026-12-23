@@ -87,6 +87,8 @@ namespace DittoFluent::Core
         // Maintenance & Stats
         PerfStats GetPerfStats() const;
         void ReclaimIdleMemory();
+        void TouchActivity();
+        void AutoOptimizeIfIdle();
         ImportStats ImportClassicDitto();
         bool VacuumDatabase();
         int PurgeNonPinned();
@@ -138,5 +140,10 @@ namespace DittoFluent::Core
         // Undo Delete stack (bounded to 15 clips)
         mutable std::mutex m_undoMutex;
         std::deque<DeletedClipBackup> m_undoStack;
+
+        // Automatic idle self-optimization timestamps (epoch seconds)
+        std::atomic<int64_t> m_lastActivityEpoch{ 0 };
+        std::atomic<int64_t> m_lastAutoTrimEpoch{ 0 };
+        std::atomic<int64_t> m_lastDbOptimizeEpoch{ 0 };
     };
 }

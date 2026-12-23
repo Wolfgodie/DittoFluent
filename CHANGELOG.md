@@ -2,6 +2,15 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.2.1] — 2026-12-23
+
+### Improved & Fixed
+- **Single Ultra-Thin Selection Line:** Disabled WinUI 3's duplicate built-in `ListViewItem` selection indicator so only one razor-thin `1.5px` accent line highlights the selected clip.
+- **Apple-Style Ultra-Thin Overlay Scrollbars:** Replaced thick WinUI scrollbars with floating translucent `3px` pill thumbs (expanding cleanly to `5px` on hover, no arrows, transparent track) across the entire app.
+- **Minimal Human-Friendly Status Bar:** Removed the bottom-bar RAM and microsecond latency readout, leaving a clean clip & pin count.
+- **Lower RAM & Automatic Self-Optimization:** Disabled SQLite's 64 MB `mmap_size`, bounded SQLite page cache to 2 MB, shared a single cached `BitmapImage` per source app icon, applied `DecodePixelWidth` sizing, released off-screen recycled thumbnails, and added automatic idle self-optimization (reclaiming thumbnails, SQLite cache, heap, and working set after 20s idle + periodic quiet DB optimization every 6h).
+- **UTF-8 Text Rendering Fix (`/utf-8`):** Fixed `Â·` / `Ã—` character mojibake across all UI strings and automatically self-healed previously captured image clip titles.
+
 ## [1.2.0] — 2026-12-23
 
 ### Added

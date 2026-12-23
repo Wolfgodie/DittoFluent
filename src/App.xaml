@@ -43,7 +43,108 @@
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
             </Style>
 
-            <!-- Global Fluent ToolTip Style (rounded, depth border, crisp caption) -->
+            <!-- Apple-inspired Ultra-Thin Floating Overlay ScrollBar (no arrows, transparent track, slim rounded pill thumb) -->
+            <Style x:Key="AppleThinScrollThumbStyle" TargetType="Thumb">
+                <Setter Property="Background" Value="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Thumb">
+                            <Border x:Name="ThumbPill"
+                                    Background="{TemplateBinding Background}"
+                                    CornerRadius="2.5"
+                                    Opacity="0.45" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style TargetType="ScrollBar">
+                <Setter Property="MinWidth" Value="8" />
+                <Setter Property="MinHeight" Value="8" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{ThemeResource ControlStrongFillColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ScrollBar">
+                            <Grid x:Name="Root" Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="VerticalThumb.Width" Value="5" />
+                                                <Setter Target="VerticalThumb.Opacity" Value="0.9" />
+                                                <Setter Target="HorizontalThumb.Height" Value="5" />
+                                                <Setter Target="HorizontalThumb.Opacity" Value="0.9" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="ScrollingIndicatorStates">
+                                        <VisualState x:Name="NoIndicator">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="TouchIndicator">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.75" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="MouseIndicator">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+
+                                <!-- Vertical slim track (no arrows) -->
+                                <Grid x:Name="VerticalRoot" Visibility="Collapsed" Width="8" Padding="1,4,2,4">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                    </Grid.RowDefinitions>
+                                    <RepeatButton x:Name="VerticalLargeDecrease" Grid.Row="0" Opacity="0" IsTabStop="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                    <Thumb x:Name="VerticalThumb"
+                                           Grid.Row="1"
+                                           Width="3"
+                                           MinHeight="28"
+                                           HorizontalAlignment="Right"
+                                           Style="{StaticResource AppleThinScrollThumbStyle}" />
+                                    <RepeatButton x:Name="VerticalLargeIncrease" Grid.Row="2" Opacity="0" IsTabStop="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                </Grid>
+
+                                <!-- Horizontal slim track (no arrows) -->
+                                <Grid x:Name="HorizontalRoot" Visibility="Collapsed" Height="8" Padding="4,1,4,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <RepeatButton x:Name="HorizontalLargeDecrease" Grid.Column="0" Opacity="0" IsTabStop="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                    <Thumb x:Name="HorizontalThumb"
+                                           Grid.Column="1"
+                                           Height="3"
+                                           MinWidth="28"
+                                           VerticalAlignment="Bottom"
+                                           Style="{StaticResource AppleThinScrollThumbStyle}" />
+                                    <RepeatButton x:Name="HorizontalLargeIncrease" Grid.Column="2" Opacity="0" IsTabStop="False" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+                                </Grid>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- Global Fluent ToolTip Style -->
             <Style TargetType="ToolTip">
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="Padding" Value="10,6" />
@@ -61,7 +162,7 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource SurfaceStrokeColorFlyoutBrush}" />
             </Style>
 
-            <!-- Compact Toolbar Icon Button with subtle Fluent elevation -->
+            <!-- Compact Toolbar Icon Button -->
             <Style x:Key="FluentIconButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
                 <Setter Property="Width" Value="30" />
                 <Setter Property="Height" Value="30" />
@@ -87,7 +188,7 @@
                 <Setter Property="VerticalContentAlignment" Value="Center" />
             </Style>
 
-            <!-- Filter Pill ToggleButton with High-Contrast Accent Active State -->
+            <!-- Filter Pill ToggleButton -->
             <Style x:Key="FluentFilterPillStyle" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
                 <Setter Property="CornerRadius" Value="14" />
                 <Setter Property="Padding" Value="10,4" />
@@ -131,8 +232,8 @@
                 <Setter Property="Padding" Value="16,12" />
             </Style>
 
-            <!-- Fluent Clip Card ListViewItem Container (rounded, high-contrast active pill) -->
-            <Style x:Key="FluentClipItemContainerStyle" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+            <!-- Fluent Clip Card ListViewItem Container: Built-in 3px selection pill DISABLED so ONLY our single ultra-thin 1.5px line shows -->
+            <Style x:Key="FluentClipItemContainerStyle" TargetType="ListViewItem">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                 <Setter Property="VerticalContentAlignment" Value="Stretch" />
                 <Setter Property="Margin" Value="6,2" />
@@ -140,6 +241,31 @@
                 <Setter Property="MinHeight" Value="44" />
                 <Setter Property="CornerRadius" Value="8" />
                 <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ListViewItem">
+                            <ListViewItemPresenter
+                                ContentTransitions="{TemplateBinding ContentTransitions}"
+                                Control.IsTemplateFocusTarget="True"
+                                FocusVisualMargin="{TemplateBinding FocusVisualMargin}"
+                                FocusVisualPrimaryBrush="{TemplateBinding FocusVisualPrimaryBrush}"
+                                FocusVisualPrimaryThickness="{TemplateBinding FocusVisualPrimaryThickness}"
+                                FocusVisualSecondaryBrush="{TemplateBinding FocusVisualSecondaryBrush}"
+                                FocusVisualSecondaryThickness="{TemplateBinding FocusVisualSecondaryThickness}"
+                                SelectionCheckMarkVisualEnabled="False"
+                                SelectionIndicatorVisualEnabled="False"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                ContentMargin="{TemplateBinding Padding}"
+                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                PointerOverBackground="{ThemeResource ListViewItemBackgroundPointerOver}"
+                                SelectedBackground="{ThemeResource ListViewItemBackgroundSelected}"
+                                SelectedPointerOverBackground="{ThemeResource ListViewItemBackgroundSelectedPointerOver}"
+                                PressedBackground="{ThemeResource ListViewItemBackgroundPressed}"
+                                SelectedPressedBackground="{ThemeResource ListViewItemBackgroundSelectedPressed}" />
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
 
         </ResourceDictionary>

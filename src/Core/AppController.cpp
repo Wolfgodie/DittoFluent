@@ -16,7 +16,7 @@ namespace DittoFluent::Core
     }
 
     AppController::AppController()
-        : m_thumbnails(48, 8 * 1024 * 1024)
+        : m_thumbnails(20, 3 * 1024 * 1024)
     {
     }
 
@@ -125,6 +125,7 @@ namespace DittoFluent::Core
                 ReloadIndex();
                 if (onClipsChanged) onClipsChanged();
             }
+            AutoOptimizeIfIdle();
             CheckUpdatesIfDue();
         };
         cb.isCapturePaused = [this]() {
@@ -674,6 +675,40 @@ namespace DittoFluent::Core
         m_db.ShrinkMemory();
         TrayAndHotkey::TrimWorkingSet();
         m_tray.ScheduleDelayedTrim(8000);
+    }
+
+    void AppController::TouchActivity()
+    {
+        using namespace std::chrono;
+        int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+        m_lastActivityEpoch.store(now, std::memory_order_relaxed);
+    }
+
+    void AppController::AutoOptimizeIfIdle()
+    {
+        using namespace std::chrono;
+        int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+        int64_t lastAct = m_lastActivityEpoch.load(std::memory_order_relaxed);
+        int64_t lastTrim = m_lastAutoTrimEpoch.load(std::memory_order_relaxed);
+        int64_t lastDbOpt = m_lastDbOptimizeEpoch.load(std::memory_order_relaxed);
+
+        // After 20s of inactivity, gently reclaim cached thumbnails, SQLite cache, heap, and OS working set
+        if ((now - lastAct) >= 20 && (now - lastTrim) >= 20)
+        {
+            m_lastAutoTrimEpoch.store(now, std::memory_order_relaxed);
+            m_thumbnails.Clear();
+            m_db.ShrinkMemory();
+            TrayAndHotkey::TrimWorkingSet();
+        }
+
+        // Every 6 hours, run quiet database optimization + passive WAL checkpoint + history limit cleanup
+        if ((now - lastDbOpt) >= 6 * 3600)
+        {
+            m_lastDbOptimizeEpoch.store(now, std::memory_order_relaxed);
+            m_db.EnforceLimits(m_settings.Settings().maxClips, m_settings.Settings().expireDays);
+            m_db.OptimizeQuietly();
+            TrayAndHotkey::TrimWorkingSet();
+        }
     }
 
     ImportStats AppController::ImportClassicDitto()

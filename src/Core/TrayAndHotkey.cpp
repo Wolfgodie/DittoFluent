@@ -271,6 +271,7 @@ namespace DittoFluent::Core
 
     void TrayAndHotkey::TrimWorkingSet()
     {
+        HeapCompact(GetProcessHeap(), 0);
         SetProcessWorkingSetSizeEx(
             GetCurrentProcess(),
             static_cast<SIZE_T>(-1),
