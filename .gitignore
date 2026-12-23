@@ -1,6 +1,7 @@
 # Build outputs & intermediates
 bin/
 obj/
+releases/
 x64/
 x86/
 ARM64/
