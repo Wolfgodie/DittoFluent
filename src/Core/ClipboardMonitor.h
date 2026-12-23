@@ -31,11 +31,12 @@ namespace DittoFluent::Core
         bool PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV, bool* outTargetElevated = nullptr);
 
         static std::wstring TransformText(const std::wstring& input, PasteTransform transform);
+        static std::wstring GetProcessExeNameForHwnd(HWND hwnd);
 
     private:
         bool ShouldIgnoreCurrentClipboard() const;
         std::wstring GetClipboardOwnerExeName() const;
-        static void SendCtrlVInput();
+        static void SendPasteInput(bool useShiftInsert = false);
 
         Database& m_db;
         SettingsManager& m_settings;

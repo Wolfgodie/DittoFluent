@@ -117,6 +117,17 @@ namespace winrt::DittoFluent::implementation
         if (m_hasColor)
             m_swatchColor = Windows::UI::Color{ meta.colorA, meta.colorR, meta.colorG, meta.colorB };
 
+        if (!meta.colorTag.empty())
+        {
+            m_hasColorTag = true;
+            if (meta.colorTag == L"blue") m_colorTagColor = Windows::UI::Color{ 255, 0, 120, 212 };
+            else if (meta.colorTag == L"green") m_colorTagColor = Windows::UI::Color{ 255, 16, 185, 129 };
+            else if (meta.colorTag == L"amber") m_colorTagColor = Windows::UI::Color{ 255, 245, 158, 11 };
+            else if (meta.colorTag == L"red") m_colorTagColor = Windows::UI::Color{ 255, 239, 68, 68 };
+            else if (meta.colorTag == L"purple") m_colorTagColor = Windows::UI::Color{ 255, 168, 85, 247 };
+            else m_hasColorTag = false;
+        }
+
         switch (meta.kind)
         {
         case ::DittoFluent::Core::ClipKind::Image:
@@ -269,6 +280,7 @@ namespace winrt::DittoFluent::implementation
     Visibility ClipItemViewModel::DomainBadgeVisibility() const noexcept { return m_domainBadge.empty() ? Visibility::Collapsed : Visibility::Visible; }
     Visibility ClipItemViewModel::EphemeralVisibility() const noexcept { return m_isEphemeral ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::FormatIconVisibility() const noexcept { return (m_hasColor || (m_isImage && m_thumbnail != nullptr)) ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::ColorTagVisibility() const noexcept { return m_hasColorTag ? Visibility::Visible : Visibility::Collapsed; }
 
     event_token ClipItemViewModel::PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler)
     {

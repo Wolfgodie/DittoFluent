@@ -52,8 +52,10 @@ namespace DittoFluent
         Microsoft.UI.Xaml.Visibility DomainBadgeVisibility { get; };
         Microsoft.UI.Xaml.Visibility EphemeralVisibility { get; };
         Microsoft.UI.Xaml.Visibility FormatIconVisibility { get; };
+        Microsoft.UI.Xaml.Visibility ColorTagVisibility { get; };
 
         Windows.UI.Color SwatchColor { get; };
+        Windows.UI.Color ColorTagColor { get; };
         Microsoft.UI.Xaml.Media.ImageSource ThumbnailSource { get; set; };
         Microsoft.UI.Xaml.Media.ImageSource AppIconSource { get; set; };
     }

@@ -51,6 +51,10 @@ namespace DittoFluent::Core
 
         bool UpdateClipText(int64_t clipId, const std::wstring& newTitle, const std::wstring& newPlainText, const std::wstring& quickPasteText);
         bool SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk);
+        bool SetClipColorTag(int64_t clipId, const std::wstring& colorTag);
+        bool ReorderPinnedClip(int64_t draggedClipId, int64_t targetClipId);
+        int64_t InsertManualSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag = L"");
+        int64_t FindOrCreateGroupByName(const std::wstring& name);
         int64_t RestoreClip(const ClipMeta& meta, const std::vector<ClipFormatBlob>& formats);
         bool SetPinned(int64_t clipId, bool pinned);
         bool TouchLastPasted(int64_t clipId);

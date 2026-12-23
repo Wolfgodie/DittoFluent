@@ -73,8 +73,10 @@ namespace winrt::DittoFluent::implementation
         Microsoft::UI::Xaml::Visibility DomainBadgeVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility EphemeralVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility FormatIconVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ColorTagVisibility() const noexcept;
 
         Windows::UI::Color SwatchColor() const noexcept { return m_swatchColor; }
+        Windows::UI::Color ColorTagColor() const noexcept { return m_colorTagColor; }
 
         Microsoft::UI::Xaml::Media::ImageSource ThumbnailSource() const noexcept { return m_thumbnail; }
         void ThumbnailSource(Microsoft::UI::Xaml::Media::ImageSource const& value);
@@ -121,6 +123,7 @@ namespace winrt::DittoFluent::implementation
         bool m_isFiles = false;
         bool m_isEphemeral = false;
         bool m_hasColor = false;
+        bool m_hasColorTag = false;
         int32_t m_imageWidth = 0;
         int32_t m_imageHeight = 0;
         int32_t m_maxLines = 2;
@@ -128,6 +131,7 @@ namespace winrt::DittoFluent::implementation
         Microsoft::UI::Xaml::Thickness m_cardPadding{ 10, 7, 8, 7 };
 
         Windows::UI::Color m_swatchColor{ 255, 0, 120, 212 };
+        Windows::UI::Color m_colorTagColor{ 255, 0, 120, 212 };
         Microsoft::UI::Xaml::Media::ImageSource m_thumbnail{ nullptr };
         Microsoft::UI::Xaml::Media::ImageSource m_appIcon{ nullptr };
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;

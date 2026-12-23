@@ -2,6 +2,22 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.3.0] — 2026-12-23
+
+### Added
+- **True Caret-Anchored Positioning (`At text caret`):** Anchors DittoFluent right beneath your active text caret via `GetGUIThreadInfo` (with automatic cursor fallback), matching Windows Clipboard `Win+V`.
+- **Snippets Library & Interactive `{{input:Label}}` Templates:** Added a **Snippets** filter pill, a **New Snippet (`+`)** creator dialog in the titlebar, and live interactive prompt dialogs when pasting templates containing `{{input:Name}}`.
+- **Drag-to-Reorder Pinned Clips & Paste Queue Manager:** Drag any pinned clip onto another pinned clip to reorder persistently (`sticky_order`), and open the **Queue Manager** from the Sequential Paste banner to reorder (`▲`/`▼`) or remove queued clips.
+- **Rich Preview Drawer Upgrades:** One-click **HEX / RGB / HSL** color copy buttons, **Image Lightbox Zoom** (click image preview) + **Copy as Base64 Data URI**, and **Copy Markdown Link** + **Strip Tracking Parameters (`utm_*`, `fbclid`, `gclid`)** for URLs.
+- **Modifier Double-Click Power Actions:** `Shift + Double-Click` pastes **and keeps DittoFluent open**; `Ctrl + Double-Click` pastes **Plain Text** regardless of default click setting.
+- **Custom Color Tags:** Right-click any clip → **Color Tag** (*Blue / Green / Amber / Red / Purple*) with crisp color dots on clip cards.
+- **Smart Per-App Rules & Paste Controls (*Settings*):** Always paste plain text in chosen apps (e.g. Word/Outlook), auto-switch to **`Shift + Insert`** for legacy terminals (`mintty`, `PuTTY`, `ConEmu`, `bash`), auto-group copied clips by app (`Code.exe=VS Code`), and tune paste delay (`10–300 ms`).
+- **Fluent Polish & Accessibility:** Optional **Preview follows mouse hover**, subtle `110ms` Fluent entrance fade (honoring Windows Animation settings), live **Pinned** titlebar indicator pill, and clean `WM_DPICHANGED` handling across mixed-DPI monitors.
+
+### Fixed
+- **Zero-Flicker Incremental Clip Insertion:** Copying a new item while DittoFluent is pinned inserts cleanly into the list without clearing/rebuilding or losing scroll position.
+- **Elevated Auto-Update & Installer Upgrade Hardening:** Auto-updates preserve Elevated Mode automatically via the `DittoFluent` scheduled task, and the `.exe` installer cleanly stops any running elevated scheduled task before replacing files.
+
 ## [1.2.4] — 2026-12-23
 
 ### Added

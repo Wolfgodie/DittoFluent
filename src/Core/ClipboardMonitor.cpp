@@ -68,19 +68,14 @@ namespace DittoFluent::Core
     {
     }
 
-    std::wstring ClipboardMonitor::GetClipboardOwnerExeName() const
+    std::wstring ClipboardMonitor::GetProcessExeNameForHwnd(HWND hwnd)
     {
-        HWND owner = GetClipboardOwner();
-        if (!owner) owner = GetForegroundWindow();
-        if (!owner) return {};
-
+        if (!hwnd || !IsWindow(hwnd)) return {};
         DWORD pid = 0;
-        GetWindowThreadProcessId(owner, &pid);
+        GetWindowThreadProcessId(hwnd, &pid);
         if (!pid) return {};
-
         HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if (!hProc) return {};
-
         wchar_t path[MAX_PATH]{};
         DWORD sz = MAX_PATH;
         std::wstring exeName;
@@ -92,6 +87,13 @@ namespace DittoFluent::Core
         }
         CloseHandle(hProc);
         return exeName;
+    }
+
+    std::wstring ClipboardMonitor::GetClipboardOwnerExeName() const
+    {
+        HWND owner = GetClipboardOwner();
+        if (!owner) owner = GetForegroundWindow();
+        return GetProcessExeNameForHwnd(owner);
     }
 
     bool ClipboardMonitor::ShouldIgnoreCurrentClipboard() const
@@ -290,6 +292,13 @@ namespace DittoFluent::Core
 
         if (outNewClipId > 0)
         {
+            // Smart Auto-Group Rule (e.g. "Code.exe=VS Code")
+            auto autoGroup = m_settings.MatchAutoGroupRule(sourceApp);
+            if (!autoGroup.empty())
+            {
+                int64_t gid = m_db.FindOrCreateGroupByName(autoGroup);
+                if (gid > 0) m_db.MoveClipToGroup(outNewClipId, gid);
+            }
             m_db.EnforceLimits(m_settings.Settings().maxClips, m_settings.Settings().expireDays);
             return true;
         }
@@ -337,6 +346,34 @@ namespace DittoFluent::Core
                 CloseClipboard();
             }
         }
+
+        // Handle "Copy Image as Base64 Data URI"
+        if (transform == PasteTransform::CopyImageAsBase64)
+        {
+            std::vector<uint8_t> rawImg;
+            bool isDib = false;
+            if (!m_db.GetClipPrimaryImage(clipId, rawImg, isDib)) return false;
+            std::vector<uint8_t> png;
+            if (isDib)
+            {
+                DecodedImageInfo info;
+                if (!ImageUtils::DibToPng(rawImg.data(), rawImg.size(), info)) return false;
+                png = std::move(info.pngBytes);
+            }
+            else png = std::move(rawImg);
+
+            auto uri = TextTransforms::BytesToBase64DataUri(png, L"image/png");
+            if (uri.empty()) return false;
+            bool ok = PastePlainTextString(uri, targetHwnd, sendCtrlV, outTargetElevated);
+            if (ok) m_db.TouchLastPasted(clipId);
+            return ok;
+        }
+
+        // Per-app auto plain-text rule (e.g. always paste unformatted into Word/Outlook)
+        HWND resolvedForRule = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
+        std::wstring targetExe = GetProcessExeNameForHwnd(resolvedForRule);
+        if (transform == PasteTransform::Default && !rawPlain.empty() && m_settings.ShouldForcePlainText(targetExe))
+            transform = PasteTransform::PlainText;
 
         // Handle "Copy Image as File" (CF_HDROP pointing to temp PNG file)
         if (transform == PasteTransform::CopyImageAsFile)
@@ -483,9 +520,11 @@ namespace DittoFluent::Core
             // If target window is NOT already foreground (e.g. user focused SearchBox or dragged pinned window), restore focus synchronously!
             forceFocusTarget(effectiveTarget);
 
-            // Inject Ctrl+V after waiting briefly for WinUI pointer-up & modifier release; re-verify focus on worker thread too!
-            std::thread([effectiveTarget, forceFocusTarget]() {
-                Sleep(35);
+            // Inject Ctrl+V (or Shift+Insert for legacy terminals) after configurable delay; re-verify focus on worker thread too!
+            bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(effectiveTarget));
+            DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
+            std::thread([effectiveTarget, forceFocusTarget, useShiftInsert, delayMs]() {
+                Sleep(delayMs);
                 if (effectiveTarget && IsWindow(effectiveTarget))
                 {
                     for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
@@ -494,7 +533,7 @@ namespace DittoFluent::Core
                         Sleep(15);
                     }
                 }
-                ClipboardMonitor::SendCtrlVInput();
+                ClipboardMonitor::SendPasteInput(useShiftInsert);
             }).detach();
         }
         return true;
@@ -542,11 +581,13 @@ namespace DittoFluent::Core
 
         if (!ok) return false;
 
-        std::thread([targetHwnd]() {
+        bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(targetHwnd));
+        DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
+        std::thread([targetHwnd, useShiftInsert, delayMs]() {
             if (targetHwnd && IsWindow(targetHwnd))
                 SetForegroundWindow(targetHwnd);
-            Sleep(35);
-            ClipboardMonitor::SendCtrlVInput();
+            Sleep(delayMs);
+            ClipboardMonitor::SendPasteInput(useShiftInsert);
         }).detach();
         return true;
     }
@@ -597,9 +638,11 @@ namespace DittoFluent::Core
                 if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
             };
 
+            bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(effectiveTarget));
+            DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
             forceFocusTarget(effectiveTarget);
-            std::thread([effectiveTarget, forceFocusTarget]() {
-                Sleep(35);
+            std::thread([effectiveTarget, forceFocusTarget, useShiftInsert, delayMs]() {
+                Sleep(delayMs);
                 if (effectiveTarget && IsWindow(effectiveTarget))
                 {
                     for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
@@ -608,13 +651,13 @@ namespace DittoFluent::Core
                         Sleep(15);
                     }
                 }
-                ClipboardMonitor::SendCtrlVInput();
+                ClipboardMonitor::SendPasteInput(useShiftInsert);
             }).detach();
         }
         return true;
     }
 
-    void ClipboardMonitor::SendCtrlVInput()
+    void ClipboardMonitor::SendPasteInput(bool useShiftInsert)
     {
         // Release ALL currently held left/right modifier keys (critical when triggered via Ctrl+Alt+V, Ctrl+Shift+V, Shift+Enter, Alt+1..9)
         std::vector<INPUT> inputs;
@@ -639,7 +682,7 @@ namespace DittoFluent::Core
                 addKey(mod, KEYEVENTF_KEYUP);
         }
 
-        // Wait briefly if user is still releasing hotkey chord, then send clean Ctrl+V
+        // Wait briefly if user is still releasing hotkey chord, then send clean paste shortcut
         if (!inputs.empty())
         {
             SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
@@ -647,10 +690,20 @@ namespace DittoFluent::Core
             Sleep(25);
         }
 
-        addKey(VK_CONTROL, 0);
-        addKey('V', 0);
-        addKey('V', KEYEVENTF_KEYUP);
-        addKey(VK_CONTROL, KEYEVENTF_KEYUP);
+        if (useShiftInsert)
+        {
+            addKey(VK_SHIFT, 0);
+            addKey(VK_INSERT, KEYEVENTF_EXTENDEDKEY);
+            addKey(VK_INSERT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+            addKey(VK_SHIFT, KEYEVENTF_KEYUP);
+        }
+        else
+        {
+            addKey(VK_CONTROL, 0);
+            addKey('V', 0);
+            addKey('V', KEYEVENTF_KEYUP);
+            addKey(VK_CONTROL, KEYEVENTF_KEYUP);
+        }
 
         SendInput(static_cast<UINT>(inputs.size()), inputs.data(), sizeof(INPUT));
     }

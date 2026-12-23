@@ -200,8 +200,9 @@ namespace winrt::DittoFluent::implementation
 
         RefreshHotkeyButtons();
 
-        PositionModeCombo().SelectedIndex(static_cast<int>(s.positionMode));
+        PositionModeCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.positionMode), 0, 3));
         AutoPasteSwitch().IsOn(s.autoPasteOnSelect);
+        PasteDelayBox().Value(static_cast<double>(s.pasteDelayMs));
         HideOnDeactivateSwitch().IsOn(s.hideOnDeactivate);
         StartupSwitch().IsOn(s.launchAtStartup);
 
@@ -231,6 +232,8 @@ namespace winrt::DittoFluent::implementation
         PreviewLinesBox().Value(static_cast<double>(s.previewMaxLines));
         ShowThumbnailsSwitch().IsOn(s.showThumbnails);
         ShowQuickNumbersSwitch().IsOn(s.showQuickNumbers);
+        HoverPreviewSwitch().IsOn(s.hoverUpdatesPreview);
+        EntranceAnimSwitch().IsOn(s.enableEntranceAnimation);
 
         TrimMemorySwitch().IsOn(s.trimMemoryOnHide);
         PngOnlySwitch().IsOn(s.storePngOnlyForImages);
@@ -242,6 +245,9 @@ namespace winrt::DittoFluent::implementation
         AutoExpireSecretsSwitch().IsOn(s.autoExpireSecrets);
         SecretExpireSecondsBox().Value(static_cast<double>(s.secretExpireSeconds));
         ExcludedAppsBox().Text(hstring(s.excludedApps));
+        PlainTextAppsBox().Text(hstring(s.plainTextApps));
+        ShiftInsertAppsBox().Text(hstring(s.shiftInsertApps));
+        AutoGroupRulesBox().Text(hstring(s.autoGroupRules));
         DittoPathBox().Text(hstring(s.dittoSourceDbPath));
 
         UpdateFrequencyCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.updateFrequency), 0, 5));
@@ -255,14 +261,17 @@ namespace winrt::DittoFluent::implementation
     {
         if (m_loading || !RecordOpenHotkeyBtn() || !FontSizeValueText() || !DittoPathBox() ||
             !AutoExpireSecretsSwitch() || !LeftClickActionCombo() || !UpdateFrequencyCombo() ||
-            !DownloadSegmentsCombo() || !CardDensityCombo() || !AutoDownloadUpdatesSwitch())
+            !DownloadSegmentsCombo() || !CardDensityCombo() || !AutoDownloadUpdatesSwitch() ||
+            !PasteDelayBox() || !HoverPreviewSwitch() || !AutoGroupRulesBox())
             return;
 
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
         auto& s = ctrl.Settings();
 
-        s.positionMode = static_cast<::DittoFluent::Core::PopupPositionMode>(std::max<int>(0, PositionModeCombo().SelectedIndex()));
+        s.positionMode = static_cast<::DittoFluent::Core::PopupPositionMode>(std::clamp<int>(PositionModeCombo().SelectedIndex(), 0, 3));
         s.autoPasteOnSelect = AutoPasteSwitch().IsOn();
+        if (!std::isnan(PasteDelayBox().Value()))
+            s.pasteDelayMs = std::clamp<int>(static_cast<int>(PasteDelayBox().Value()), 10, 300);
         s.hideOnDeactivate = HideOnDeactivateSwitch().IsOn();
 
         bool wantStartup = StartupSwitch().IsOn();
@@ -287,6 +296,8 @@ namespace winrt::DittoFluent::implementation
             s.previewMaxLines = std::clamp<int>(static_cast<int>(PreviewLinesBox().Value()), 1, 4);
         s.showThumbnails = ShowThumbnailsSwitch().IsOn();
         s.showQuickNumbers = ShowQuickNumbersSwitch().IsOn();
+        s.hoverUpdatesPreview = HoverPreviewSwitch().IsOn();
+        s.enableEntranceAnimation = EntranceAnimSwitch().IsOn();
 
         s.trimMemoryOnHide = TrimMemorySwitch().IsOn();
         s.storePngOnlyForImages = PngOnlySwitch().IsOn();
@@ -301,6 +312,9 @@ namespace winrt::DittoFluent::implementation
         if (!std::isnan(SecretExpireSecondsBox().Value()))
             s.secretExpireSeconds = std::clamp<int>(static_cast<int>(SecretExpireSecondsBox().Value()), 15, 3600);
         s.excludedApps = ExcludedAppsBox().Text().c_str();
+        s.plainTextApps = PlainTextAppsBox().Text().c_str();
+        s.shiftInsertApps = ShiftInsertAppsBox().Text().c_str();
+        s.autoGroupRules = AutoGroupRulesBox().Text().c_str();
         s.dittoSourceDbPath = DittoPathBox().Text().c_str();
 
         s.updateFrequency = static_cast<::DittoFluent::Core::UpdateCheckFrequency>(std::clamp<int>(UpdateFrequencyCombo().SelectedIndex(), 0, 5));

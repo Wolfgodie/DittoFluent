@@ -19,7 +19,7 @@
 ## Quick Start
 
 ### Option 1 — Download Windows Installer (Recommended)
-1. Download **`DittoFluent-Setup-v1.2.4-win-x64.exe`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page and run it.
+1. Download **`DittoFluent-Setup-v1.3.0-win-x64.exe`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page and run it.
 2. Installs cleanly per-user to `%LOCALAPPDATA%\Programs\DittoFluent` with **zero UAC prompt** (or optionally for all users), creates Start Menu / optional Desktop shortcuts, registers a clean Windows *Apps & Features* uninstaller, and includes the self-contained Windows App SDK 1.7 runtime—no `.NET` or MSIX certificate required.
    - Future updates download right inside **Settings → About & Updates** with multi-segment acceleration, SHA-256 verification, persistent pause/resume across restarts, and silent automatic installation.
 3. Press **`Win + \``** (or **`Ctrl + \``**—fully customizable in **Settings → Shortcuts & Mouse**) to open DittoFluent anywhere in Windows.

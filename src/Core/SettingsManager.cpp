@@ -145,7 +145,7 @@ namespace DittoFluent::Core
             else if (key == "autoPasteOnSelect") m_settings.autoPasteOnSelect = asBool();
             else if (key == "hideOnDeactivate") m_settings.hideOnDeactivate = asBool();
             else if (key == "keepOpenPinned") m_settings.keepOpenPinned = asBool();
-            else if (key == "positionMode") m_settings.positionMode = static_cast<PopupPositionMode>(std::clamp(asInt(0), 0, 2));
+            else if (key == "positionMode") m_settings.positionMode = static_cast<PopupPositionMode>(std::clamp(asInt(0), 0, 3));
             else if (key == "hotkeyModifiers") m_settings.hotkeyModifiers = static_cast<uint32_t>(asInt(0x0002));
             else if (key == "hotkeyVk") m_settings.hotkeyVk = static_cast<uint32_t>(asInt(0xC0));
             else if (key == "plainPasteModifiers") m_settings.plainPasteModifiers = static_cast<uint32_t>(asInt(0x0006));
@@ -177,6 +177,8 @@ namespace DittoFluent::Core
             else if (key == "showThumbnails") m_settings.showThumbnails = asBool();
             else if (key == "showQuickNumbers") m_settings.showQuickNumbers = asBool();
             else if (key == "showPreviewPane") m_settings.showPreviewPane = asBool();
+            else if (key == "hoverUpdatesPreview") m_settings.hoverUpdatesPreview = asBool();
+            else if (key == "enableEntranceAnimation") m_settings.enableEntranceAnimation = asBool();
             else if (key == "previewPaneWidth") m_settings.previewPaneWidth = std::clamp(asInt(340), 240, 680);
             else if (key == "previewMaxLines") m_settings.previewMaxLines = std::clamp(asInt(2), 1, 4);
             else if (key == "fontSize") m_settings.fontSize = std::clamp(asInt(13), 11, 18);
@@ -193,7 +195,11 @@ namespace DittoFluent::Core
             else if (key == "honorPrivacyFormats") m_settings.honorPrivacyFormats = asBool();
             else if (key == "autoExpireSecrets") m_settings.autoExpireSecrets = asBool();
             else if (key == "secretExpireSeconds") m_settings.secretExpireSeconds = std::clamp(asInt(120), 15, 3600);
+            else if (key == "pasteDelayMs") m_settings.pasteDelayMs = std::clamp(asInt(35), 10, 300);
             else if (key == "excludedApps") m_settings.excludedApps = Utf8ToWide(val);
+            else if (key == "shiftInsertApps") m_settings.shiftInsertApps = Utf8ToWide(val);
+            else if (key == "plainTextApps") m_settings.plainTextApps = Utf8ToWide(val);
+            else if (key == "autoGroupRules") m_settings.autoGroupRules = Utf8ToWide(val);
             else if (key == "hasOfferedDittoImport") m_settings.hasOfferedDittoImport = asBool();
             else if (key == "dittoSourceDbPath" && !val.empty()) m_settings.dittoSourceDbPath = Utf8ToWide(val);
         }
@@ -251,6 +257,8 @@ namespace DittoFluent::Core
         writeKV("showThumbnails", b(m_settings.showThumbnails));
         writeKV("showQuickNumbers", b(m_settings.showQuickNumbers));
         writeKV("showPreviewPane", b(m_settings.showPreviewPane));
+        writeKV("hoverUpdatesPreview", b(m_settings.hoverUpdatesPreview));
+        writeKV("enableEntranceAnimation", b(m_settings.enableEntranceAnimation));
         writeKV("previewPaneWidth", std::to_string(m_settings.previewPaneWidth));
         writeKV("previewMaxLines", std::to_string(m_settings.previewMaxLines));
         writeKV("fontSize", std::to_string(m_settings.fontSize));
@@ -267,7 +275,11 @@ namespace DittoFluent::Core
         writeKV("honorPrivacyFormats", b(m_settings.honorPrivacyFormats));
         writeKV("autoExpireSecrets", b(m_settings.autoExpireSecrets));
         writeKV("secretExpireSeconds", std::to_string(m_settings.secretExpireSeconds));
+        writeKV("pasteDelayMs", std::to_string(m_settings.pasteDelayMs));
         writeKV("excludedApps", WideToUtf8(m_settings.excludedApps));
+        writeKV("shiftInsertApps", WideToUtf8(m_settings.shiftInsertApps));
+        writeKV("plainTextApps", WideToUtf8(m_settings.plainTextApps));
+        writeKV("autoGroupRules", WideToUtf8(m_settings.autoGroupRules));
         writeKV("hasOfferedDittoImport", b(m_settings.hasOfferedDittoImport));
         writeKV("dittoSourceDbPath", WideToUtf8(m_settings.dittoSourceDbPath));
     }
@@ -521,11 +533,57 @@ namespace DittoFluent::Core
         {
             auto trimmed = ToLower(Trim(token));
             if (!trimmed.empty() && trimmed == target)
-            {
                 return true;
-            }
         }
         return false;
+    }
+
+    bool SettingsManager::ShouldUseShiftInsert(const std::wstring& exeName) const
+    {
+        if (exeName.empty() || m_settings.shiftInsertApps.empty()) return false;
+        auto target = ToLower(exeName);
+        std::wstringstream ss(m_settings.shiftInsertApps);
+        std::wstring token;
+        while (std::getline(ss, token, L';'))
+        {
+            auto trimmed = ToLower(Trim(token));
+            if (!trimmed.empty() && trimmed == target)
+                return true;
+        }
+        return false;
+    }
+
+    bool SettingsManager::ShouldForcePlainText(const std::wstring& exeName) const
+    {
+        if (exeName.empty() || m_settings.plainTextApps.empty()) return false;
+        auto target = ToLower(exeName);
+        std::wstringstream ss(m_settings.plainTextApps);
+        std::wstring token;
+        while (std::getline(ss, token, L';'))
+        {
+            auto trimmed = ToLower(Trim(token));
+            if (!trimmed.empty() && trimmed == target)
+                return true;
+        }
+        return false;
+    }
+
+    std::wstring SettingsManager::MatchAutoGroupRule(const std::wstring& exeName) const
+    {
+        if (exeName.empty() || m_settings.autoGroupRules.empty()) return {};
+        auto target = ToLower(exeName);
+        std::wstringstream ss(m_settings.autoGroupRules);
+        std::wstring entry;
+        while (std::getline(ss, entry, L';'))
+        {
+            auto eq = entry.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            auto ruleExe = ToLower(Trim(entry.substr(0, eq)));
+            auto groupName = Trim(entry.substr(eq + 1));
+            if (!ruleExe.empty() && !groupName.empty() && ruleExe == target)
+                return groupName;
+        }
+        return {};
     }
 
     void SettingsManager::ResetShortcutsToDefaults()

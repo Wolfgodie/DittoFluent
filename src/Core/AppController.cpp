@@ -341,6 +341,10 @@ namespace DittoFluent::Core
                 case FilterMode::Groups:
                     if (!item.isGroup) continue;
                     break;
+                case FilterMode::Snippets:
+                    if (item.isGroup) continue;
+                    if (item.quickPasteText.empty() && !TextTransforms::HasSnippetVariables(item.title)) continue;
+                    break;
                 case FilterMode::All:
                 default:
                     if (item.isGroup && activeGroupId < 0) continue;
@@ -469,6 +473,15 @@ namespace DittoFluent::Core
         return m_clipboard->PastePlainTextString(text, nullptr, false);
     }
 
+    bool AppController::PastePlainTextDirectly(const std::wstring& text, bool sendCtrlV)
+    {
+        if (!m_clipboard) return false;
+        bool elevated = false;
+        bool ok = m_clipboard->PastePlainTextString(text, ResolvePasteTargetWindow(), sendCtrlV, &elevated);
+        if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+        return ok;
+    }
+
     void AppController::SetQueueMode(bool enabled)
     {
         m_queueMode = enabled;
@@ -511,6 +524,47 @@ namespace DittoFluent::Core
         return {};
     }
 
+    std::vector<std::pair<int64_t, std::wstring>> AppController::GetQueueSnapshot() const
+    {
+        std::vector<int64_t> ids;
+        {
+            std::lock_guard lock(m_queueMutex);
+            ids.assign(m_pasteQueue.begin(), m_pasteQueue.end());
+        }
+        std::vector<std::pair<int64_t, std::wstring>> out;
+        out.reserve(ids.size());
+        for (int64_t id : ids)
+        {
+            auto m = FindMetaById(id);
+            out.emplace_back(id, m ? m->title : L"(Deleted clip)");
+        }
+        return out;
+    }
+
+    bool AppController::MoveQueueItem(size_t fromIdx, size_t toIdx)
+    {
+        {
+            std::lock_guard lock(m_queueMutex);
+            if (fromIdx >= m_pasteQueue.size() || toIdx >= m_pasteQueue.size() || fromIdx == toIdx) return false;
+            int64_t id = m_pasteQueue[fromIdx];
+            m_pasteQueue.erase(m_pasteQueue.begin() + static_cast<ptrdiff_t>(fromIdx));
+            m_pasteQueue.insert(m_pasteQueue.begin() + static_cast<ptrdiff_t>(toIdx), id);
+        }
+        if (onQueueChanged) onQueueChanged();
+        return true;
+    }
+
+    bool AppController::RemoveQueueItem(size_t idx)
+    {
+        {
+            std::lock_guard lock(m_queueMutex);
+            if (idx >= m_pasteQueue.size()) return false;
+            m_pasteQueue.erase(m_pasteQueue.begin() + static_cast<ptrdiff_t>(idx));
+        }
+        if (onQueueChanged) onQueueChanged();
+        return true;
+    }
+
     bool AppController::PasteNextFromQueue()
     {
         int64_t nextId = -1;
@@ -546,6 +600,39 @@ namespace DittoFluent::Core
             return true;
         }
         return false;
+    }
+
+    bool AppController::SetClipColorTag(int64_t clipId, const std::wstring& colorTag)
+    {
+        if (m_db.SetClipColorTag(clipId, colorTag))
+        {
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
+    }
+
+    bool AppController::ReorderPinnedClip(int64_t draggedId, int64_t targetId)
+    {
+        if (m_db.ReorderPinnedClip(draggedId, targetId))
+        {
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
+    }
+
+    int64_t AppController::CreateSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag)
+    {
+        int64_t id = m_db.InsertManualSnippet(title, body, alias, colorTag);
+        if (id > 0)
+        {
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+        }
+        return id;
     }
 
     bool AppController::DeleteClip(int64_t clipId)

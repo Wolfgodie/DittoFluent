@@ -63,6 +63,7 @@ namespace DittoFluent::Core
         bool PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV);
         bool PastePlainTextGlobal();
         bool CopyPlainTextToClipboard(const std::wstring& text);
+        bool PastePlainTextDirectly(const std::wstring& text, bool sendCtrlV);
 
         // Sequential Paste Queue (Copy Stack / FIFO)
         bool IsQueueMode() const noexcept { return m_queueMode; }
@@ -71,8 +72,14 @@ namespace DittoFluent::Core
         void ClearQueue();
         int QueueCount() const;
         std::wstring PeekQueueTitle() const;
+        std::vector<std::pair<int64_t, std::wstring>> GetQueueSnapshot() const;
+        bool MoveQueueItem(size_t fromIdx, size_t toIdx);
+        bool RemoveQueueItem(size_t idx);
         bool PasteNextFromQueue();
         bool TogglePin(int64_t clipId);
+        bool SetClipColorTag(int64_t clipId, const std::wstring& colorTag);
+        bool ReorderPinnedClip(int64_t draggedId, int64_t targetId);
+        int64_t CreateSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag = L"");
         bool DeleteClip(int64_t clipId);
         bool UndoLastDelete();
         bool CanUndoDelete() const;

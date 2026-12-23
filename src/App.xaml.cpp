@@ -35,7 +35,8 @@ namespace winrt::DittoFluent::implementation
         }
 
         bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos) ||
-                          (initCmd.find(L"--test-v12") != std::wstring::npos);
+                          (initCmd.find(L"--test-v12") != std::wstring::npos) ||
+                          (initCmd.find(L"--test-v13") != std::wstring::npos);
         if (!isSelfTest)
         {
             m_singleInstanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\DittoFluent_SingleInstance_v1");
@@ -95,6 +96,69 @@ namespace winrt::DittoFluent::implementation
         }
 
         std::wstring cmdLine = GetCommandLineW();
+        if (cmdLine.find(L"--test-v13") != std::wstring::npos)
+        {
+            wchar_t tempDir[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tempDir);
+            std::wstring testDir = std::wstring(tempDir) + L"DittoFluent_V13Test";
+            CreateDirectoryW(testDir.c_str(), nullptr);
+            std::wofstream log(testDir + L"\\v13_test.log", std::ios::trunc);
+
+            using TT = ::DittoFluent::Core::TextTransforms;
+            bool tStripUrl = (TT::StripUrlTrackingParams(L"https://example.com/page?id=42&utm_source=x&fbclid=abc#top") == L"https://example.com/page?id=42#top");
+            bool tMdLink = (TT::FormatMarkdownLink(L"https://www.github.com/Wolfgodie/DittoFluent?utm_medium=social") == L"[github.com](https://www.github.com/Wolfgodie/DittoFluent)");
+            bool tHex = (TT::FormatColorHex(0, 120, 212) == L"#0078D4");
+            bool tRgb = (TT::FormatColorRgb(0, 120, 212) == L"rgb(0, 120, 212)");
+            bool tHsl = (TT::FormatColorHsl(0, 120, 212).rfind(L"hsl(", 0) == 0);
+            std::vector<uint8_t> sampleBytes = { 0x89, 0x50, 0x4E, 0x47 };
+            bool tB64Uri = (TT::BytesToBase64DataUri(sampleBytes).rfind(L"data:image/png;base64,", 0) == 0);
+            auto prompts = TT::FindInteractivePrompts(L"Hello {{input:Name}}, project {{input:Project}} ({{input:Name}})");
+            bool tPrompts = (prompts.size() == 2 && prompts[0] == L"Name" && prompts[1] == L"Project");
+            auto filled = TT::ApplyInteractivePrompts(L"Hi {{input:Name}}!", { { L"Name", L"Alex" } });
+            bool tPromptApply = (filled == L"Hi Alex!");
+
+            // Test Settings rules
+            ::DittoFluent::Core::SettingsManager sm;
+            sm.Settings().plainTextApps = L"WINWORD.EXE;notepad.exe";
+            sm.Settings().autoGroupRules = L"Code.exe=VS Code;chrome.exe=Browser";
+            bool tShiftIns = sm.ShouldUseShiftInsert(L"mintty.exe") && !sm.ShouldUseShiftInsert(L"notepad.exe");
+            bool tPlainRule = sm.ShouldForcePlainText(L"winword.exe") && !sm.ShouldForcePlainText(L"Code.exe");
+            bool tAutoGrp = (sm.MatchAutoGroupRule(L"code.exe") == L"VS Code");
+
+            // Test DB v1.3 features: color tags, manual snippets, pinned drag-reorder, FindOrCreateGroupByName
+            std::wstring dbPath = testDir + L"\\v13.db";
+            DeleteFileW(dbPath.c_str());
+            ::DittoFluent::Core::Database db;
+            bool dbOk = db.Open(dbPath);
+            int64_t s1 = db.InsertManualSnippet(L"Sig 1", L"Best, {{input:Name}}", L";sig1", L"blue");
+            int64_t s2 = db.InsertManualSnippet(L"Sig 2", L"Thanks!", L";sig2", L"green");
+            bool tagOk = db.SetClipColorTag(s2, L"purple");
+            auto mBefore = db.LoadAllMetadata();
+            bool orderBefore = (mBefore.size() == 2);
+            int64_t firstBefore = orderBefore ? mBefore[0].id : -1;
+            int64_t secondBefore = orderBefore ? mBefore[1].id : -1;
+            bool reorderOk = db.ReorderPinnedClip(secondBefore, firstBefore);
+            auto mAfter = db.LoadAllMetadata();
+            bool orderAfter = (mAfter.size() == 2 && mAfter[0].id == secondBefore && mAfter[1].id == firstBefore);
+            bool tagLoaded = false;
+            for (const auto& m : mAfter) if (m.id == s2 && m.colorTag == L"purple") tagLoaded = true;
+            int64_t g1 = db.FindOrCreateGroupByName(L"VS Code");
+            int64_t g2 = db.FindOrCreateGroupByName(L"vs code");
+            bool grpDedup = (g1 > 0 && g1 == g2);
+
+            log << L"STRIP_URL=" << tStripUrl << L" MD_LINK=" << tMdLink
+                << L" COLOR=" << (tHex && tRgb && tHsl) << L" B64_URI=" << tB64Uri
+                << L" PROMPTS=" << (tPrompts && tPromptApply)
+                << L" RULES=" << (tShiftIns && tPlainRule && tAutoGrp)
+                << L" DB=" << dbOk << L" SNIPPETS=" << (s1 > 0 && s2 > 0)
+                << L" COLOR_TAG=" << (tagOk && tagLoaded)
+                << L" PIN_REORDER=" << (reorderOk && orderAfter)
+                << L" AUTO_GRP=" << grpDedup << L"\n";
+            log.flush();
+            db.Close();
+            Exit();
+            return;
+        }
         if (cmdLine.find(L"--test-v12") != std::wstring::npos)
         {
             wchar_t tempDir[MAX_PATH]{};

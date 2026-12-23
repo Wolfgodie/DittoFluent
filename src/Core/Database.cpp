@@ -320,6 +320,7 @@ namespace DittoFluent::Core
         ExecSql("ALTER TABLE Clips ADD COLUMN expires_at_epoch INTEGER NOT NULL DEFAULT 0;");
         ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_mods INTEGER NOT NULL DEFAULT 0;");
         ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_vk INTEGER NOT NULL DEFAULT 0;");
+        ExecSql("ALTER TABLE Clips ADD COLUMN color_tag TEXT NOT NULL DEFAULT '';");
         // Self-heal any legacy mojibake multiplication sign in previously captured image titles
         ExecSql("UPDATE Clips SET title = REPLACE(title, '\xC3\x83\xE2\x80\x94', '\xC3\x97') WHERE title LIKE '%\xC3\x83\xE2\x80\x94%';");
         BackfillFtsIfNeeded();
@@ -536,7 +537,7 @@ namespace DittoFluent::Core
             "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, "
             "crc, clip_order, sticky_order, total_bytes, image_width, image_height, "
             "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch, "
-            "hotkey_mods, hotkey_vk "
+            "hotkey_mods, hotkey_vk, color_tag "
             "FROM Clips "
             "ORDER BY is_pinned DESC, sticky_order DESC, is_group DESC, clip_order DESC, id DESC;";
 
@@ -566,9 +567,10 @@ namespace DittoFluent::Core
             m.expiresAtEpoch = sqlite3_column_int64(stmt, 17);
             m.hotkeyMods = static_cast<uint32_t>(sqlite3_column_int(stmt, 18));
             m.hotkeyVk = static_cast<uint32_t>(sqlite3_column_int(stmt, 19));
+            m.colorTag = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 20)));
 
             m.kind = ClassifyClip(m.title, m.formatsSummary, m.isGroup, m.hasColor, m.colorR, m.colorG, m.colorB);
-            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp));
+            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp) + L" " + m.colorTag);
             items.push_back(std::move(m));
         }
 
@@ -928,6 +930,139 @@ namespace DittoFluent::Core
         return ok;
     }
 
+    bool Database::SetClipColorTag(int64_t clipId, const std::wstring& colorTag)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET color_tag = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+        auto tag8 = WideToUtf8(colorTag);
+        sqlite3_bind_text(stmt, 1, tag8.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool Database::ReorderPinnedClip(int64_t draggedClipId, int64_t targetClipId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || draggedClipId == targetClipId) return false;
+
+        std::vector<int64_t> pinnedIds;
+        sqlite3_stmt* sel = nullptr;
+        if (sqlite3_prepare_v2(m_db,
+            "SELECT id FROM Clips WHERE is_pinned = 1 AND is_group = 0 ORDER BY sticky_order DESC, clip_order DESC, id DESC;",
+            -1, &sel, nullptr) == SQLITE_OK)
+        {
+            while (sqlite3_step(sel) == SQLITE_ROW)
+                pinnedIds.push_back(sqlite3_column_int64(sel, 0));
+            sqlite3_finalize(sel);
+        }
+
+        auto itDrag = std::find(pinnedIds.begin(), pinnedIds.end(), draggedClipId);
+        auto itTgt = std::find(pinnedIds.begin(), pinnedIds.end(), targetClipId);
+        if (itDrag == pinnedIds.end() || itTgt == pinnedIds.end()) return false;
+
+        pinnedIds.erase(itDrag);
+        itTgt = std::find(pinnedIds.begin(), pinnedIds.end(), targetClipId);
+        pinnedIds.insert(itTgt, draggedClipId);
+
+        ExecSql("BEGIN IMMEDIATE;");
+        sqlite3_stmt* upd = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET sticky_order = ? WHERE id = ?;", -1, &upd, nullptr) == SQLITE_OK)
+        {
+            double order = static_cast<double>(NowEpoch()) + static_cast<double>(pinnedIds.size()) * 10.0;
+            for (int64_t id : pinnedIds)
+            {
+                sqlite3_reset(upd);
+                sqlite3_bind_double(upd, 1, order);
+                sqlite3_bind_int64(upd, 2, id);
+                sqlite3_step(upd);
+                order -= 10.0;
+            }
+            sqlite3_finalize(upd);
+        }
+        ExecSql("COMMIT;");
+        return true;
+    }
+
+    int64_t Database::InsertManualSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || body.empty()) return -1;
+
+        int64_t now = NowEpoch();
+        std::wstring effTitle = title.empty() ? MakePreviewTitle(body) : title;
+        size_t byteLen = (body.size() + 1) * sizeof(wchar_t);
+        uint32_t crc = ComputeCrc32(reinterpret_cast<const uint8_t*>(body.c_str()), byteLen);
+
+        ExecSql("BEGIN IMMEDIATE;");
+        int64_t newId = -1;
+        sqlite3_stmt* ins = nullptr;
+        const char* sql =
+            "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, sticky_order, "
+            "total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, color_tag) "
+            "VALUES (?, 0, -1, 0, 1, ?, ?, ?, ?, 0, 0, ?, ?, 'CF_UNICODETEXT', 'DittoFluent', ?);";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &ins, nullptr) == SQLITE_OK)
+        {
+            auto t8 = WideToUtf8(effTitle);
+            auto a8 = WideToUtf8(alias);
+            auto c8 = WideToUtf8(colorTag);
+            sqlite3_bind_int64(ins, 1, now);
+            sqlite3_bind_int64(ins, 2, static_cast<int64_t>(crc));
+            sqlite3_bind_double(ins, 3, static_cast<double>(now));
+            sqlite3_bind_double(ins, 4, static_cast<double>(now));
+            sqlite3_bind_int64(ins, 5, static_cast<int64_t>(byteLen));
+            sqlite3_bind_text(ins, 6, t8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 7, a8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 8, c8.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(ins) == SQLITE_DONE)
+                newId = sqlite3_last_insert_rowid(m_db);
+            sqlite3_finalize(ins);
+        }
+
+        if (newId > 0)
+        {
+            sqlite3_stmt* ds = nullptr;
+            if (sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, 'CF_UNICODETEXT', ?);", -1, &ds, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(ds, 1, newId);
+                sqlite3_bind_blob(ds, 2, body.c_str(), static_cast<int>(byteLen), SQLITE_TRANSIENT);
+                sqlite3_step(ds);
+                sqlite3_finalize(ds);
+            }
+            UpsertFtsRow(newId, effTitle, body, alias, L"DittoFluent");
+            ExecSql("COMMIT;");
+        }
+        else
+        {
+            ExecSql("ROLLBACK;");
+        }
+        return newId;
+    }
+
+    int64_t Database::FindOrCreateGroupByName(const std::wstring& name)
+    {
+        if (name.empty()) return -1;
+        {
+            std::lock_guard lock(m_mutex);
+            if (!m_db) return -1;
+            sqlite3_stmt* sel = nullptr;
+            if (sqlite3_prepare_v2(m_db, "SELECT id FROM Clips WHERE is_group = 1 AND title = ? COLLATE NOCASE LIMIT 1;", -1, &sel, nullptr) == SQLITE_OK)
+            {
+                auto n8 = WideToUtf8(name);
+                sqlite3_bind_text(sel, 1, n8.c_str(), -1, SQLITE_TRANSIENT);
+                int64_t found = -1;
+                if (sqlite3_step(sel) == SQLITE_ROW) found = sqlite3_column_int64(sel, 0);
+                sqlite3_finalize(sel);
+                if (found > 0) return found;
+            }
+        }
+        return CreateGroup(name, -1);
+    }
+
     int64_t Database::RestoreClip(const ClipMeta& meta, const std::vector<ClipFormatBlob>& formats)
     {
         std::lock_guard lock(m_mutex);
@@ -937,8 +1072,8 @@ namespace DittoFluent::Core
         const char* insSql =
             "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, "
             "sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, "
-            "is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+            "is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk, color_tag) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
         int64_t newId = -1;
         sqlite3_stmt* ins = nullptr;
@@ -948,6 +1083,7 @@ namespace DittoFluent::Core
             auto q8 = WideToUtf8(meta.quickPasteText);
             auto f8 = WideToUtf8(meta.formatsSummary);
             auto a8 = WideToUtf8(meta.sourceApp);
+            auto c8 = WideToUtf8(meta.colorTag);
 
             sqlite3_bind_int64(ins, 1, meta.createdEpoch > 0 ? meta.createdEpoch : NowEpoch());
             sqlite3_bind_int64(ins, 2, meta.lastPastedEpoch);
@@ -968,6 +1104,7 @@ namespace DittoFluent::Core
             sqlite3_bind_int64(ins, 17, meta.expiresAtEpoch);
             sqlite3_bind_int(ins, 18, static_cast<int>(meta.hotkeyMods));
             sqlite3_bind_int(ins, 19, static_cast<int>(meta.hotkeyVk));
+            sqlite3_bind_text(ins, 20, c8.c_str(), -1, SQLITE_TRANSIENT);
 
             if (sqlite3_step(ins) == SQLITE_DONE)
                 newId = sqlite3_last_insert_rowid(m_db);

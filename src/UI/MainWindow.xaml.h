@@ -46,6 +46,7 @@ namespace winrt::DittoFluent::implementation
 
         void QueueModeToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void QueuePasteNextButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void QueueManageButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void QueueClearButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void MultiPasteNewline_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -56,6 +57,7 @@ namespace winrt::DittoFluent::implementation
         void PreviewToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PinWindowToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PauseCaptureToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void NewSnippetButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void NewGroupButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void SettingsButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void CloseToTrayButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -84,8 +86,13 @@ namespace winrt::DittoFluent::implementation
         void PreviewOcrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewSaveImageButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewCopyFileButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCopyBase64Button_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewOpenLinkButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCopyMarkdownLinkButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCleanUrlButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewRevealFileButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCopyColor_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewImage_Tapped(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::TappedRoutedEventArgs const& e);
 
         void PreviewPasteButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewPastePlainButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -134,8 +141,14 @@ namespace winrt::DittoFluent::implementation
             int64_t clipId,
             std::vector<uint8_t> bytes);
         void ExecutePasteSelected(::DittoFluent::Core::PasteTransform transform);
-        void ExecutePasteById(int64_t clipId, ::DittoFluent::Core::PasteTransform transform);
+        void ExecutePasteById(int64_t clipId, ::DittoFluent::Core::PasteTransform transform, bool keepOpenOverride = false);
         void ExecuteMouseAction(::DittoFluent::Core::MouseClickAction action, winrt::DittoFluent::ClipItemViewModel const& vm);
+        void PlayEntranceAnimation();
+        bool TryIncrementalListRefresh();
+        winrt::fire_and_forget ShowPromptAndPasteAsync(int64_t clipId, std::wstring rawText, std::vector<std::wstring> prompts, ::DittoFluent::Core::PasteTransform transform, bool keepOpenOverride);
+        winrt::fire_and_forget ShowNewSnippetDialogAsync();
+        winrt::fire_and_forget ShowQueueManagerDialogAsync();
+        winrt::fire_and_forget ShowImageLightboxAsync(int64_t clipId);
         void BuildRichHoverToolTip(Microsoft::UI::Xaml::FrameworkElement const& fe, winrt::DittoFluent::ClipItemViewModel const& vm);
         void ShowClipContextMenu(winrt::DittoFluent::ClipItemViewModel const& item, Windows::Foundation::Point const& pt);
         winrt::fire_and_forget ShowEditClipDialogAsync(int64_t clipId);

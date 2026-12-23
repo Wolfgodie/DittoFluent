@@ -25,6 +25,9 @@ namespace DittoFluent::Core
         bool ApplyStartupRegistration(bool enable, bool elevated = false) const;
         bool ImportClassicDittoSettings();
         bool IsProcessExcluded(const std::wstring& exeName) const;
+        bool ShouldUseShiftInsert(const std::wstring& exeName) const;
+        bool ShouldForcePlainText(const std::wstring& exeName) const;
+        std::wstring MatchAutoGroupRule(const std::wstring& exeName) const;
         void ResetShortcutsToDefaults();
 
         static std::wstring FormatHotkeyDisplay(uint32_t mods, uint32_t vk);

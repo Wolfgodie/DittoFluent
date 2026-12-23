@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.2.4";
+    inline constexpr const wchar_t* kAppVersion = L"1.3.0";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -64,7 +64,8 @@ namespace DittoFluent::Core
         Images = 3,
         Links = 4,
         Files = 5,
-        Groups = 6
+        Groups = 6,
+        Snippets = 7
     };
 
     enum class CardDensity : int
@@ -92,7 +93,10 @@ namespace DittoFluent::Core
         PrettyJson = 13,
         SortUniqueLines = 14,
         StripBlankLines = 15,
-        CopyImageAsFile = 16
+        CopyImageAsFile = 16,
+        StripTrackingUrl = 17,
+        MarkdownLink = 18,
+        CopyImageAsBase64 = 19
     };
 
     struct SearchOptions
@@ -121,7 +125,8 @@ namespace DittoFluent::Core
     {
         AtCursor = 0,
         LastPosition = 1,
-        CenterScreen = 2
+        CenterScreen = 2,
+        AtCaret = 3
     };
 
     struct ClipMeta
@@ -155,6 +160,9 @@ namespace DittoFluent::Core
         // Optional per-clip / per-group dedicated global hotkey
         uint32_t hotkeyMods = 0;
         uint32_t hotkeyVk = 0;
+
+        // Optional custom color tag ("", "blue", "green", "amber", "red", "purple")
+        std::wstring colorTag;
     };
 
     struct ClipHotkeyEntry
@@ -271,6 +279,8 @@ namespace DittoFluent::Core
         bool showThumbnails = true;
         bool showQuickNumbers = true;
         bool showPreviewPane = false;
+        bool hoverUpdatesPreview = false;
+        bool enableEntranceAnimation = true;
         int previewPaneWidth = 340;
         int previewMaxLines = 2;
         int fontSize = 13;
@@ -289,11 +299,15 @@ namespace DittoFluent::Core
         bool deduplicateClips = true;
         bool trimMemoryOnHide = true;
 
-        // Privacy
+        // Privacy & Smart App Rules
         bool honorPrivacyFormats = true;
         bool autoExpireSecrets = true;
         int secretExpireSeconds = 120;
+        int pasteDelayMs = 35;
         std::wstring excludedApps = L"KeePass.exe;KeePassXC.exe;1Password.exe;Bitwarden.exe;LastPass.exe";
+        std::wstring shiftInsertApps = L"mintty.exe;putty.exe;kitty.exe;ConEmu64.exe;bash.exe";
+        std::wstring plainTextApps;
+        std::wstring autoGroupRules;
 
         // Data
         bool hasOfferedDittoImport = false;

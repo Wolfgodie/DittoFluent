@@ -82,8 +82,11 @@ function InitializeSetup(): Boolean;
 var
   ResultCode: Integer;
 begin
-  // Gracefully stop any running DittoFluent instance before replacing binaries
+  // End elevated scheduled task first (if running in Elevated Mode), then stop any remaining instance
+  Exec('schtasks.exe', '/End /TN "DittoFluent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(250);
   Exec('taskkill.exe', '/F /IM DittoFluent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(150);
   Result := True;
 end;
 
@@ -91,6 +94,8 @@ function InitializeUninstall(): Boolean;
 var
   ResultCode: Integer;
 begin
+  Exec('schtasks.exe', '/End /TN "DittoFluent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(200);
   Exec('taskkill.exe', '/F /IM DittoFluent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
 end;

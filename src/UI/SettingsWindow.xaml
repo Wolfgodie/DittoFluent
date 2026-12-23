@@ -95,6 +95,7 @@
                                     <ComboBoxItem Content="Near cursor" />
                                     <ComboBoxItem Content="Last position" />
                                     <ComboBoxItem Content="Center of screen" />
+                                    <ComboBoxItem Content="At text caret (Win+V style)" />
                                 </ComboBox>
                             </Grid>
                         </Border>
@@ -106,6 +107,16 @@
                                     <TextBlock Text="Immediately send Ctrl+V into the previous window when pasting a clip" Style="{StaticResource FluentCaptionStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="AutoPasteSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-paste delay (ms)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Wait time before injecting Ctrl+V (increase slightly for slow apps or remote desktops)" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="PasteDelayBox" Minimum="10" Maximum="300" SpinButtonPlacementMode="Compact" Width="120" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
                             </Grid>
                         </Border>
 
@@ -484,6 +495,26 @@
                                 <ToggleSwitch x:Name="ShowQuickNumbersSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Preview follows mouse hover" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Update the side preview drawer live as your cursor moves over clips" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="HoverPreviewSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Smooth Fluent open animation" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Subtle 110ms fade-in when opening DittoFluent (honors Windows Animation settings)" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="EntranceAnimSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
                     </StackPanel>
 
                     <!-- SECTION 4: PERFORMANCE & HISTORY -->
@@ -653,6 +684,30 @@
                                          TextChanged="ExcludedAppsBox_TextChanged" />
                             </StackPanel>
                         </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Smart per-app paste &amp; grouping rules" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Customize paste behavior and automatic group organization per Windows application" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <TextBox x:Name="PlainTextAppsBox"
+                                         Header="Always paste plain text in these apps"
+                                         PlaceholderText="WINWORD.EXE;OUTLOOK.EXE;notepad.exe"
+                                         CornerRadius="6"
+                                         TextChanged="ExcludedAppsBox_TextChanged" />
+                                <TextBox x:Name="ShiftInsertAppsBox"
+                                         Header="Use Shift+Insert instead of Ctrl+V (legacy terminals)"
+                                         PlaceholderText="mintty.exe;putty.exe;kitty.exe;ConEmu64.exe;bash.exe"
+                                         CornerRadius="6"
+                                         TextChanged="ExcludedAppsBox_TextChanged" />
+                                <TextBox x:Name="AutoGroupRulesBox"
+                                         Header="Auto-group copied clips by source app (exe=GroupName)"
+                                         PlaceholderText="Code.exe=VS Code;chrome.exe=Browser"
+                                         CornerRadius="6"
+                                         TextChanged="ExcludedAppsBox_TextChanged" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- SECTION 6: IMPORT & DATA -->
@@ -755,7 +810,7 @@
                                                     VerticalAlignment="Center"
                                                     Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                                 <TextBlock x:Name="AboutVersionBadgeText"
-                                                           Text="v1.2.4"
+                                                           Text="v1.3.0"
                                                            FontFamily="{StaticResource FluentSmallFont}"
                                                            FontSize="11"
                                                            FontWeight="SemiBold"
@@ -785,7 +840,7 @@
                                     <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.4 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.3.0 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
                                     <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentCaptionStyle}" />

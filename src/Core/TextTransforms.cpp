@@ -347,6 +347,136 @@ namespace DittoFluent::Core
         return out;
     }
 
+    std::vector<std::wstring> TextTransforms::FindInteractivePrompts(const std::wstring& text)
+    {
+        std::vector<std::wstring> names;
+        std::set<std::wstring> seen;
+        size_t pos = 0;
+        while ((pos = text.find(L"{{input:", pos)) != std::wstring::npos)
+        {
+            size_t start = pos + 8;
+            size_t end = text.find(L"}}", start);
+            if (end == std::wstring::npos) break;
+            std::wstring label = text.substr(start, end - start);
+            if (!label.empty() && label.size() <= 64 && seen.insert(label).second)
+                names.push_back(label);
+            pos = end + 2;
+        }
+        return names;
+    }
+
+    std::wstring TextTransforms::ApplyInteractivePrompts(const std::wstring& input, const std::vector<std::pair<std::wstring, std::wstring>>& values)
+    {
+        std::wstring out = input;
+        for (const auto& [label, val] : values)
+        {
+            ReplaceAll(out, L"{{input:" + label + L"}}", val);
+        }
+        return out;
+    }
+
+    std::wstring TextTransforms::StripUrlTrackingParams(const std::wstring& rawUrl)
+    {
+        std::wstring url = rawUrl;
+        size_t s = 0;
+        while (s < url.size() && std::iswspace(url[s])) ++s;
+        size_t e = url.size();
+        while (e > s && std::iswspace(url[e - 1])) --e;
+        url = url.substr(s, e - s);
+
+        size_t qPos = url.find(L'?');
+        if (qPos == std::wstring::npos) return url;
+        size_t hashPos = url.find(L'#', qPos);
+        std::wstring base = url.substr(0, qPos);
+        std::wstring query = (hashPos == std::wstring::npos) ? url.substr(qPos + 1) : url.substr(qPos + 1, hashPos - qPos - 1);
+        std::wstring frag = (hashPos == std::wstring::npos) ? L"" : url.substr(hashPos);
+
+        auto isTracker = [](const std::wstring& keyLow) -> bool {
+            if (keyLow.rfind(L"utm_", 0) == 0) return true;
+            static const std::set<std::wstring> kBad = {
+                L"fbclid", L"gclid", L"dclid", L"msclkid", L"mc_cid", L"mc_eid",
+                L"igshid", L"si", L"ref", L"ref_src", L"ref_url", L"spm", L"yclid",
+                L"_hsenc", L"_hsmi", L"vero_id", L"mkt_tok"
+            };
+            return kBad.count(keyLow) > 0;
+        };
+
+        std::wstring kept;
+        std::wstringstream ss(query);
+        std::wstring pair;
+        while (std::getline(ss, pair, L'&'))
+        {
+            if (pair.empty()) continue;
+            size_t eq = pair.find(L'=');
+            std::wstring key = ToLowerW(eq == std::wstring::npos ? pair : pair.substr(0, eq));
+            if (isTracker(key)) continue;
+            if (!kept.empty()) kept.push_back(L'&');
+            kept += pair;
+        }
+        return kept.empty() ? (base + frag) : (base + L"?" + kept + frag);
+    }
+
+    std::wstring TextTransforms::FormatMarkdownLink(const std::wstring& rawUrl)
+    {
+        std::wstring clean = StripUrlTrackingParams(rawUrl);
+        if (clean.empty()) return {};
+        std::wstring label = clean;
+        auto scheme = label.find(L"://");
+        if (scheme != std::wstring::npos) label = label.substr(scheme + 3);
+        if (label.rfind(L"www.", 0) == 0) label = label.substr(4);
+        auto slash = label.find(L'/');
+        if (slash != std::wstring::npos) label = label.substr(0, slash);
+        auto q = label.find(L'?');
+        if (q != std::wstring::npos) label = label.substr(0, q);
+        if (label.empty()) label = clean;
+        return L"[" + label + L"](" + clean + L")";
+    }
+
+    std::wstring TextTransforms::FormatColorHex(uint8_t r, uint8_t g, uint8_t b)
+    {
+        std::wostringstream oss;
+        oss << L"#" << std::uppercase << std::hex << std::setfill(L'0')
+            << std::setw(2) << static_cast<int>(r)
+            << std::setw(2) << static_cast<int>(g)
+            << std::setw(2) << static_cast<int>(b);
+        return oss.str();
+    }
+
+    std::wstring TextTransforms::FormatColorRgb(uint8_t r, uint8_t g, uint8_t b)
+    {
+        std::wostringstream oss;
+        oss << L"rgb(" << static_cast<int>(r) << L", " << static_cast<int>(g) << L", " << static_cast<int>(b) << L")";
+        return oss.str();
+    }
+
+    std::wstring TextTransforms::FormatColorHsl(uint8_t r, uint8_t g, uint8_t b)
+    {
+        double rf = r / 255.0, gf = g / 255.0, bf = b / 255.0;
+        double mx = (std::max)({ rf, gf, bf });
+        double mn = (std::min)({ rf, gf, bf });
+        double d = mx - mn;
+        double h = 0.0, s = 0.0, l = (mx + mn) * 0.5;
+        if (d > 1e-6)
+        {
+            s = (l > 0.5) ? (d / (2.0 - mx - mn)) : (d / (mx + mn));
+            if (mx == rf) h = (gf - bf) / d + (gf < bf ? 6.0 : 0.0);
+            else if (mx == gf) h = (bf - rf) / d + 2.0;
+            else h = (rf - gf) / d + 4.0;
+            h *= 60.0;
+        }
+        std::wostringstream oss;
+        oss << L"hsl(" << static_cast<int>(h + 0.5) << L", " << static_cast<int>(s * 100.0 + 0.5)
+            << L"%, " << static_cast<int>(l * 100.0 + 0.5) << L"%)";
+        return oss.str();
+    }
+
+    std::wstring TextTransforms::BytesToBase64DataUri(const std::vector<uint8_t>& bytes, const std::wstring& mimeType)
+    {
+        if (bytes.empty()) return {};
+        auto b64 = Base64EncodeBytes(bytes.data(), bytes.size());
+        return L"data:" + mimeType + L";base64," + Utf8ToWide(b64);
+    }
+
     std::string TextTransforms::Base64EncodeBytes(const uint8_t* data, size_t len)
     {
         static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -575,6 +705,10 @@ namespace DittoFluent::Core
             }
             return out;
         }
+        case PasteTransform::StripTrackingUrl:
+            return StripUrlTrackingParams(s);
+        case PasteTransform::MarkdownLink:
+            return FormatMarkdownLink(s);
         default:
             return s;
         }

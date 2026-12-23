@@ -44,6 +44,23 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                    <!-- Live Pinned Indicator Badge -->
+                    <Border x:Name="PinnedPill"
+                            Visibility="Collapsed"
+                            CornerRadius="10"
+                            Padding="7,1"
+                            Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Pinned Always on Top — click the pin button to unpin.">
+                        <TextBlock Text="Pinned"
+                                   FontFamily="{StaticResource FluentSmallFont}"
+                                   FontSize="10"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </Border>
+
                     <!-- Live Paused Badge -->
                     <Border x:Name="PausedPill"
                             Visibility="Collapsed"
@@ -92,6 +109,13 @@
                               ToolTipService.ToolTip="Pause or resume clipboard monitoring">
                     <FontIcon x:Name="PauseCaptureIcon" Glyph="&#xE769;" FontFamily="{StaticResource FluentIconFont}" FontSize="13" />
                 </ToggleButton>
+
+                <Button x:Name="NewSnippetButton"
+                        Style="{StaticResource FluentIconButtonStyle}"
+                        Click="NewSnippetButton_Click"
+                        ToolTipService.ToolTip="Create a new reusable snippet template">
+                    <FontIcon Glyph="&#xE710;" FontFamily="{StaticResource FluentIconFont}" FontSize="12" />
+                </Button>
 
                 <Button x:Name="NewGroupButton"
                         Style="{StaticResource FluentIconButtonStyle}"
@@ -245,6 +269,7 @@
                     <ToggleButton x:Name="FilterLinksBtn" Content="Links" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="4" ToolTipService.ToolTip="Show URLs and links" />
                     <ToggleButton x:Name="FilterFilesBtn" Content="Files" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="5" ToolTipService.ToolTip="Show copied files and folders" />
                     <ToggleButton x:Name="FilterGroupsBtn" Content="Groups" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="6" ToolTipService.ToolTip="Browse clip groups" />
+                    <ToggleButton x:Name="FilterSnippetsBtn" Content="Snippets" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="7" ToolTipService.ToolTip="Show saved snippets &amp; templates" />
                 </StackPanel>
             </ScrollViewer>
 
@@ -281,6 +306,11 @@
                                 FontSize="11"
                                 Click="QueuePasteNextButton_Click"
                                 ToolTipService.ToolTip="Paste the next clip in FIFO order (Ctrl+Alt+V)" />
+                        <Button Style="{StaticResource FluentMiniActionButtonStyle}"
+                                Click="QueueManageButton_Click"
+                                ToolTipService.ToolTip="Reorder or edit queued clips">
+                            <FontIcon Glyph="&#xE762;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" />
+                        </Button>
                         <Button Style="{StaticResource FluentMiniActionButtonStyle}"
                                 Click="QueueClearButton_Click"
                                 ToolTipService.ToolTip="Clear paste queue">
@@ -480,6 +510,16 @@
                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
 
                                         <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <!-- Custom Color Tag Dot -->
+                                            <Border Visibility="{x:Bind ColorTagVisibility}"
+                                                    Width="7" Height="7"
+                                                    CornerRadius="3.5"
+                                                    VerticalAlignment="Center">
+                                                <Border.Background>
+                                                    <SolidColorBrush Color="{x:Bind ColorTagColor}" />
+                                                </Border.Background>
+                                            </Border>
+
                                             <!-- Auto-expiring Secret/OTP Lock Pill -->
                                             <Border Visibility="{x:Bind EphemeralVisibility}"
                                                     CornerRadius="4"
@@ -711,26 +751,38 @@
                                     BorderBrush="{ThemeResource ControlElevationBorderBrush}"
                                     BorderThickness="1" />
 
+                            <StackPanel x:Name="PreviewColorButtonsPanel"
+                                        Visibility="Collapsed"
+                                        Orientation="Horizontal"
+                                        Spacing="6">
+                                <Button x:Name="PreviewCopyHexBtn" Content="HEX" CornerRadius="6" Padding="9,3" FontSize="11" Click="PreviewCopyColor_Click" Tag="hex" ToolTipService.ToolTip="Copy color as HEX" />
+                                <Button x:Name="PreviewCopyRgbBtn" Content="RGB" CornerRadius="6" Padding="9,3" FontSize="11" Click="PreviewCopyColor_Click" Tag="rgb" ToolTipService.ToolTip="Copy color as RGB" />
+                                <Button x:Name="PreviewCopyHslBtn" Content="HSL" CornerRadius="6" Padding="9,3" FontSize="11" Click="PreviewCopyColor_Click" Tag="hsl" ToolTipService.ToolTip="Copy color as HSL" />
+                            </StackPanel>
+
                             <Border x:Name="PreviewImageContainer"
                                     Visibility="Collapsed"
                                     CornerRadius="8"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                     BorderThickness="1"
                                     Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}"
-                                    Padding="4">
+                                    Padding="4"
+                                    Tapped="PreviewImage_Tapped"
+                                    ToolTipService.ToolTip="Click to view full-size image">
                                 <Image x:Name="PreviewImageControl"
                                        Stretch="Uniform"
                                        MaxHeight="300" />
                             </Border>
 
-                            <!-- Type-Specific Smart Action Strip (OCR / Save Image / Open Link / Reveal Files) -->
+                            <!-- Type-Specific Smart Action Strip (OCR / Save Image / Base64 / Open Link / Markdown / Clean URL / Reveal Files) -->
+                            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="PreviewTypeActionsPanel"
                                         Visibility="Collapsed"
                                         Orientation="Horizontal"
                                         Spacing="6">
                                 <Button x:Name="PreviewOcrButton"
                                         Visibility="Collapsed"
-                                        Content="Copy Text (OCR)"
+                                        Content="OCR"
                                         CornerRadius="6"
                                         Padding="10,4"
                                         FontSize="12"
@@ -746,20 +798,44 @@
                                         ToolTipService.ToolTip="Save image clip as PNG file" />
                                 <Button x:Name="PreviewCopyFileButton"
                                         Visibility="Collapsed"
-                                        Content="Copy as File"
+                                        Content="As File"
                                         CornerRadius="6"
                                         Padding="10,4"
                                         FontSize="12"
                                         Click="PreviewCopyFileButton_Click"
                                         ToolTipService.ToolTip="Copy screenshot as a .png file to paste into Explorer or file upload dialogs" />
+                                <Button x:Name="PreviewCopyBase64Button"
+                                        Visibility="Collapsed"
+                                        Content="Base64"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        Click="PreviewCopyBase64Button_Click"
+                                        ToolTipService.ToolTip="Copy image as a Base64 data:image/png URI" />
                                 <Button x:Name="PreviewOpenLinkButton"
                                         Visibility="Collapsed"
-                                        Content="Open in Browser"
+                                        Content="Open Link"
                                         CornerRadius="6"
                                         Padding="10,4"
                                         FontSize="12"
                                         Click="PreviewOpenLinkButton_Click"
                                         ToolTipService.ToolTip="Launch URL in default browser" />
+                                <Button x:Name="PreviewCopyMarkdownLinkButton"
+                                        Visibility="Collapsed"
+                                        Content="Markdown"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        Click="PreviewCopyMarkdownLinkButton_Click"
+                                        ToolTipService.ToolTip="Copy link as Markdown [domain](clean-url)" />
+                                <Button x:Name="PreviewCleanUrlButton"
+                                        Visibility="Collapsed"
+                                        Content="Strip Tracking"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        Click="PreviewCleanUrlButton_Click"
+                                        ToolTipService.ToolTip="Copy link with utm_*, fbclid &amp; tracking parameters stripped" />
                                 <Button x:Name="PreviewRevealFileButton"
                                         Visibility="Collapsed"
                                         Content="Reveal in Explorer"
@@ -769,6 +845,7 @@
                                         Click="PreviewRevealFileButton_Click"
                                         ToolTipService.ToolTip="Select first file in File Explorer" />
                             </StackPanel>
+                            </ScrollViewer>
 
                             <!-- Syntax-Highlighted Code Block -->
                             <RichTextBlock x:Name="PreviewCodeBlock"
