@@ -23,12 +23,22 @@ namespace winrt::DittoFluent::implementation
         void RefreshQueueBanner();
         void ApplyAppearanceAndSettings();
         void ShowUpdateAvailableBanner(::DittoFluent::Core::UpdateReleaseInfo const& info);
+        void ShowUndoDeleteToast(std::wstring const& deletedTitle);
+        void ShowElevatedPasteHint();
+        void OpenGroupFromHotkey(int64_t groupId, std::wstring const& groupName);
 
         // XAML event handlers
         void RootGrid_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
         void SearchBox_TextChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const& e);
         void SearchBox_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
         void ClearSearchButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void RegexSearchToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void DateFilterButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void ToastUndoButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+
+        void PreviewSplitter_PointerPressed(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        void PreviewSplitter_PointerMoved(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
+        void PreviewSplitter_PointerReleased(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
 
         void FilterPill_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BackToAllGroupsBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -71,6 +81,7 @@ namespace winrt::DittoFluent::implementation
 
         void PreviewOcrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewSaveImageButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCopyFileButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewOpenLinkButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewRevealFileButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
@@ -87,17 +98,24 @@ namespace winrt::DittoFluent::implementation
         void PopulateList();
         void UpdatePreviewPane(winrt::DittoFluent::ClipItemViewModel const& item);
         void RenderSyntaxHighlightedCode(const std::wstring& code);
+        void RenderSearchHighlightedText(const std::wstring& text, const std::wstring& query);
+        void UpdateDynamicShortcutToolTips();
+        void UpdateSelectedCardAccent();
         void RunOcrOnClip(int64_t clipId);
         void SaveImageClipAsPng(int64_t clipId);
         void OpenLinkClip(int64_t clipId);
         void RevealFirstFileClip(int64_t clipId);
-        void ShowToast(hstring const& title, hstring const& message, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity);
+        void ShowToast(hstring const& title, hstring const& message, Microsoft::UI::Xaml::Controls::InfoBarSeverity severity, bool showUndo = false);
         void UpdateMultiSelectBar();
         std::vector<int64_t> GetSelectedClipIds();
         void SetPreviewPaneOpen(bool open);
         void LoadThumbnailAsync(winrt::DittoFluent::ClipItemViewModel const& item);
+        void LoadAppIconAsync(winrt::DittoFluent::ClipItemViewModel const& item);
         void LoadPreviewImageAsync(int64_t clipId);
         static winrt::fire_and_forget ApplyThumbnailBytesAsync(
+            winrt::DittoFluent::ClipItemViewModel item,
+            std::vector<uint8_t> bytes);
+        static winrt::fire_and_forget ApplyAppIconBytesAsync(
             winrt::DittoFluent::ClipItemViewModel item,
             std::vector<uint8_t> bytes);
         static winrt::fire_and_forget ApplyPreviewBytesAsync(
@@ -110,6 +128,7 @@ namespace winrt::DittoFluent::implementation
         void BuildRichHoverToolTip(Microsoft::UI::Xaml::FrameworkElement const& fe, winrt::DittoFluent::ClipItemViewModel const& vm);
         void ShowClipContextMenu(winrt::DittoFluent::ClipItemViewModel const& item, Windows::Foundation::Point const& pt);
         winrt::fire_and_forget ShowEditClipDialogAsync(int64_t clipId);
+        winrt::fire_and_forget ShowClipHotkeyDialogAsync(int64_t clipId, hstring title);
         winrt::fire_and_forget ShowNewGroupDialogAsync();
         void RunDittoImportAsync();
         void UpdateStatusBar(double searchMicros);
@@ -123,10 +142,16 @@ namespace winrt::DittoFluent::implementation
         bool m_dialogOpen = false;
         bool m_previewOpen = false;
         bool m_dirtyWhileHidden = false;
+        bool m_regexSearch = false;
+        int m_dateFilterDays = 0;
+        bool m_splitterDragging = false;
+        double m_splitterStartX = 0.0;
+        int m_splitterStartWidth = 340;
         uint64_t m_listGeneration = 0;
         ::DittoFluent::Core::FilterMode m_activeFilter = ::DittoFluent::Core::FilterMode::All;
         int64_t m_activeGroupId = -1;
         std::wstring m_activeGroupName;
+        winrt::DittoFluent::ClipItemViewModel m_lastSelectedVm{ nullptr };
 
         Windows::Foundation::Collections::IObservableVector<winrt::DittoFluent::ClipItemViewModel> m_items{ nullptr };
     };

@@ -1,7 +1,9 @@
 #include "pch.h"
 #include "Core/AppController.h"
+#include "Core/TextTransforms.h"
 
 #include <chrono>
+#include <regex>
 #include <sstream>
 #include <unordered_map>
 
@@ -73,6 +75,20 @@ namespace DittoFluent::Core
         cb.onQueuePaste = [this]() {
             PasteNextFromQueue();
         };
+        cb.onClipHotkey = [this](int64_t clipId, bool isGroup) {
+            if (isGroup)
+            {
+                std::wstring gName;
+                if (auto m = FindMetaById(clipId)) gName = m->title;
+                if (onOpenGroupFromHotkey) onOpenGroupFromHotkey(clipId, gName);
+            }
+            else if (m_clipboard)
+            {
+                bool elevated = false;
+                m_clipboard->PasteClip(clipId, PasteTransform::Default, GetForegroundWindow(), true, &elevated);
+                if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+            }
+        };
         cb.onShowTrayFlyout = [this](POINT pt) {
             if (onShowTrayFlyout) onShowTrayFlyout(pt);
         };
@@ -123,6 +139,7 @@ namespace DittoFluent::Core
             m_settings.Settings().plainPasteVk,
             m_settings.Settings().queuePasteModifiers,
             m_settings.Settings().queuePasteVk);
+        SyncClipHotkeys();
         m_initialized = true;
         return true;
     }
@@ -133,7 +150,12 @@ namespace DittoFluent::Core
         m_initialized = false;
         m_settings.Save();
         m_tray.Shutdown();
-        if (m_updater) m_updater->CancelDownload();
+        // Preserve paused downloads cleanly across app restarts (only stop worker threads, don't delete .part)
+        if (m_updater)
+        {
+            auto st = m_updater->GetProgress().state;
+            if (st == UpdateDownloadState::Downloading) m_updater->PauseDownload();
+        }
 
         {
             std::lock_guard lock(m_workerMutex);
@@ -178,40 +200,106 @@ namespace DittoFluent::Core
         m_index = std::move(fresh);
     }
 
+    void AppController::SyncClipHotkeys()
+    {
+        std::vector<ClipHotkeyEntry> entries;
+        {
+            std::lock_guard lock(m_indexMutex);
+            for (const auto& m : m_index)
+            {
+                if (m.hotkeyVk != 0)
+                    entries.push_back({ m.id, m.isGroup, m.hotkeyMods, m.hotkeyVk });
+            }
+        }
+        m_tray.SyncClipHotkeys(entries);
+    }
+
     std::vector<ClipMeta> AppController::QueryClips(
         const std::wstring& searchQuery,
         FilterMode filter,
         int64_t activeGroupId,
-        double& outSearchMicros)
+        double& outSearchMicros,
+        const SearchOptions& opts)
     {
         auto t0 = std::chrono::steady_clock::now();
 
-        // Split query into lowercase space-separated tokens + query SQLite FTS5 for full-body matches!
+        // Parse inline smart operators: app:<name>, today, 7d, 30d
+        std::wstring effectiveAppFilter = Database::ToLowerFast(opts.appFilter);
+        int effectiveDateDays = opts.dateFilterDays;
         std::vector<std::wstring> tokens;
-        std::unordered_map<int64_t, std::wstring> ftsSnippets;
-        if (!searchQuery.empty())
+        std::wstring cleanQueryForFts;
+
+        if (!searchQuery.empty() && !opts.regexMode)
         {
             auto low = Database::ToLowerFast(searchQuery);
             std::wstringstream ss(low);
             std::wstring tok;
             while (ss >> tok)
             {
-                if (!tok.empty()) tokens.push_back(std::move(tok));
+                if (tok.rfind(L"app:", 0) == 0 && tok.size() > 4)
+                {
+                    effectiveAppFilter = tok.substr(4);
+                }
+                else if (tok == L"date:today")
+                {
+                    effectiveDateDays = 1;
+                }
+                else if (tok == L"date:7d" || tok == L"date:week")
+                {
+                    effectiveDateDays = 7;
+                }
+                else if (tok == L"date:30d" || tok == L"date:month")
+                {
+                    effectiveDateDays = 30;
+                }
+                else if (!tok.empty())
+                {
+                    tokens.push_back(tok);
+                    if (!cleanQueryForFts.empty()) cleanQueryForFts += L" ";
+                    cleanQueryForFts += tok;
+                }
             }
-            auto ftsHits = m_db.SearchFullTextFts(searchQuery, 250);
+        }
+
+        // Optional regex compilation (safe against invalid patterns while typing)
+        bool hasValidRegex = false;
+        std::wregex re;
+        if (opts.regexMode && !searchQuery.empty())
+        {
+            try
+            {
+                re = std::wregex(searchQuery, std::regex_constants::icase | std::regex_constants::ECMAScript);
+                hasValidRegex = true;
+            }
+            catch (...) { hasValidRegex = false; }
+        }
+
+        std::unordered_map<int64_t, std::wstring> ftsSnippets;
+        if (!cleanQueryForFts.empty())
+        {
+            auto ftsHits = m_db.SearchFullTextFts(cleanQueryForFts, 250);
             for (auto& [id, snip] : ftsHits)
                 ftsSnippets[id] = std::move(snip);
         }
 
+        int64_t minCreatedEpoch = 0;
+        if (effectiveDateDays > 0)
+        {
+            using namespace std::chrono;
+            int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+            minCreatedEpoch = now - static_cast<int64_t>(effectiveDateDays) * 86400LL;
+        }
+
+        bool isSearching = !tokens.empty() || (opts.regexMode && !searchQuery.empty()) || !effectiveAppFilter.empty() || effectiveDateDays > 0;
+
         std::vector<ClipMeta> result;
         {
             std::lock_guard lock(m_indexMutex);
-            result.reserve((std::min)(m_index.size(), size_t{ 256 }));
+            result.reserve(std::min<size_t>(m_index.size(), 256));
 
             for (const auto& item : m_index)
             {
-                // Group scoping: when not searching, scope to activeGroupId; when searching, search everywhere!
-                if (tokens.empty())
+                if (!isSearching)
                 {
                     if (filter == FilterMode::Groups)
                     {
@@ -258,7 +346,28 @@ namespace DittoFluent::Core
                     break;
                 }
 
-                // Sub-millisecond multi-token substring match OR full-body FTS5 match!
+                // Date filter
+                if (minCreatedEpoch > 0 && item.createdEpoch < minCreatedEpoch)
+                    continue;
+
+                // Source app filter (matches either raw exe or friendly app name)
+                if (!effectiveAppFilter.empty())
+                {
+                    auto appLow = Database::ToLowerFast(item.sourceApp + L" " + TextTransforms::FriendlyAppName(item.sourceApp));
+                    if (appLow.find(effectiveAppFilter) == std::wstring::npos) continue;
+                }
+
+                // Regex search mode
+                if (opts.regexMode && !searchQuery.empty())
+                {
+                    if (!hasValidRegex) continue;
+                    if (!std::regex_search(item.title, re) && !std::regex_search(item.quickPasteText, re))
+                        continue;
+                    result.push_back(item);
+                    continue;
+                }
+
+                // Sub-millisecond multi-token substring match OR full-body FTS5 match
                 if (!tokens.empty())
                 {
                     bool titleMatch = true;
@@ -313,7 +422,10 @@ namespace DittoFluent::Core
     bool AppController::PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV)
     {
         if (!m_clipboard) return false;
-        return m_clipboard->PasteClip(clipId, transform, m_tray.LastExternalForeground(), sendCtrlV);
+        bool elevated = false;
+        bool ok = m_clipboard->PasteClip(clipId, transform, m_tray.LastExternalForeground(), sendCtrlV, &elevated);
+        if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+        return ok;
     }
 
     bool AppController::PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV)
@@ -327,7 +439,10 @@ namespace DittoFluent::Core
             if (!joined.empty()) joined += separator;
             joined += txt;
         }
-        return m_clipboard->PastePlainTextString(joined, m_tray.LastExternalForeground(), sendCtrlV);
+        bool elevated = false;
+        bool ok = m_clipboard->PastePlainTextString(joined, m_tray.LastExternalForeground(), sendCtrlV, &elevated);
+        if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+        return ok;
     }
 
     bool AppController::PastePlainTextGlobal()
@@ -419,13 +534,55 @@ namespace DittoFluent::Core
 
     bool AppController::DeleteClip(int64_t clipId)
     {
+        // Snapshot clip before deleting so user can 1-click Undo!
+        auto metaOpt = FindMetaById(clipId);
+        std::wstring deletedTitle;
+        if (metaOpt)
+        {
+            deletedTitle = metaOpt->title;
+            DeletedClipBackup bak;
+            bak.meta = *metaOpt;
+            if (!bak.meta.isGroup)
+                bak.formats = m_db.GetClipFormats(clipId);
+            std::lock_guard lock(m_undoMutex);
+            m_undoStack.push_back(std::move(bak));
+            if (m_undoStack.size() > 15) m_undoStack.pop_front();
+        }
+
         if (m_db.DeleteClip(clipId))
         {
             ReloadIndex();
+            SyncClipHotkeys();
+            if (onClipsChanged) onClipsChanged();
+            if (!deletedTitle.empty() && onClipDeletedForUndo) onClipDeletedForUndo(deletedTitle);
+            return true;
+        }
+        return false;
+    }
+
+    bool AppController::UndoLastDelete()
+    {
+        DeletedClipBackup bak;
+        {
+            std::lock_guard lock(m_undoMutex);
+            if (m_undoStack.empty()) return false;
+            bak = std::move(m_undoStack.back());
+            m_undoStack.pop_back();
+        }
+        if (m_db.RestoreClip(bak.meta, bak.formats) > 0)
+        {
+            ReloadIndex();
+            SyncClipHotkeys();
             if (onClipsChanged) onClipsChanged();
             return true;
         }
         return false;
+    }
+
+    bool AppController::CanUndoDelete() const
+    {
+        std::lock_guard lock(m_undoMutex);
+        return !m_undoStack.empty();
     }
 
     bool AppController::UpdateClip(int64_t clipId, const std::wstring& title, const std::wstring& fullText, const std::wstring& quickPaste)
@@ -437,6 +594,35 @@ namespace DittoFluent::Core
             return true;
         }
         return false;
+    }
+
+    bool AppController::SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk)
+    {
+        if (m_db.SetClipHotkey(clipId, mods, vk))
+        {
+            ReloadIndex();
+            SyncClipHotkeys();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
+    }
+
+    bool AppController::ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError)
+    {
+        return m_db.ExportBackup(filePath, encryptDpapi, outCount, outError);
+    }
+
+    bool AppController::ImportBackup(const std::wstring& filePath, int& outImported, int& outSkipped, std::wstring& outError)
+    {
+        bool ok = m_db.ImportBackup(filePath, outImported, outSkipped, outError);
+        if (ok)
+        {
+            ReloadIndex();
+            SyncClipHotkeys();
+            if (onClipsChanged) onClipsChanged();
+        }
+        return ok;
     }
 
     int64_t AppController::CreateGroup(const std::wstring& name, int64_t parentId)
@@ -532,9 +718,18 @@ namespace DittoFluent::Core
         m_settings.Save();
 
         m_updater->CheckForUpdatesAsync([this](UpdateReleaseInfo info) {
-            if (info.checkSucceeded && info.updateAvailable && onUpdateAvailableBanner)
+            if (info.checkSucceeded && info.updateAvailable)
             {
-                onUpdateAvailableBanner(info);
+                if (m_settings.Settings().autoDownloadUpdates && !info.assetDownloadUrl.empty())
+                {
+                    auto curState = m_updater->GetProgress().state;
+                    if (curState != UpdateDownloadState::Downloading && curState != UpdateDownloadState::ReadyToInstall)
+                    {
+                        m_updater->StartDownload(info, m_settings.Settings().downloadSegments);
+                    }
+                }
+                if (onUpdateAvailableBanner)
+                    onUpdateAvailableBanner(info);
             }
         });
     }

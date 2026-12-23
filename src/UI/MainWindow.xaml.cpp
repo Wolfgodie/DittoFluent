@@ -5,6 +5,7 @@
 #include "Core/AppController.h"
 #include "Core/ImageUtils.h"
 #include "Core/OcrAndSyntax.h"
+#include "Core/TextTransforms.h"
 
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -189,9 +190,33 @@ namespace winrt::DittoFluent::implementation
         PinWindowToggleButton().IsChecked(s.keepOpenPinned);
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
 
-        int initW = s.windowWidth + (m_previewOpen ? 320 : 0);
+        int initW = s.windowWidth + (m_previewOpen ? (s.previewPaneWidth + 7) : 0);
         appWin.Resize({ initW, s.windowHeight });
         SetPreviewPaneOpen(m_previewOpen);
+    }
+
+    void MainWindow::UpdateDynamicShortcutToolTips()
+    {
+        const auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
+        auto fmt = [](const ::DittoFluent::Core::KeyBinding& kb) -> std::wstring {
+            if (kb.vk == 0) return L"";
+            return L" (" + ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(kb.mods, kb.vk) + L")";
+        };
+        auto fmtGlobal = [](uint32_t m, uint32_t vk) -> std::wstring {
+            if (vk == 0) return L"";
+            return L" (" + ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(m, vk) + L")";
+        };
+
+        ToolTipService::SetToolTip(QueueModeToggleButton(), box_value(hstring(L"Sequential Paste Queue mode" + fmtGlobal(s.queuePasteModifiers, s.queuePasteVk))));
+        ToolTipService::SetToolTip(PreviewToggleButton(), box_value(hstring(L"Toggle live preview pane" + fmt(s.kbTogglePreview))));
+        ToolTipService::SetToolTip(NewGroupButton(), box_value(hstring(L"Create a new clip group" + fmt(s.kbNewGroup))));
+        ToolTipService::SetToolTip(SettingsButton(), box_value(hstring(L"Open Settings" + fmt(s.kbOpenSettings))));
+        ToolTipService::SetToolTip(PreviewPasteBtn(), box_value(hstring(L"Paste into active app" + fmt(s.kbPaste))));
+        ToolTipService::SetToolTip(PreviewPastePlainBtn(), box_value(hstring(L"Paste as plain unformatted text" + fmt(s.kbPastePlain))));
+        ToolTipService::SetToolTip(PreviewEditBtn(), box_value(hstring(L"Edit clip text, alias & hotkey" + fmt(s.kbEditClip))));
+        ToolTipService::SetToolTip(PreviewPinBtn(), box_value(hstring(L"Pin or unpin clip" + fmt(s.kbTogglePin))));
+        ToolTipService::SetToolTip(PreviewDeleteBtn(), box_value(hstring(L"Delete clip" + fmt(s.kbDeleteClip))));
+        SearchBox().PlaceholderText(hstring(L"Search clips, app:code, date:7d..." + fmt(s.kbFocusSearch)));
     }
 
     void MainWindow::ApplyAppearanceAndSettings()
@@ -250,6 +275,7 @@ namespace winrt::DittoFluent::implementation
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
         PausedPill().Visibility(s.capturePaused ? Visibility::Visible : Visibility::Collapsed);
         PauseCaptureIcon().Glyph(s.capturePaused ? L"\uE768" : L"\uE769");
+        UpdateDynamicShortcutToolTips();
 
         if (IsWindowVisibleNow()) PopulateList();
         else m_dirtyWhileHidden = true;
@@ -299,7 +325,7 @@ namespace winrt::DittoFluent::implementation
         auto sz = AppWindow().Size();
         s.windowX = pos.X;
         s.windowY = pos.Y;
-        s.windowWidth = std::clamp<int>(sz.Width - (m_previewOpen ? 320 : 0), 340, 1100);
+        s.windowWidth = std::clamp<int>(sz.Width - (m_previewOpen ? (s.previewPaneWidth + 7) : 0), 340, 1100);
         s.windowHeight = std::clamp<int>(sz.Height, 360, 1100);
     }
 
@@ -403,12 +429,94 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
-    void MainWindow::ShowToast(hstring const& title, hstring const& message, InfoBarSeverity severity)
+    void MainWindow::ShowToast(hstring const& title, hstring const& message, InfoBarSeverity severity, bool showUndo)
     {
         ToastInfoBar().Title(title);
         ToastInfoBar().Message(message);
         ToastInfoBar().Severity(severity);
+        ToastUndoButton().Visibility(showUndo ? Visibility::Visible : Visibility::Collapsed);
         ToastInfoBar().IsOpen(true);
+    }
+
+    void MainWindow::ShowUndoDeleteToast(std::wstring const& deletedTitle)
+    {
+        std::wstring shortTitle = deletedTitle.size() > 48 ? deletedTitle.substr(0, 48) + L"…" : deletedTitle;
+        ShowToast(L"Clip deleted", hstring(L"\"" + shortTitle + L"\" removed — press Ctrl+Z or click Undo to restore."), InfoBarSeverity::Informational, true);
+    }
+
+    void MainWindow::ShowElevatedPasteHint()
+    {
+        ShowToast(L"Copied to clipboard", L"Target app runs as Administrator — press Ctrl+V manually to paste.", InfoBarSeverity::Informational, false);
+    }
+
+    void MainWindow::OpenGroupFromHotkey(int64_t groupId, std::wstring const& groupName)
+    {
+        m_activeGroupId = groupId;
+        m_activeGroupName = groupName;
+        m_activeFilter = ::DittoFluent::Core::FilterMode::All;
+        UpdateFilterPillStates();
+        ShowPopupWindow();
+        PopulateList();
+    }
+
+    void MainWindow::ToastUndoButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (::DittoFluent::Core::AppController::Instance().UndoLastDelete())
+        {
+            ShowToast(L"Clip restored", L"Deleted clip has been restored to your history.", InfoBarSeverity::Success, false);
+        }
+    }
+
+    void MainWindow::RegexSearchToggleButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        m_regexSearch = RegexSearchToggleButton().IsChecked().GetBoolean();
+        PopulateList();
+    }
+
+    void MainWindow::DateFilterButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_dateFilterDays == 0) { m_dateFilterDays = 1; DateFilterButton().Content(box_value(L"Today")); }
+        else if (m_dateFilterDays == 1) { m_dateFilterDays = 7; DateFilterButton().Content(box_value(L"7d")); }
+        else if (m_dateFilterDays == 7) { m_dateFilterDays = 30; DateFilterButton().Content(box_value(L"30d")); }
+        else { m_dateFilterDays = 0; DateFilterButton().Content(box_value(L"Any")); }
+        PopulateList();
+    }
+
+    void MainWindow::PreviewSplitter_PointerPressed(IInspectable const& sender, PointerRoutedEventArgs const& e)
+    {
+        if (!m_previewOpen) return;
+        if (auto el = sender.try_as<UIElement>())
+        {
+            m_splitterDragging = true;
+            m_splitterStartX = e.GetCurrentPoint(RootGrid()).Position().X;
+            m_splitterStartWidth = ::DittoFluent::Core::AppController::Instance().Settings().previewPaneWidth;
+            el.CapturePointer(e.Pointer());
+            e.Handled(true);
+        }
+    }
+
+    void MainWindow::PreviewSplitter_PointerMoved(IInspectable const&, PointerRoutedEventArgs const& e)
+    {
+        if (!m_splitterDragging || !m_previewOpen) return;
+        double curX = e.GetCurrentPoint(RootGrid()).Position().X;
+        double delta = m_splitterStartX - curX; // dragging left widens preview pane!
+        int newW = std::clamp<int>(m_splitterStartWidth + static_cast<int>(delta), 240, 640);
+        auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
+        if (newW != s.previewPaneWidth)
+        {
+            s.previewPaneWidth = newW;
+            PreviewPaneColumn().Width({ static_cast<double>(newW), GridUnitType::Pixel });
+        }
+        e.Handled(true);
+    }
+
+    void MainWindow::PreviewSplitter_PointerReleased(IInspectable const& sender, PointerRoutedEventArgs const& e)
+    {
+        if (!m_splitterDragging) return;
+        m_splitterDragging = false;
+        if (auto el = sender.try_as<UIElement>()) el.ReleasePointerCapture(e.Pointer());
+        ::DittoFluent::Core::AppController::Instance().SettingsMgr().Save();
+        e.Handled(true);
     }
 
     void MainWindow::ShowUpdateAvailableBanner(::DittoFluent::Core::UpdateReleaseInfo const& info)
@@ -431,14 +539,18 @@ namespace winrt::DittoFluent::implementation
 
         std::wstring query(SearchBox().Text().c_str());
         double searchMicros = 0.0;
-        auto clips = ctrl.QueryClips(query, m_activeFilter, m_activeGroupId, searchMicros);
+        ::DittoFluent::Core::SearchOptions opts;
+        opts.regexMode = m_regexSearch;
+        opts.dateFilterDays = m_dateFilterDays;
+        auto clips = ctrl.QueryClips(query, m_activeFilter, m_activeGroupId, searchMicros, opts);
 
+        m_lastSelectedVm = nullptr;
         m_items.Clear();
         int quickNum = 1;
         for (const auto& meta : clips)
         {
             int idx = (s.showQuickNumbers && !meta.isGroup && quickNum <= 9) ? quickNum++ : 0;
-            auto vm = make<ClipItemViewModel>(meta, idx, s.previewMaxLines, static_cast<double>(s.fontSize));
+            auto vm = make<ClipItemViewModel>(meta, idx, s.previewMaxLines, static_cast<double>(s.fontSize), s.cardDensity);
             m_items.Append(vm);
         }
 
@@ -715,6 +827,14 @@ namespace winrt::DittoFluent::implementation
             e.Handled(true);
             return;
         }
+        // Ctrl+Z undoes last clip delete when not typing inside SearchBox
+        if (ctrlDown && !altDown && !shiftDown && e.Key() == VirtualKey::Z && !typingInSearch && ctrl.CanUndoDelete())
+        {
+            if (ctrl.UndoLastDelete())
+                ShowToast(L"Clip restored", L"Deleted clip has been restored to your history.", InfoBarSeverity::Success, false);
+            e.Handled(true);
+            return;
+        }
     }
 
     void MainWindow::SearchBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
@@ -844,11 +964,13 @@ namespace winrt::DittoFluent::implementation
         PreviewToggleButton().IsChecked(open);
         auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
         s.showPreviewPane = open;
+        int paneW = std::clamp<int>(s.previewPaneWidth, 240, 640);
 
+        PreviewSplitter().Visibility(open ? Visibility::Visible : Visibility::Collapsed);
         PreviewPaneBorder().Visibility(open ? Visibility::Visible : Visibility::Collapsed);
-        PreviewPaneColumn().Width(open ? GridLength{ 320.0, GridUnitType::Pixel } : GridLength{ 0.0, GridUnitType::Pixel });
+        PreviewPaneColumn().Width(open ? GridLength{ static_cast<double>(paneW), GridUnitType::Pixel } : GridLength{ 0.0, GridUnitType::Pixel });
 
-        int targetW = s.windowWidth + (open ? 320 : 0);
+        int targetW = s.windowWidth + (open ? (paneW + 7) : 0);
         AppWindow().Resize({ targetW, AppWindow().Size().Height });
 
         if (open) UpdatePreviewPane(SelectedClip());
@@ -1047,23 +1169,42 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
+    void MainWindow::UpdateSelectedCardAccent()
+    {
+        auto cur = SelectedClip();
+        if (m_lastSelectedVm && m_lastSelectedVm != cur)
+            m_lastSelectedVm.IsSelectedCard(false);
+        if (cur)
+            cur.IsSelectedCard(true);
+        m_lastSelectedVm = cur;
+    }
+
     void MainWindow::ClipListView_SelectionChanged(IInspectable const&, SelectionChangedEventArgs const&)
     {
         if (!m_initialized) return;
+        UpdateSelectedCardAccent();
         UpdateMultiSelectBar();
         if (m_previewOpen) UpdatePreviewPane(SelectedClip());
     }
 
     void MainWindow::ClipListView_ContainerContentChanging(ListViewBase const&, ContainerContentChangingEventArgs const& args)
     {
+        // Always reset hover actions on recycled containers so fast scrolling never leaves stale pills!
+        if (auto container = args.ItemContainer())
+        {
+            if (auto hover = FindDescendantByName(container, L"CardHoverActions")) hover.Visibility(Visibility::Collapsed);
+            if (auto badges = FindDescendantByName(container, L"CardBadgesPanel")) badges.Visibility(Visibility::Visible);
+        }
+
         if (args.InRecycleQueue()) return;
         auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
-        if (!s.showThumbnails) return;
 
         if (auto vm = args.Item().try_as<winrt::DittoFluent::ClipItemViewModel>())
         {
-            if (vm.IsImage() && vm.ThumbnailSource() == nullptr)
+            if (s.showThumbnails && vm.IsImage() && vm.ThumbnailSource() == nullptr)
                 LoadThumbnailAsync(vm);
+            if (!vm.IsGroup() && vm.AppIconSource() == nullptr && !vm.SourceAppName().empty() && vm.SourceAppName() != L"Unknown")
+                LoadAppIconAsync(vm);
         }
     }
 
@@ -1144,9 +1285,11 @@ namespace winrt::DittoFluent::implementation
         if (!fe || !vm) return;
         try
         {
+            // Encode ClipId + thumbnail/icon readiness in Tag so tooltip automatically upgrades once async thumbnail finishes!
+            int64_t cacheKey = (vm.ClipId() << 2) | (vm.ThumbnailSource() != nullptr ? 1 : 0) | (vm.AppIconSource() != nullptr ? 2 : 0);
             if (auto existing = ToolTipService::GetToolTip(fe).try_as<ToolTip>())
             {
-                if (unbox_value_or<int64_t>(existing.Tag(), -1) == vm.ClipId())
+                if (unbox_value_or<int64_t>(existing.Tag(), -1) == cacheKey)
                     return;
             }
 
@@ -1187,6 +1330,7 @@ namespace winrt::DittoFluent::implementation
                 }
 
                 std::wstring previewBody;
+                bool loadLargeAsync = false;
                 if (vm.IsFiles())
                 {
                     auto formats = ::DittoFluent::Core::AppController::Instance().Db().GetClipFormats(vm.ClipId());
@@ -1217,6 +1361,12 @@ namespace winrt::DittoFluent::implementation
                         oss << L" (" << vm.ImageWidth() << L" × " << vm.ImageHeight() << L" px)";
                     previewBody = oss.str();
                 }
+                else if (vm.TotalBytes() > 32768)
+                {
+                    // Avoid blocking UI thread on huge multi-MB clips — show instant preview and enrich asynchronously!
+                    previewBody = vm.PreviewText().c_str();
+                    loadLargeAsync = true;
+                }
                 else
                 {
                     previewBody = ::DittoFluent::Core::AppController::Instance().Db().GetClipPlainText(vm.ClipId());
@@ -1234,6 +1384,21 @@ namespace winrt::DittoFluent::implementation
                     body.FontFamily(FontFamily(L"Cascadia Mono, Consolas, Courier New"));
                 root.Children().Append(body);
 
+                if (loadLargeAsync)
+                {
+                    int64_t clipId = vm.ClipId();
+                    auto dispatcher = DispatcherQueue();
+                    auto weakBody = make_weak(body);
+                    ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([clipId, weakBody, dispatcher]() {
+                        auto full = ::DittoFluent::Core::AppController::Instance().Db().GetClipPlainText(clipId);
+                        if (full.size() > 640) full = full.substr(0, 640) + L"…";
+                        if (full.empty()) return;
+                        dispatcher.TryEnqueue([weakBody, full = std::move(full)]() {
+                            if (auto tb = weakBody.get()) tb.Text(hstring(full));
+                        });
+                    });
+                }
+
                 // 2. Subtle Fluent divider
                 Border div;
                 div.Height(1);
@@ -1242,7 +1407,7 @@ namespace winrt::DittoFluent::implementation
                 div.Margin({ 0, 2, 0, 2 });
                 root.Children().Append(div);
 
-                // 3. Structured metadata block (Date & Time, Last Pasted, Source App, Formats & Size)
+                // 3. Structured metadata block (Date & Time, Last Pasted, Friendly Source App + Icon, Formats & Size)
                 StackPanel metaStack;
                 metaStack.Spacing(2);
                 auto addMetaRow = [&](const wchar_t* label, const std::wstring& val) {
@@ -1264,7 +1429,24 @@ namespace winrt::DittoFluent::implementation
                 if (!pastedVal.empty() && pastedVal != L"Never pasted")
                     addMetaRow(L"Last pasted", pastedVal);
 
-                addMetaRow(L"Source app", vm.SourceAppName().c_str());
+                StackPanel appRow;
+                appRow.Orientation(Orientation::Horizontal);
+                appRow.Spacing(5);
+                if (vm.AppIconSource() != nullptr)
+                {
+                    Image appImg;
+                    appImg.Source(vm.AppIconSource());
+                    appImg.Width(12);
+                    appImg.Height(12);
+                    appImg.VerticalAlignment(VerticalAlignment::Center);
+                    appRow.Children().Append(appImg);
+                }
+                TextBlock appTb;
+                appTb.Text(L"Source app: " + vm.FriendlySourceApp());
+                appTb.FontSize(11);
+                appTb.Opacity(0.78);
+                appRow.Children().Append(appTb);
+                metaStack.Children().Append(appRow);
 
                 std::wstring typeSize = vm.FormatBadge().c_str();
                 if (!vm.SizeLabel().empty())
@@ -1273,12 +1455,15 @@ namespace winrt::DittoFluent::implementation
                     typeSize += L" · " + std::wstring(vm.FormatsSummary().c_str());
                 addMetaRow(L"Details", typeSize);
 
+                if (!vm.ClipHotkeyLabel().empty())
+                    addMetaRow(L"Global shortcut", vm.ClipHotkeyLabel().c_str());
+
                 root.Children().Append(metaStack);
             }
 
             ToolTip tip;
             tip.Content(root);
-            tip.Tag(box_value(vm.ClipId()));
+            tip.Tag(box_value(cacheKey));
             ToolTipService::SetToolTip(fe, tip);
         }
         catch (...) {}
@@ -1343,6 +1528,42 @@ namespace winrt::DittoFluent::implementation
             if (item && bmp) item.ThumbnailSource(bmp);
         }
         catch (...) {}
+    }
+
+    winrt::fire_and_forget MainWindow::ApplyAppIconBytesAsync(
+        winrt::DittoFluent::ClipItemViewModel item,
+        std::vector<uint8_t> bytes)
+    {
+        try
+        {
+            if (!item || bytes.empty()) co_return;
+            auto bmp = co_await CreateBitmapFromPngBytesAsync(std::move(bytes));
+            if (item && bmp) item.AppIconSource(bmp);
+        }
+        catch (...) {}
+    }
+
+    void MainWindow::LoadAppIconAsync(winrt::DittoFluent::ClipItemViewModel const& item)
+    {
+        if (!item) return;
+        std::wstring exeName(item.SourceAppName().c_str());
+        if (exeName.empty() || exeName == L"Unknown" || exeName == L"Ditto Import") return;
+        uint64_t gen = m_listGeneration;
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        winrt::DittoFluent::ClipItemViewModel itemCopy = item;
+
+        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([exeName, gen, itemCopy, weakWin, dispatcher]() mutable {
+            std::vector<uint8_t> png;
+            if (!::DittoFluent::Core::TextTransforms::GetAppIconPng(exeName, png) || png.empty()) return;
+            dispatcher.TryEnqueue([weakWin, gen, itemCopy, bytes = std::move(png)]() mutable {
+                if (auto self = weakWin.get())
+                {
+                    if (self->m_listGeneration != gen) return;
+                    MainWindow::ApplyAppIconBytesAsync(std::move(itemCopy), std::move(bytes));
+                }
+            });
+        });
     }
 
     winrt::fire_and_forget MainWindow::ApplyPreviewBytesAsync(
@@ -1431,15 +1652,82 @@ namespace winrt::DittoFluent::implementation
         PreviewCodeBlock().Blocks().Append(para);
     }
 
+    void MainWindow::RenderSearchHighlightedText(const std::wstring& text, const std::wstring& query)
+    {
+        PreviewCodeBlock().Blocks().Clear();
+        PreviewCodeBlock().FontFamily(FontFamily(L"Segoe UI Variable Text, Segoe UI"));
+        PreviewCodeBlock().FontSize(13.0);
+        Paragraph para;
+
+        std::wstring lowText = ::DittoFluent::Core::Database::ToLowerFast(text);
+        std::wstring lowQuery = ::DittoFluent::Core::Database::ToLowerFast(query);
+        // Strip smart operators like app:foo / date:7d when picking highlight needle
+        std::wstring needle;
+        {
+            std::wstringstream ss(lowQuery);
+            std::wstring tok;
+            while (ss >> tok)
+            {
+                if (tok.rfind(L"app:", 0) == 0 || tok.rfind(L"date:", 0) == 0) continue;
+                needle = tok;
+                break;
+            }
+        }
+
+        SolidColorBrush accentBrush(Windows::UI::Color{ 255, 0, 120, 212 });
+        try
+        {
+            auto res = Application::Current().Resources();
+            if (res.HasKey(box_value(L"AccentTextFillColorPrimaryBrush")))
+                accentBrush = res.Lookup(box_value(L"AccentTextFillColorPrimaryBrush")).as<SolidColorBrush>();
+        }
+        catch (...) {}
+
+        if (needle.empty())
+        {
+            Run r; r.Text(hstring(text)); para.Inlines().Append(r);
+            PreviewCodeBlock().Blocks().Append(para);
+            return;
+        }
+
+        size_t pos = 0;
+        int matchCount = 0;
+        while (pos < text.size() && matchCount < 80)
+        {
+            size_t found = lowText.find(needle, pos);
+            if (found == std::wstring::npos) break;
+            if (found > pos)
+            {
+                Run pre; pre.Text(hstring(text.substr(pos, found - pos)));
+                para.Inlines().Append(pre);
+            }
+            Run hit;
+            hit.Text(hstring(text.substr(found, needle.size())));
+            hit.Foreground(accentBrush);
+            hit.FontWeight(Windows::UI::Text::FontWeight{ 700 });
+            para.Inlines().Append(hit);
+            pos = found + needle.size();
+            ++matchCount;
+        }
+        if (pos < text.size())
+        {
+            Run tail; tail.Text(hstring(text.substr(pos)));
+            para.Inlines().Append(tail);
+        }
+        PreviewCodeBlock().Blocks().Append(para);
+    }
+
     void MainWindow::UpdatePreviewPane(winrt::DittoFluent::ClipItemViewModel const& item)
     {
         PreviewOcrButton().Visibility(Visibility::Collapsed);
         PreviewSaveImageButton().Visibility(Visibility::Collapsed);
+        PreviewCopyFileButton().Visibility(Visibility::Collapsed);
         PreviewOpenLinkButton().Visibility(Visibility::Collapsed);
         PreviewRevealFileButton().Visibility(Visibility::Collapsed);
         PreviewTypeActionsPanel().Visibility(Visibility::Collapsed);
         PreviewCodeBlock().Visibility(Visibility::Collapsed);
         PreviewBodyText().Visibility(Visibility::Visible);
+        PreviewSourceAppIcon().Visibility(Visibility::Collapsed);
 
         if (!item)
         {
@@ -1459,7 +1747,12 @@ namespace winrt::DittoFluent::implementation
         PreviewMetaCard().Visibility(Visibility::Visible);
         PreviewMetaCopiedText().Text(item.CopiedDateTime());
         PreviewMetaPastedText().Text(item.LastPastedDateTime());
-        PreviewMetaSourceText().Text(item.SourceAppName());
+        PreviewMetaSourceText().Text(item.FriendlySourceApp());
+        if (item.AppIconSource() != nullptr)
+        {
+            PreviewSourceAppIcon().Source(item.AppIconSource());
+            PreviewSourceAppIcon().Visibility(Visibility::Visible);
+        }
         PreviewMetaFormatsText().Text(item.FormatsSummary().empty() ? item.FormatBadge() : item.FormatsSummary());
         std::wstring detailsLine = item.SizeLabel().empty() ? L"—" : std::wstring(item.SizeLabel().c_str());
 
@@ -1479,6 +1772,7 @@ namespace winrt::DittoFluent::implementation
             PreviewTypeActionsPanel().Visibility(Visibility::Visible);
             PreviewOcrButton().Visibility(Visibility::Visible);
             PreviewSaveImageButton().Visibility(Visibility::Visible);
+            PreviewCopyFileButton().Visibility(Visibility::Visible);
             PreviewBodyText().Text(item.PreviewText());
             if (item.ImageWidth() > 0 && item.ImageHeight() > 0)
             {
@@ -1548,8 +1842,16 @@ namespace winrt::DittoFluent::implementation
             if (item.IsCode())
             {
                 PreviewBodyText().Visibility(Visibility::Collapsed);
+                PreviewCodeBlock().FontFamily(FontFamily(L"Cascadia Mono, Consolas, Courier New"));
+                PreviewCodeBlock().FontSize(12.0);
                 PreviewCodeBlock().Visibility(Visibility::Visible);
                 RenderSyntaxHighlightedCode(full);
+            }
+            else if (!SearchBox().Text().empty() && !m_regexSearch)
+            {
+                PreviewBodyText().Visibility(Visibility::Collapsed);
+                PreviewCodeBlock().Visibility(Visibility::Visible);
+                RenderSearchHighlightedText(full, SearchBox().Text().c_str());
             }
             else
             {
@@ -1694,6 +1996,15 @@ namespace winrt::DittoFluent::implementation
         if (auto item = SelectedClip(); item && item.IsImage()) SaveImageClipAsPng(item.ClipId());
     }
 
+    void MainWindow::PreviewCopyFileButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (auto item = SelectedClip(); item && item.IsImage())
+        {
+            if (::DittoFluent::Core::AppController::Instance().PasteClip(item.ClipId(), ::DittoFluent::Core::PasteTransform::CopyImageAsFile, false))
+                ShowToast(L"Image copied as PNG file", L"Paste into File Explorer or any file upload dialog with Ctrl+V.", InfoBarSeverity::Success);
+        }
+    }
+
     void MainWindow::PreviewOpenLinkButton_Click(IInspectable const&, RoutedEventArgs const&)
     {
         if (auto item = SelectedClip(); item && item.IsLink()) OpenLinkClip(item.ClipId());
@@ -1746,6 +2057,14 @@ namespace winrt::DittoFluent::implementation
             });
             menu.Items().Append(openItem);
 
+            MenuFlyoutItem grpHk;
+            grpHk.Text(L"Set Global Hotkey…");
+            grpHk.Icon(makeIcon(L"\uE765"));
+            grpHk.Click([this, clipId, title = item.PreviewText()](auto&&, auto&&) {
+                ShowClipHotkeyDialogAsync(clipId, title);
+            });
+            menu.Items().Append(grpHk);
+
             MenuFlyoutItem delItem;
             delItem.Text(L"Delete Group");
             delItem.Icon(makeIcon(L"\uE74D"));
@@ -1792,7 +2111,19 @@ namespace winrt::DittoFluent::implementation
             addTransform(L"Trim Whitespace", ::DittoFluent::Core::PasteTransform::Trimmed);
             addTransform(L"UPPERCASE", ::DittoFluent::Core::PasteTransform::Uppercase);
             addTransform(L"lowercase", ::DittoFluent::Core::PasteTransform::Lowercase);
+            addTransform(L"Title Case", ::DittoFluent::Core::PasteTransform::TitleCase);
+            addTransform(L"camelCase", ::DittoFluent::Core::PasteTransform::CamelCase);
+            addTransform(L"snake_case", ::DittoFluent::Core::PasteTransform::SnakeCase);
             addTransform(L"Join into Single Line", ::DittoFluent::Core::PasteTransform::SingleLine);
+            transformSub.Items().Append(MenuFlyoutSeparator());
+            addTransform(L"Pretty-Print JSON", ::DittoFluent::Core::PasteTransform::PrettyJson);
+            addTransform(L"URL Encode", ::DittoFluent::Core::PasteTransform::UrlEncode);
+            addTransform(L"URL Decode", ::DittoFluent::Core::PasteTransform::UrlDecode);
+            addTransform(L"Base64 Encode", ::DittoFluent::Core::PasteTransform::Base64Encode);
+            addTransform(L"Base64 Decode", ::DittoFluent::Core::PasteTransform::Base64Decode);
+            transformSub.Items().Append(MenuFlyoutSeparator());
+            addTransform(L"Sort & Deduplicate Lines", ::DittoFluent::Core::PasteTransform::SortUniqueLines);
+            addTransform(L"Strip Blank Lines", ::DittoFluent::Core::PasteTransform::StripBlankLines);
             menu.Items().Append(transformSub);
 
             // Type-specific smart actions right in context menu!
@@ -1810,6 +2141,15 @@ namespace winrt::DittoFluent::implementation
                 saveImg.Icon(makeIcon(L"\uE74E"));
                 saveImg.Click([this, clipId](auto&&, auto&&) { SaveImageClipAsPng(clipId); });
                 menu.Items().Append(saveImg);
+
+                MenuFlyoutItem copyFile;
+                copyFile.Text(L"Copy Image as PNG File");
+                copyFile.Icon(makeIcon(L"\uE8B7"));
+                copyFile.Click([this, clipId](auto&&, auto&&) {
+                    if (::DittoFluent::Core::AppController::Instance().PasteClip(clipId, ::DittoFluent::Core::PasteTransform::CopyImageAsFile, false))
+                        ShowToast(L"Image copied as PNG file", L"Paste into File Explorer or file upload dialog with Ctrl+V.", InfoBarSeverity::Success);
+                });
+                menu.Items().Append(copyFile);
             }
             else if (item.IsLink())
             {
@@ -1852,11 +2192,19 @@ namespace winrt::DittoFluent::implementation
             menu.Items().Append(pinItem);
 
             MenuFlyoutItem editItem;
-            editItem.Text(L"Edit Clip & Alias...");
+            editItem.Text(L"Edit Clip, Alias & Hotkey...");
             editItem.Icon(makeIcon(L"\uE70F"));
             editItem.KeyboardAcceleratorTextOverride(fmtKb(st.kbEditClip));
             editItem.Click([this, clipId](auto&&, auto&&) { ShowEditClipDialogAsync(clipId); });
             menu.Items().Append(editItem);
+
+            MenuFlyoutItem clipHkItem;
+            clipHkItem.Text(L"Set Dedicated Global Hotkey…");
+            clipHkItem.Icon(makeIcon(L"\uE765"));
+            clipHkItem.Click([this, clipId, title = item.PreviewText()](auto&&, auto&&) {
+                ShowClipHotkeyDialogAsync(clipId, title);
+            });
+            menu.Items().Append(clipHkItem);
 
             auto groups = ::DittoFluent::Core::AppController::Instance().GetGroups();
             MenuFlyoutSubItem moveSub;
@@ -1929,7 +2277,7 @@ namespace winrt::DittoFluent::implementation
         aliasBox.CornerRadius({ 6, 6, 6, 6 });
 
         TextBox bodyBox;
-        bodyBox.Header(box_value(L"Clip Content"));
+        bodyBox.Header(box_value(L"Clip Content (supports {{date}}, {{time}}, {{iso_date}}, {{uuid}}, {{clipboard}})"));
         bodyBox.AcceptsReturn(true);
         bodyBox.TextWrapping(TextWrapping::Wrap);
         bodyBox.Height(160);
@@ -1955,6 +2303,89 @@ namespace winrt::DittoFluent::implementation
 
         if (res == ContentDialogResult::Primary)
             ctrl.UpdateClip(clipId, titleBox.Text().c_str(), bodyBox.Text().c_str(), aliasBox.Text().c_str());
+    }
+
+    winrt::fire_and_forget MainWindow::ShowClipHotkeyDialogAsync(int64_t clipId, hstring title)
+    {
+        if (m_dialogOpen) co_return;
+        auto xamlRoot = RootGrid().XamlRoot();
+        if (!xamlRoot) co_return;
+
+        auto strong = get_strong();
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        uint32_t recMods = 0, recVk = 0;
+        if (auto m = ctrl.FindMetaById(clipId))
+        {
+            recMods = m->hotkeyMods;
+            recVk = m->hotkeyVk;
+        }
+
+        auto state = std::make_shared<std::pair<uint32_t, uint32_t>>(recMods, recVk);
+
+        StackPanel panel;
+        panel.Spacing(10);
+        panel.MinWidth(320);
+
+        TextBlock desc;
+        desc.Text(L"Press any modifier + key combo (e.g. Ctrl+Alt+1) to paste or open \"" + title + L"\" from anywhere in Windows.");
+        desc.TextWrapping(TextWrapping::Wrap);
+        desc.Opacity(0.8);
+
+        Button recBtn;
+        recBtn.HorizontalAlignment(HorizontalAlignment::Stretch);
+        recBtn.CornerRadius({ 6, 6, 6, 6 });
+        recBtn.Content(box_value(hstring(recVk != 0
+            ? ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(recMods, recVk)
+            : L"Click here and press shortcut…")));
+
+        recBtn.KeyDown([state, recBtn](IInspectable const&, KeyRoutedEventArgs const& e) {
+            uint32_t vk = static_cast<uint32_t>(e.Key());
+            if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL ||
+                vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+                vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU ||
+                vk == VK_LWIN || vk == VK_RWIN || vk == VK_ESCAPE)
+                return;
+
+            uint32_t mods = 0;
+            if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
+            if (GetAsyncKeyState(VK_MENU) & 0x8000) mods |= MOD_ALT;
+            if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
+            if ((GetAsyncKeyState(VK_LWIN) & 0x8000) || (GetAsyncKeyState(VK_RWIN) & 0x8000)) mods |= MOD_WIN;
+            if (mods == 0 && !(vk >= VK_F1 && vk <= VK_F12)) return;
+
+            state->first = mods;
+            state->second = vk;
+            recBtn.Content(box_value(hstring(::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(mods, vk))));
+            e.Handled(true);
+        });
+
+        panel.Children().Append(desc);
+        panel.Children().Append(recBtn);
+
+        ContentDialog dlg;
+        dlg.XamlRoot(xamlRoot);
+        dlg.Title(box_value(L"Dedicated Global Hotkey"));
+        dlg.Content(panel);
+        dlg.PrimaryButtonText(L"Save Shortcut");
+        dlg.SecondaryButtonText(L"Clear");
+        dlg.CloseButtonText(L"Cancel");
+        dlg.DefaultButton(ContentDialogButton::Primary);
+
+        m_dialogOpen = true;
+        ContentDialogResult res = ContentDialogResult::None;
+        try { res = co_await dlg.ShowAsync(); } catch (...) {}
+        m_dialogOpen = false;
+
+        if (res == ContentDialogResult::Primary)
+        {
+            ctrl.SetClipHotkey(clipId, state->first, state->second);
+            ShowToast(L"Global shortcut saved", hstring(::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(state->first, state->second)), InfoBarSeverity::Success);
+        }
+        else if (res == ContentDialogResult::Secondary)
+        {
+            ctrl.SetClipHotkey(clipId, 0, 0);
+            ShowToast(L"Global shortcut cleared", L"Dedicated shortcut removed.", InfoBarSeverity::Informational);
+        }
     }
 
     winrt::fire_and_forget MainWindow::ShowNewGroupDialogAsync()

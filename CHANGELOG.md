@@ -2,6 +2,24 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.2.0] — 2026-12-23
+
+### Added
+- **Per-Clip & Per-Group Dedicated Global Hotkeys:** Assign a dedicated Windows-wide shortcut (e.g. `Ctrl + Alt + 1`) to any pinned clip or group via right-click → *Set Dedicated Global Hotkey…*; displays as a compact badge on clip cards and triggers instantly from anywhere in Windows.
+- **Undo Delete (`Ctrl + Z` & Toast Action):** Deleting clips now snapshots full formats into a bounded undo stack and shows a 1-click **Undo** button on the toast banner.
+- **Smart Search (`app:`, `date:`, Regex `.*` & Highlighting):** Added a Regex toggle (`.*`), quick Date Range cycler (*Any → Today → 7d → 30d*), inline `app:<name>` / `date:<range>` search operators, and live Accent-colored search term highlighting in the preview drawer.
+- **Dynamic Snippet Variables:** Clips containing `{{date}}`, `{{time}}`, `{{datetime}}`, `{{iso_date}}`, `{{year}}`, `{{uuid}}`, or `{{clipboard}}` expand live at paste time.
+- **Expanded Developer & Image Transforms:** Added *Title Case*, *camelCase*, *snake_case*, *Pretty-Print JSON*, *URL Encode/Decode*, *Base64 Encode/Decode*, *Sort & Deduplicate Lines*, *Strip Blank Lines*, and **Copy Image as PNG File** (`CF_HDROP` for pasting screenshots straight into File Explorer or upload dialogs).
+- **Portable & Encrypted Backups (`Settings → Import & Data`):** Export and import clips, pins, groups, and per-clip hotkeys as portable `.dfjson` or Windows DPAPI-encrypted `.dfbak` bundles with automatic deduplication.
+- **Visual & Fluent Polish:** Added a high-contrast 3px Fluent left accent indicator on selected cards, draggable resize splitter for the Preview Side Panel (persisting custom width), **Compact / Comfortable / Cozy** card density selector in *Appearance*, and friendly source-app display names with cached 14×14 Windows app icons across cards, hover tooltips, and the preview metadata panel.
+- **Updater Hardening & Background Auto-Download:** Added Windows CNG **SHA-256** checksum verification before install, persistent **Pause / Resume across app restarts** (`download.state`), optional **Auto-download updates in background** toggle, and PowerShell single-quote path escaping.
+
+### Fixed
+- **Single-Instance Relaunch:** Launching `DittoFluent.exe` while already running hidden in the tray now posts a registered activation message so `ShowPopupWindow()` properly positions near the cursor, refreshes clips, and focuses Search.
+- **Hover Tooltips & Recycled Containers:** Reset hover action pills in `ContainerContentChanging` to prevent stale pills on fast scroll; image hover tooltips automatically refresh once async thumbnails finish decoding; clips larger than 32 KB enrich hover preview bodies asynchronously.
+- **Dynamic Shortcut Tooltips & Conflict Detection:** All toolbar & preview tooltips now update dynamically from customized key bindings, and in-app shortcut assignment automatically resolves duplicate key conflicts with a clear warning banner.
+- **Elevated-Window Paste Feedback:** Detects Windows UIPI elevation mismatch when targeting an Administrator window and notifies the user cleanly that the clip is copied and ready for manual `Ctrl + V`.
+
 ## [1.1.0] — 2026-12-23
 
 ### Added

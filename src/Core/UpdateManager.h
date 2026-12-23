@@ -81,6 +81,9 @@ namespace DittoFluent::Core
 
         static int CompareSemVer(const std::wstring& a, const std::wstring& b);
         static bool IsDirectoryWritable(const std::wstring& dir);
+        static std::wstring ComputeFileSha256(const std::wstring& filePath);
+        static std::wstring ExtractSha256FromText(const std::wstring& text);
+        static std::wstring EscapePowerShellSingleQuoted(const std::wstring& s);
 
         std::function<void(UpdateProgress)> onProgressChanged;
 
@@ -94,6 +97,9 @@ namespace DittoFluent::Core
 
         void SpawnDownloadCoordinator(bool isResume);
         void StopWorkers(bool deletePartialFile);
+        void SaveDownloadState();
+        void LoadPersistedDownloadState();
+        void ClearDownloadState();
         void EmitProgress(UpdateDownloadState state, const std::wstring& statusText, double speedBps = 0.0, int activeSegs = 0);
         bool ProbeDownloadUrl(const std::wstring& url, int64_t& outTotalBytes, bool& outSupportsRange, std::wstring& outFinalUrl);
         bool DownloadSegmentRange(size_t segIndex, const std::wstring& url);

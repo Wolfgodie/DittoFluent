@@ -5,10 +5,13 @@
 #include "Core/AppController.h"
 #include "Models/ClipItemViewModel.h"
 
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <iomanip>
 #include <sstream>
+
+#pragma comment(lib, "comdlg32.lib")
 
 using namespace winrt;
 using namespace winrt::Microsoft::UI::Xaml;
@@ -208,6 +211,7 @@ namespace winrt::DittoFluent::implementation
 
         ThemeModeCombo().SelectedIndex(static_cast<int>(s.themeMode));
         BackdropModeCombo().SelectedIndex(static_cast<int>(s.backdropMode));
+        CardDensityCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.cardDensity), 0, 2));
         FontSizeSlider().Value(static_cast<double>(s.fontSize));
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
         PreviewLinesBox().Value(static_cast<double>(s.previewMaxLines));
@@ -228,6 +232,7 @@ namespace winrt::DittoFluent::implementation
 
         UpdateFrequencyCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.updateFrequency), 0, 5));
         DownloadSegmentsCombo().SelectedIndex(SegmentsToComboIndex(s.downloadSegments));
+        AutoDownloadUpdatesSwitch().IsOn(s.autoDownloadUpdates);
 
         m_loading = false;
     }
@@ -235,7 +240,8 @@ namespace winrt::DittoFluent::implementation
     void SettingsWindow::SaveFromControls()
     {
         if (m_loading || !RecordOpenHotkeyBtn() || !FontSizeValueText() || !DittoPathBox() ||
-            !AutoExpireSecretsSwitch() || !LeftClickActionCombo() || !UpdateFrequencyCombo() || !DownloadSegmentsCombo())
+            !AutoExpireSecretsSwitch() || !LeftClickActionCombo() || !UpdateFrequencyCombo() ||
+            !DownloadSegmentsCombo() || !CardDensityCombo() || !AutoDownloadUpdatesSwitch())
             return;
 
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
@@ -258,6 +264,8 @@ namespace winrt::DittoFluent::implementation
 
         s.themeMode = static_cast<::DittoFluent::Core::AppThemeMode>(std::max<int>(0, ThemeModeCombo().SelectedIndex()));
         s.backdropMode = static_cast<::DittoFluent::Core::BackdropMode>(std::max<int>(0, BackdropModeCombo().SelectedIndex()));
+        s.cardDensity = static_cast<::DittoFluent::Core::CardDensity>(std::clamp<int>(CardDensityCombo().SelectedIndex(), 0, 2));
+        s.compactDensity = (s.cardDensity == ::DittoFluent::Core::CardDensity::Compact);
         s.fontSize = static_cast<int>(FontSizeSlider().Value());
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
 
@@ -283,6 +291,7 @@ namespace winrt::DittoFluent::implementation
 
         s.updateFrequency = static_cast<::DittoFluent::Core::UpdateCheckFrequency>(std::clamp<int>(UpdateFrequencyCombo().SelectedIndex(), 0, 5));
         s.downloadSegments = ComboIndexToSegments(DownloadSegmentsCombo().SelectedIndex());
+        s.autoDownloadUpdates = AutoDownloadUpdatesSwitch().IsOn();
 
         ctrl.NotifySettingsChanged();
     }
@@ -395,18 +404,49 @@ namespace winrt::DittoFluent::implementation
         }
 
         // In-app keyboard shortcuts allow single keys (Enter, Space, Delete, F1..F12) OR any modifier combo
+        // Detect and automatically resolve conflicts with other in-app shortcuts!
         ::DittoFluent::Core::KeyBinding kb{ mods, vk };
-        if (m_recordingTarget == L"kb_paste") s.kbPaste = kb;
-        else if (m_recordingTarget == L"kb_paste_plain") s.kbPastePlain = kb;
-        else if (m_recordingTarget == L"kb_preview") s.kbTogglePreview = kb;
-        else if (m_recordingTarget == L"kb_pin") s.kbTogglePin = kb;
-        else if (m_recordingTarget == L"kb_edit") s.kbEditClip = kb;
-        else if (m_recordingTarget == L"kb_delete") s.kbDeleteClip = kb;
-        else if (m_recordingTarget == L"kb_search") s.kbFocusSearch = kb;
-        else if (m_recordingTarget == L"kb_settings") s.kbOpenSettings = kb;
-        else if (m_recordingTarget == L"kb_queue") s.kbAddToQueue = kb;
-        else if (m_recordingTarget == L"kb_ocr") s.kbOcrImage = kb;
-        else if (m_recordingTarget == L"kb_group") s.kbNewGroup = kb;
+        struct Slot { const wchar_t* tag; const wchar_t* label; ::DittoFluent::Core::KeyBinding* ptr; };
+        Slot slots[] = {
+            { L"kb_paste", L"Paste selected clip", &s.kbPaste },
+            { L"kb_paste_plain", L"Paste as plain text", &s.kbPastePlain },
+            { L"kb_preview", L"Toggle preview side panel", &s.kbTogglePreview },
+            { L"kb_pin", L"Pin or unpin clip", &s.kbTogglePin },
+            { L"kb_edit", L"Edit clip & alias", &s.kbEditClip },
+            { L"kb_delete", L"Delete selected clip(s)", &s.kbDeleteClip },
+            { L"kb_search", L"Focus search bar", &s.kbFocusSearch },
+            { L"kb_settings", L"Open Settings", &s.kbOpenSettings },
+            { L"kb_queue", L"Add selected clip(s) to queue", &s.kbAddToQueue },
+            { L"kb_ocr", L"Extract text from image (OCR)", &s.kbOcrImage },
+            { L"kb_group", L"Create new clip group", &s.kbNewGroup }
+        };
+
+        std::wstring targetLabel, conflictLabel;
+        for (auto& sl : slots)
+        {
+            if (m_recordingTarget == sl.tag)
+            {
+                targetLabel = sl.label;
+                *sl.ptr = kb;
+            }
+            else if (sl.ptr->vk == kb.vk && sl.ptr->mods == kb.mods)
+            {
+                conflictLabel = sl.label;
+                *sl.ptr = { 0, 0 };
+            }
+        }
+
+        if (!conflictLabel.empty())
+        {
+            auto disp = ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(mods, vk);
+            ShortcutConflictInfoBar().Title(L"Shortcut conflict resolved");
+            ShortcutConflictInfoBar().Message(hstring(disp + L" was reassigned from \"" + conflictLabel + L"\" to \"" + targetLabel + L"\"."));
+            ShortcutConflictInfoBar().IsOpen(true);
+        }
+        else
+        {
+            ShortcutConflictInfoBar().IsOpen(false);
+        }
 
         m_recordingTarget.clear();
         RefreshHotkeyButtons();
@@ -906,5 +946,82 @@ namespace winrt::DittoFluent::implementation
     {
         ::DittoFluent::Core::AppController::Instance().PurgeNonPinned();
         RefreshMetrics();
+    }
+
+    void SettingsWindow::ExportPortableBackup_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        wchar_t fileBuf[MAX_PATH] = L"DittoFluent-backup.dfjson";
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrFilter = L"DittoFluent Portable Backup (*.dfjson)\0*.dfjson\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"dfjson";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+
+        if (!GetSaveFileNameW(&ofn)) return;
+
+        int count = 0;
+        std::wstring err;
+        bool ok = ::DittoFluent::Core::AppController::Instance().ExportBackup(fileBuf, false, count, err);
+        BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+        BackupResultBar().Title(ok ? L"Portable backup exported" : L"Export failed");
+        BackupResultBar().Message(hstring(ok ? (L"Exported " + std::to_wstring(count) + L" clips to " + std::wstring(fileBuf)) : err));
+        BackupResultBar().IsOpen(true);
+    }
+
+    void SettingsWindow::ExportEncryptedBackup_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        wchar_t fileBuf[MAX_PATH] = L"DittoFluent-encrypted.dfbak";
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrFilter = L"DittoFluent Encrypted Backup (*.dfbak)\0*.dfbak\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.lpstrDefExt = L"dfbak";
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+
+        if (!GetSaveFileNameW(&ofn)) return;
+
+        int count = 0;
+        std::wstring err;
+        bool ok = ::DittoFluent::Core::AppController::Instance().ExportBackup(fileBuf, true, count, err);
+        BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+        BackupResultBar().Title(ok ? L"Encrypted backup exported" : L"Export failed");
+        BackupResultBar().Message(hstring(ok ? (L"Exported " + std::to_wstring(count) + L" DPAPI-encrypted clips to " + std::wstring(fileBuf)) : err));
+        BackupResultBar().IsOpen(true);
+    }
+
+    void SettingsWindow::ImportBackup_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        wchar_t fileBuf[MAX_PATH]{};
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrFilter = L"DittoFluent Backups (*.dfjson;*.dfbak)\0*.dfjson;*.dfbak\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+
+        if (!GetOpenFileNameW(&ofn)) return;
+
+        int imported = 0, skipped = 0;
+        std::wstring err;
+        bool ok = ::DittoFluent::Core::AppController::Instance().ImportBackup(fileBuf, imported, skipped, err);
+        BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+        BackupResultBar().Title(ok ? L"Backup imported" : L"Import failed");
+        if (ok)
+        {
+            BackupResultBar().Message(hstring(
+                L"Imported " + std::to_wstring(imported) + L" clips (" + std::to_wstring(skipped) + L" duplicates skipped)."));
+            RefreshMetrics();
+        }
+        else
+        {
+            BackupResultBar().Message(hstring(err));
+        }
+        BackupResultBar().IsOpen(true);
     }
 }

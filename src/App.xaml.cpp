@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "Core/AppController.h"
+#include "Core/TextTransforms.h"
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -12,17 +13,23 @@ namespace winrt::DittoFluent::implementation
 {
     App::App()
     {
-        // Guard against duplicate instances (skip mutex for standalone --test-updater run)
+        // Guard against duplicate instances (skip mutex for standalone self-test runs)
         std::wstring initCmd = GetCommandLineW();
-        bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos);
+        bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos) ||
+                          (initCmd.find(L"--test-v12") != std::wstring::npos);
         if (!isSelfTest)
         {
             m_singleInstanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\DittoFluent_SingleInstance_v1");
             if (GetLastError() == ERROR_ALREADY_EXISTS)
             {
                 m_isDuplicateInstance = true;
-                HWND existing = FindWindowW(nullptr, L"DittoFluent");
-                if (existing)
+                // Send custom registered message to existing tray window so ShowPopupWindow() runs cleanly
+                HWND trayWnd = FindWindowW(L"DittoFluentHiddenTrayWnd", nullptr);
+                if (trayWnd)
+                {
+                    PostMessageW(trayWnd, ::DittoFluent::Core::TrayAndHotkey::ActivateExistingMessage(), 0, 0);
+                }
+                else if (HWND existing = FindWindowW(nullptr, L"DittoFluent"))
                 {
                     ShowWindow(existing, SW_RESTORE);
                     SetForegroundWindow(existing);
@@ -69,6 +76,77 @@ namespace winrt::DittoFluent::implementation
         }
 
         std::wstring cmdLine = GetCommandLineW();
+        if (cmdLine.find(L"--test-v12") != std::wstring::npos)
+        {
+            wchar_t tempDir[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tempDir);
+            std::wstring testDir = std::wstring(tempDir) + L"DittoFluent_V12Test";
+            CreateDirectoryW(testDir.c_str(), nullptr);
+            std::wofstream log(testDir + L"\\v12_test.log", std::ios::trunc);
+
+            using TT = ::DittoFluent::Core::TextTransforms;
+            using PT = ::DittoFluent::Core::PasteTransform;
+            using UM = ::DittoFluent::Core::UpdateManager;
+
+            bool tTitle = (TT::ApplyTransform(L"hello world_test", PT::TitleCase) == L"Hello World_Test");
+            bool tCamel = (TT::ApplyTransform(L"hello_world test", PT::CamelCase) == L"helloWorldTest");
+            bool tSnake = (TT::ApplyTransform(L"helloWorldTest", PT::SnakeCase) == L"hello_world_test");
+            bool tUrl = (TT::ApplyTransform(TT::ApplyTransform(L"a b&c=1", PT::UrlEncode), PT::UrlDecode) == L"a b&c=1");
+            bool tB64 = (TT::ApplyTransform(TT::ApplyTransform(L"DittoFluent v1.2!", PT::Base64Encode), PT::Base64Decode) == L"DittoFluent v1.2!");
+            bool tJson = (TT::ApplyTransform(L"{\"a\":1,\"b\":[2,3]}", PT::PrettyJson).find(L"\n  \"a\": 1") != std::wstring::npos);
+            bool tSort = (TT::ApplyTransform(L"b\na\nb\nc", PT::SortUniqueLines) == L"a\r\nb\r\nc");
+            bool tStrip = (TT::ApplyTransform(L"a\n\n  \nb", PT::StripBlankLines) == L"a\r\nb");
+            auto expanded = TT::ExpandSnippetVariables(L"Date={{date}} UUID={{uuid}} Clip={{clipboard}}", L"MYCLIP");
+            bool tVars = (expanded.find(L"{{") == std::wstring::npos && expanded.find(L"MYCLIP") != std::wstring::npos && expanded.size() > 45);
+            bool tAppName = (TT::FriendlyAppName(L"Code.exe") == L"Visual Studio Code");
+            bool tPsEsc = (UM::EscapePowerShellSingleQuoted(L"C:\\Users\\O'Connor\\App") == L"C:\\Users\\O''Connor\\App");
+            auto sampleNotes = L"SHA-256: `36089BC2028E4BFDFB08C16F1A3C8726B4B7236E5EF3CE2AE02072F8B4E027C6`";
+            bool tShaExt = (UM::ExtractSha256FromText(sampleNotes) == L"36089BC2028E4BFDFB08C16F1A3C8726B4B7236E5EF3CE2AE02072F8B4E027C6");
+
+            // Test SHA-256 hashing + Database hotkeys, undo restore, portable + encrypted backup round-trip on scratch DB
+            std::wstring db1 = testDir + L"\\test1.db";
+            std::wstring db2 = testDir + L"\\test2.db";
+            std::wstring bakPlain = testDir + L"\\bak.dfjson";
+            std::wstring bakEnc = testDir + L"\\bak.dfbak";
+            DeleteFileW(db1.c_str()); DeleteFileW(db2.c_str());
+
+            ::DittoFluent::Core::Database d1, d2;
+            bool dbOk = d1.Open(db1) && d2.Open(db2);
+            std::wstring sample = L"Hello Backup Clip {{date}}";
+            std::vector<::DittoFluent::Core::ClipFormatBlob> blobs;
+            blobs.push_back({ L"CF_UNICODETEXT", std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(sample.c_str()), reinterpret_cast<const uint8_t*>(sample.c_str()) + (sample.size() + 1) * sizeof(wchar_t)) });
+            int64_t cid = d1.InsertClip(L"Hello Backup", sample, L"Code.exe", 123456, blobs, 0, 0, true);
+            bool hkOk = d1.SetClipHotkey(cid, MOD_CONTROL | MOD_ALT, '9');
+            auto metaList = d1.LoadAllMetadata();
+            bool hkLoaded = (!metaList.empty() && metaList[0].hotkeyVk == '9' && metaList[0].hotkeyMods == (MOD_CONTROL | MOD_ALT));
+
+            // Undo delete restore test
+            auto savedMeta = metaList[0];
+            auto savedBlobs = d1.GetClipFormats(cid);
+            d1.DeleteClip(cid);
+            int64_t restoredId = d1.RestoreClip(savedMeta, savedBlobs);
+            bool undoOk = (restoredId > 0 && d1.LoadAllMetadata().size() == 1);
+
+            // Portable & DPAPI Encrypted backup/restore round-trip
+            int expCnt = 0, encCnt = 0, imp1 = 0, skp1 = 0, imp2 = 0, skp2 = 0;
+            std::wstring err;
+            bool expPlainOk = d1.ExportBackup(bakPlain, false, expCnt, err);
+            bool expEncOk = d1.ExportBackup(bakEnc, true, encCnt, err);
+            bool shaFileOk = (UM::ComputeFileSha256(bakPlain).size() == 64);
+            bool impPlainOk = d2.ImportBackup(bakPlain, imp1, skp1, err);
+            bool impEncOk = d2.ImportBackup(bakEnc, imp2, skp2, err); // should skip duplicate cleanly!
+
+            log << L"TRANSFORMS=" << (tTitle && tCamel && tSnake && tUrl && tB64 && tJson && tSort && tStrip)
+                << L" VARS=" << tVars << L" APPNAME=" << tAppName << L" PS_ESC=" << tPsEsc
+                << L" SHA_EXT=" << tShaExt << L" SHA_FILE=" << shaFileOk
+                << L" DB=" << dbOk << L" HOTKEY=" << (hkOk && hkLoaded) << L" UNDO=" << undoOk
+                << L" EXP_PLAIN=" << (expPlainOk && expCnt == 1) << L" EXP_ENC=" << (expEncOk && encCnt == 1)
+                << L" IMP_PLAIN=" << (impPlainOk && imp1 == 1) << L" IMP_ENC_DEDUP=" << (impEncOk && skp2 == 1) << L"\n";
+            log.flush();
+            d1.Close(); d2.Close();
+            Exit();
+            return;
+        }
         if (cmdLine.find(L"--test-updater") != std::wstring::npos)
         {
             wchar_t tempDir[MAX_PATH]{};
@@ -210,6 +288,24 @@ namespace winrt::DittoFluent::implementation
             dispatcher.TryEnqueue([this, info]() {
                 if (m_mainWindow)
                     get_self<MainWindow>(m_mainWindow)->ShowUpdateAvailableBanner(info);
+            });
+        };
+        ctrl.onOpenGroupFromHotkey = [this, dispatcher](int64_t groupId, std::wstring groupName) {
+            dispatcher.TryEnqueue([this, groupId, groupName = std::move(groupName)]() {
+                if (m_mainWindow)
+                    get_self<MainWindow>(m_mainWindow)->OpenGroupFromHotkey(groupId, groupName);
+            });
+        };
+        ctrl.onPasteElevatedHint = [this, dispatcher]() {
+            dispatcher.TryEnqueue([this]() {
+                if (m_mainWindow)
+                    get_self<MainWindow>(m_mainWindow)->ShowElevatedPasteHint();
+            });
+        };
+        ctrl.onClipDeletedForUndo = [this, dispatcher](std::wstring deletedTitle) {
+            dispatcher.TryEnqueue([this, deletedTitle = std::move(deletedTitle)]() {
+                if (m_mainWindow)
+                    get_self<MainWindow>(m_mainWindow)->ShowUndoDeleteToast(deletedTitle);
             });
         };
         ctrl.onRequestQuit = [this, dispatcher]() {

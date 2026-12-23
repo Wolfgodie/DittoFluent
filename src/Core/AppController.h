@@ -39,13 +39,15 @@ namespace DittoFluent::Core
         void CheckUpdatesIfDue();
         void TriggerManualUpdateCheck(std::function<void(UpdateReleaseInfo)> cb = nullptr);
 
-        // Fast in-memory metadata & sub-millisecond search
+        // Fast in-memory metadata & sub-millisecond search (with Regex, app: & date filters)
         void ReloadIndex();
+        void SyncClipHotkeys();
         std::vector<ClipMeta> QueryClips(
             const std::wstring& searchQuery,
             FilterMode filter,
             int64_t activeGroupId,
-            double& outSearchMicros);
+            double& outSearchMicros,
+            const SearchOptions& opts = {});
 
         std::optional<ClipMeta> FindMetaById(int64_t clipId) const;
         std::vector<GroupInfo> GetGroups();
@@ -71,9 +73,16 @@ namespace DittoFluent::Core
         bool PasteNextFromQueue();
         bool TogglePin(int64_t clipId);
         bool DeleteClip(int64_t clipId);
+        bool UndoLastDelete();
+        bool CanUndoDelete() const;
         bool UpdateClip(int64_t clipId, const std::wstring& title, const std::wstring& fullText, const std::wstring& quickPaste);
+        bool SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk);
         int64_t CreateGroup(const std::wstring& name, int64_t parentId = -1);
         bool MoveClipToGroup(int64_t clipId, int64_t groupId);
+
+        // Portable & DPAPI-encrypted Backup/Restore
+        bool ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError);
+        bool ImportBackup(const std::wstring& filePath, int& outImported, int& outSkipped, std::wstring& outError);
 
         // Maintenance & Stats
         PerfStats GetPerfStats() const;
@@ -91,6 +100,9 @@ namespace DittoFluent::Core
         std::function<void()> onOpenSettingsWindow;
         std::function<void()> onOpenAboutUpdates;
         std::function<void(UpdateReleaseInfo)> onUpdateAvailableBanner;
+        std::function<void(int64_t, std::wstring)> onOpenGroupFromHotkey;
+        std::function<void()> onPasteElevatedHint;
+        std::function<void(std::wstring)> onClipDeletedForUndo;
         std::function<void()> onRequestQuit;
 
         void NotifySettingsChanged();
@@ -122,5 +134,9 @@ namespace DittoFluent::Core
         mutable std::mutex m_queueMutex;
         std::deque<int64_t> m_pasteQueue;
         bool m_queueMode = false;
+
+        // Undo Delete stack (bounded to 15 clips)
+        mutable std::mutex m_undoMutex;
+        std::deque<DeletedClipBackup> m_undoStack;
     };
 }

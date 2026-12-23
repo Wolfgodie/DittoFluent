@@ -19,10 +19,10 @@
 ## Quick Start
 
 ### Option 1 — Download Standalone Release (Recommended)
-1. Download **`DittoFluent-v1.1.0-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
+1. Download **`DittoFluent-v1.2.0-win-x64.zip`** from the [Releases](https://github.com/Wolfgodie/DittoFluent/releases/latest) page.
 2. Extract anywhere (e.g. `%LOCALAPPDATA%\Programs\DittoFluent`) and run **`DittoFluent.exe`**.
    - Fully self-contained Windows App SDK 1.7 runtime included—no installer, no MSIX certificate, no `.NET` required.
-   - Future updates download right inside **Settings → About & Updates** with multi-segment acceleration and install seamlessly with automatic restart (zero UAC prompts when installed in a user-writable folder).
+   - Future updates download right inside **Settings → About & Updates** with multi-segment acceleration, SHA-256 verification, persistent pause/resume across restarts, and zero-UAC automatic restart.
 3. Press **`Win + \``** (or **`Ctrl + \``**—fully customizable in **Settings → Shortcuts & Mouse**) to open DittoFluent anywhere in Windows.
 
 ### Option 2 — Migrate from Classic Ditto Automatically
@@ -60,8 +60,11 @@ Or click **Import Now** in the first-run banner / **Settings → Import & Data**
 - **Official Typography & Geometry:** **Segoe UI Variable** (`Display`, `Text`, `Small`), `Cascadia Mono` for code, consistent rounded radii (`4px` keycaps, `6px` controls, `8px` cards/menus/tooltips, `14px` filter pills), and system Accent active indicators.
 - **Hover Quick-Actions:** Hover any clip card to reveal a floating Acrylic pill bar for 1-click *Paste Plain*, *Pin*, *Add to Queue*, and *Delete*.
 - **7-Section Windows 11 Settings:** Built with `NavigationView` and Settings Cards — General, **Shortcuts & Mouse** (mouse click actions + global hotkeys + 11 in-app shortcut recorders + 1-click reset), Appearance, Performance (live resource monitor + Largest Clips storage cleaner), Privacy, Import & Data, and **About & Updates**.
-- **Rich Hover Preview Tooltips & Preview Side-Panel Metadata:** Hovering any clip shows a live preview of what is inside the clip (full text snippet, file list, or image thumbnail) plus exact **Copied date/time**, **Last pasted date/time**, **Source app**, **Formats**, and **Size** — never a generic shortcut hint. The same structured metadata card is always visible inside the Preview Side Panel.
-- **Fast Multi-Segment Auto-Updater:** Configurable update check frequency (*Daily*, *Every 3 days*, *Weekly*, *Every 2 weeks*, *Monthly*, *Manual only*), parallel HTTP `Range` downloading (4–16 streams) with live speed/ETA, true **Pause / Resume** (preserving exact per-segment byte offsets), **Cancel** with partial cleanup, and seamless zero-input auto-install & restart (zero UAC prompt when installed in a user-writable folder).
+- **Rich Hover Preview Tooltips & Preview Side-Panel Metadata:** Hovering any clip shows a live preview of what is inside the clip (full text snippet, file list, or image thumbnail) plus exact **Copied date/time**, **Last pasted date/time**, **Friendly source app + cached Windows app icon**, **Formats**, and **Size** — never a generic shortcut hint. The resizable Preview Side Panel (draggable splitter) displays the same structured metadata card with live search-term highlighting.
+- **Per-Clip & Per-Group Dedicated Global Hotkeys:** Bind any system-wide shortcut (e.g., `Ctrl + Alt + 1`) directly to a pinned clip or group via right-click → *Set Dedicated Global Hotkey…* to paste snippets or jump into a group from anywhere in Windows.
+- **Dynamic Snippet Variables & 15+ Developer Transforms:** Embed `{{date}}`, `{{time}}`, `{{datetime}}`, `{{iso_date}}`, `{{year}}`, `{{uuid}}`, or `{{clipboard}}` inside clips (expanded live at paste time), or right-click → *Transform & Paste* for *Title Case*, *camelCase*, *snake_case*, *Pretty-Print JSON*, *URL Encode/Decode*, *Base64 Encode/Decode*, *Sort & Deduplicate Lines*, *Strip Blank Lines*, and *Copy Image as PNG File*.
+- **Smart Search, Undo Delete & Encrypted Backups:** Search with **Regex mode (`.*`)**, inline **`app:code`** / **`date:7d`** operators, and a one-click Date Range filter; restore accidental deletes instantly via **Undo toast** or **`Ctrl + Z`**; export/import portable (`.dfjson`) or Windows DPAPI-encrypted (`.dfbak`) history backups.
+- **Fast Multi-Segment Auto-Updater:** Configurable update check frequency (*Daily* to *Monthly* or *Manual only*), optional **background auto-download**, parallel HTTP `Range` downloading (4–16 streams) with live speed/ETA, persistent **Pause / Resume** across app restarts, **Cancel**, Windows CNG **SHA-256 checksum verification**, and seamless zero-input auto-install & restart.
 
 ### Productivity & Type-Aware Intelligence
 - **Built-in Screenshot OCR:** Extract text from any copied image using Windows 11's native `OcrEngine` with one click (`Preview → Copy Text (OCR)` or right-click menu).

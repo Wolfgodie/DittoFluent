@@ -2,6 +2,9 @@
 #include "Core/ClipboardMonitor.h"
 #include "Core/ImageUtils.h"
 #include "Core/OcrAndSyntax.h"
+#include "Core/TextTransforms.h"
+#include "Core/TrayAndHotkey.h"
+#include <shlobj.h>
 #include <chrono>
 
 #include <shellapi.h>
@@ -295,51 +298,84 @@ namespace DittoFluent::Core
 
     std::wstring ClipboardMonitor::TransformText(const std::wstring& input, PasteTransform transform)
     {
-        std::wstring s = input;
-        switch (transform)
-        {
-        case PasteTransform::Trimmed:
-        {
-            auto notSpace = [](wchar_t ch) { return !std::iswspace(ch); };
-            s.erase(s.begin(), std::find_if(s.begin(), s.end(), notSpace));
-            s.erase(std::find_if(s.rbegin(), s.rend(), notSpace).base(), s.end());
-            return s;
-        }
-        case PasteTransform::Uppercase:
-            for (auto& c : s) c = static_cast<wchar_t>(std::towupper(c));
-            return s;
-        case PasteTransform::Lowercase:
-            for (auto& c : s) c = static_cast<wchar_t>(std::towlower(c));
-            return s;
-        case PasteTransform::SingleLine:
-        {
-            std::wstring out;
-            out.reserve(s.size());
-            bool prevSpace = false;
-            for (wchar_t c : s)
-            {
-                if (c == L'\r' || c == L'\n' || c == L'\t' || c == L' ')
-                {
-                    if (!prevSpace && !out.empty()) { out.push_back(L' '); prevSpace = true; }
-                }
-                else
-                {
-                    out.push_back(c);
-                    prevSpace = false;
-                }
-            }
-            if (!out.empty() && out.back() == L' ') out.pop_back();
-            return out;
-        }
-        default:
-            return s;
-        }
+        return TextTransforms::ApplyTransform(input, transform);
     }
 
-    bool ClipboardMonitor::PasteClip(int64_t clipId, PasteTransform transform, HWND targetHwnd, bool sendCtrlV)
+    bool ClipboardMonitor::PasteClip(int64_t clipId, PasteTransform transform, HWND targetHwnd, bool sendCtrlV, bool* outTargetElevated)
     {
+        if (outTargetElevated) *outTargetElevated = false;
         auto formats = m_db.GetClipFormats(clipId);
         if (formats.empty()) return false;
+
+        // Grab existing clipboard text first in case clip uses {{clipboard}} variable
+        std::wstring currentClipboardText;
+        std::wstring rawPlain = m_db.GetClipPlainText(clipId);
+        bool hasVars = (transform != PasteTransform::CopyImageAsFile) && TextTransforms::HasSnippetVariables(rawPlain);
+        if (hasVars && rawPlain.find(L"{{clipboard}}") != std::wstring::npos)
+        {
+            if (OpenClipboardWithRetry())
+            {
+                if (IsClipboardFormatAvailable(CF_UNICODETEXT))
+                {
+                    HANDLE hTxt = GetClipboardData(CF_UNICODETEXT);
+                    if (hTxt)
+                    {
+                        SIZE_T sz = GlobalSize(hTxt);
+                        if (sz >= sizeof(wchar_t))
+                        {
+                            const wchar_t* wp = static_cast<const wchar_t*>(GlobalLock(hTxt));
+                            if (wp)
+                            {
+                                size_t wl = sz / sizeof(wchar_t);
+                                while (wl > 0 && wp[wl - 1] == L'\0') --wl;
+                                currentClipboardText.assign(wp, wl);
+                                GlobalUnlock(hTxt);
+                            }
+                        }
+                    }
+                }
+                CloseClipboard();
+            }
+        }
+
+        // Handle "Copy Image as File" (CF_HDROP pointing to temp PNG file)
+        if (transform == PasteTransform::CopyImageAsFile)
+        {
+            std::vector<uint8_t> rawImg;
+            bool isDib = false;
+            if (!m_db.GetClipPrimaryImage(clipId, rawImg, isDib)) return false;
+            std::vector<uint8_t> png;
+            if (isDib)
+            {
+                DecodedImageInfo info;
+                if (!ImageUtils::DibToPng(rawImg.data(), rawImg.size(), info)) return false;
+                png = std::move(info.pngBytes);
+            }
+            else png = std::move(rawImg);
+
+            std::wstring tmpPath = TextTransforms::WriteTempImageFile(png, clipId);
+            if (tmpPath.empty()) return false;
+
+            size_t totalBytes = sizeof(DROPFILES) + (tmpPath.size() + 2) * sizeof(wchar_t);
+            std::vector<uint8_t> dropBuf(totalBytes, 0);
+            auto* df = reinterpret_cast<DROPFILES*>(dropBuf.data());
+            df->pFiles = sizeof(DROPFILES);
+            df->fWide = TRUE;
+            std::memcpy(dropBuf.data() + sizeof(DROPFILES), tmpPath.c_str(), tmpPath.size() * sizeof(wchar_t));
+
+            m_isSelfWriting.store(true);
+            bool wrote = false;
+            if (OpenClipboardWithRetry())
+            {
+                EmptyClipboard();
+                wrote = SetClipboardBlob(CF_HDROP, dropBuf.data(), dropBuf.size());
+                CloseClipboard();
+                m_ignoreSeqNumber.store(GetClipboardSequenceNumber());
+            }
+            m_isSelfWriting.store(false);
+            if (wrote) m_db.TouchLastPasted(clipId);
+            return wrote;
+        }
 
         m_isSelfWriting.store(true);
         bool wroteAny = false;
@@ -348,9 +384,14 @@ namespace DittoFluent::Core
         {
             EmptyClipboard();
 
-            if (transform != PasteTransform::Default)
+            if (transform != PasteTransform::Default || hasVars)
             {
-                std::wstring plain = TransformText(m_db.GetClipPlainText(clipId), transform);
+                std::wstring expanded = hasVars
+                    ? TextTransforms::ExpandSnippetVariables(rawPlain, currentClipboardText)
+                    : rawPlain;
+                std::wstring plain = (transform != PasteTransform::Default)
+                    ? TransformText(expanded, transform)
+                    : expanded;
                 if (!plain.empty())
                 {
                     wroteAny = SetClipboardBlob(CF_UNICODETEXT, plain.c_str(), (plain.size() + 1) * sizeof(wchar_t));
@@ -406,6 +447,11 @@ namespace DittoFluent::Core
 
         if (sendCtrlV)
         {
+            if (targetHwnd && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(targetHwnd))
+            {
+                if (outTargetElevated) *outTargetElevated = true;
+                return true;
+            }
             // Perform focus restore + Ctrl+V safely without capturing `this`
             std::thread([targetHwnd]() {
                 if (targetHwnd && IsWindow(targetHwnd))
@@ -478,8 +524,9 @@ namespace DittoFluent::Core
         return true;
     }
 
-    bool ClipboardMonitor::PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV)
+    bool ClipboardMonitor::PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV, bool* outTargetElevated)
     {
+        if (outTargetElevated) *outTargetElevated = false;
         if (text.empty()) return false;
         m_isSelfWriting.store(true);
         bool ok = false;
@@ -495,6 +542,11 @@ namespace DittoFluent::Core
 
         if (sendCtrlV)
         {
+            if (targetHwnd && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(targetHwnd))
+            {
+                if (outTargetElevated) *outTargetElevated = true;
+                return true;
+            }
             std::thread([targetHwnd]() {
                 if (targetHwnd && IsWindow(targetHwnd))
                 {

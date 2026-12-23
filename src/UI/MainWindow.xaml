@@ -150,18 +150,26 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
-            <!-- Action Feedback Toast Banner (OCR / Save Image / Queue) -->
+            <!-- Action Feedback Toast Banner (OCR / Save Image / Queue / Undo Delete) -->
             <InfoBar x:Name="ToastInfoBar"
                      IsOpen="False"
                      Severity="Success"
-                     CornerRadius="8" />
+                     CornerRadius="8">
+                <InfoBar.ActionButton>
+                    <Button x:Name="ToastUndoButton"
+                            Visibility="Collapsed"
+                            Content="Undo"
+                            CornerRadius="6"
+                            Click="ToastUndoButton_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
 
-            <!-- Instant Full-Text FTS5 Search Box -->
+            <!-- Instant Full-Text FTS5 Search Box (supports app:name, date:today, Regex) -->
             <Grid>
                 <TextBox x:Name="SearchBox"
-                         PlaceholderText="Full-text search across clips, links, code... (Ctrl+F)"
+                         PlaceholderText="Search clips, app:code, date:7d... (Ctrl+F)"
                          CornerRadius="8"
-                         Padding="34,7,68,7"
+                         Padding="34,7,138,7"
                          FontFamily="{StaticResource FluentTextFont}"
                          FontSize="13"
                          BorderThickness="1"
@@ -176,10 +184,33 @@
                           IsHitTestVisible="False"
                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 <StackPanel Orientation="Horizontal"
-                            Spacing="4"
+                            Spacing="3"
                             HorizontalAlignment="Right"
                             VerticalAlignment="Center"
                             Margin="0,0,6,0">
+                    <Button x:Name="DateFilterButton"
+                            Content="Any"
+                            CornerRadius="6"
+                            Padding="6,1"
+                            MinHeight="22"
+                            MinWidth="0"
+                            FontFamily="{StaticResource FluentSmallFont}"
+                            FontSize="10"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            BorderThickness="0"
+                            Click="DateFilterButton_Click"
+                            ToolTipService.ToolTip="Filter by date range (Any → Today → 7d → 30d)" />
+                    <ToggleButton x:Name="RegexSearchToggleButton"
+                                  Content=".*"
+                                  CornerRadius="6"
+                                  Padding="5,1"
+                                  MinHeight="22"
+                                  MinWidth="0"
+                                  FontFamily="{StaticResource FluentMonoFont}"
+                                  FontSize="10"
+                                  BorderThickness="0"
+                                  Click="RegexSearchToggleButton_Click"
+                                  ToolTipService.ToolTip="Toggle Regular Expression (Regex) search mode" />
                     <Border x:Name="SearchCountBadge"
                             CornerRadius="10"
                             Padding="6,1"
@@ -340,10 +371,11 @@
             </Border>
         </StackPanel>
 
-        <!-- ROW 2: Virtualized Fluent Clip List (Extended Multi-Select + Drag & Drop) + Rich Preview Drawer -->
+        <!-- ROW 2: Virtualized Fluent Clip List (Extended Multi-Select + Drag & Drop) + Draggable Splitter + Rich Preview Drawer -->
         <Grid Grid.Row="2" Margin="4,0,4,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition x:Name="PreviewPaneColumn" Width="0" />
             </Grid.ColumnDefinitions>
 
@@ -369,7 +401,7 @@
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:ClipItemViewModel">
                             <Border CornerRadius="8"
-                                    Padding="10,7,8,7"
+                                    Padding="{x:Bind CardPadding}"
                                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                     BorderThickness="1"
@@ -380,15 +412,24 @@
                                     PointerExited="ClipCard_PointerExited"
                                     PointerPressed="ClipCard_PointerPressed"
                                     ToolTipService.ToolTip="{x:Bind TooltipSummary, Mode=OneWay}">
-                                <Grid ColumnSpacing="10">
+                                <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />   <!-- Selected Accent Bar -->
                                         <ColumnDefinition Width="Auto" />   <!-- Icon / Thumbnail / Color Swatch -->
                                         <ColumnDefinition Width="*" />      <!-- Main Preview + FTS5 Snippet + Meta -->
                                         <ColumnDefinition Width="Auto" />   <!-- Right Badges / Hover Actions -->
                                     </Grid.ColumnDefinitions>
 
+                                    <!-- High-Contrast Fluent Selected Accent Pill -->
+                                    <Border Grid.Column="0"
+                                            Visibility="{x:Bind SelectedAccentVisibility, Mode=OneWay}"
+                                            Width="3"
+                                            Margin="-4,2,0,2"
+                                            CornerRadius="1.5"
+                                            Background="{ThemeResource AccentFillColorDefaultBrush}" />
+
                                     <!-- Left Visual Slot -->
-                                    <Grid Grid.Column="0" VerticalAlignment="Center">
+                                    <Grid Grid.Column="1" VerticalAlignment="Center">
                                         <Border Visibility="{x:Bind FormatIconVisibility, Mode=OneWay}"
                                                 Width="32" Height="32"
                                                 CornerRadius="6"
@@ -423,7 +464,7 @@
                                     </Grid>
 
                                     <!-- Center Text, FTS5 Deep Match Snippet, Domain & Metadata -->
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Spacing="2">
                                         <TextBlock Text="{x:Bind PreviewText}"
                                                    FontFamily="{StaticResource FluentTextFont}"
                                                    FontSize="{x:Bind ItemFontSize, Mode=OneWay}"
@@ -466,6 +507,11 @@
                                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                             </Border>
 
+                                            <Image Visibility="{x:Bind AppIconVisibility, Mode=OneWay}"
+                                                   Source="{x:Bind AppIconSource, Mode=OneWay}"
+                                                   Width="13" Height="13"
+                                                   VerticalAlignment="Center" />
+
                                             <TextBlock Text="{x:Bind MetaSubtitle}"
                                                        Style="{StaticResource FluentCaptionStyle}"
                                                        TextTrimming="CharacterEllipsis" />
@@ -479,11 +525,25 @@
                                                            FontSize="10"
                                                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                             </Border>
+
+                                            <Border Visibility="{x:Bind ClipHotkeyVisibility}"
+                                                    CornerRadius="4"
+                                                    Padding="4,0"
+                                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                                    BorderBrush="{ThemeResource ControlElevationBorderBrush}"
+                                                    BorderThickness="1"
+                                                    ToolTipService.ToolTip="Dedicated global shortcut for this clip">
+                                                <TextBlock Text="{x:Bind ClipHotkeyLabel}"
+                                                           FontFamily="{StaticResource FluentMonoFont}"
+                                                           FontSize="9"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            </Border>
                                         </StackPanel>
                                     </StackPanel>
 
                                     <!-- Right Slot: Default Badges OR Hover Quick-Action Bar -->
-                                    <Grid Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                    <Grid Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
                                         <!-- Default Metadata Badges -->
                                         <StackPanel x:Name="CardBadgesPanel"
                                                     VerticalAlignment="Center"
@@ -584,11 +644,31 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Rich Type-Aware Live Preview Drawer -->
-            <Border x:Name="PreviewPaneBorder"
+            <!-- Draggable Fluent Resize Splitter -->
+            <Border x:Name="PreviewSplitter"
                     Grid.Column="1"
                     Visibility="Collapsed"
-                    Margin="4,2,6,2"
+                    Width="7"
+                    Margin="0,12,0,12"
+                    Background="Transparent"
+                    PointerPressed="PreviewSplitter_PointerPressed"
+                    PointerMoved="PreviewSplitter_PointerMoved"
+                    PointerReleased="PreviewSplitter_PointerReleased"
+                    ToolTipService.ToolTip="Drag left or right to resize preview panel">
+                <Border Width="2"
+                        Height="36"
+                        CornerRadius="1"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Background="{ThemeResource ControlStrongStrokeColorDefaultBrush}"
+                        Opacity="0.45" />
+            </Border>
+
+            <!-- Rich Type-Aware Live Preview Drawer -->
+            <Border x:Name="PreviewPaneBorder"
+                    Grid.Column="2"
+                    Visibility="Collapsed"
+                    Margin="0,2,6,2"
                     CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
@@ -667,6 +747,14 @@
                                         FontSize="12"
                                         Click="PreviewSaveImageButton_Click"
                                         ToolTipService.ToolTip="Save image clip as PNG file" />
+                                <Button x:Name="PreviewCopyFileButton"
+                                        Visibility="Collapsed"
+                                        Content="Copy as File"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        Click="PreviewCopyFileButton_Click"
+                                        ToolTipService.ToolTip="Copy screenshot as a .png file to paste into Explorer or file upload dialogs" />
                                 <Button x:Name="PreviewOpenLinkButton"
                                         Visibility="Collapsed"
                                         Content="Open in Browser"
@@ -732,7 +820,10 @@
                             <TextBlock x:Name="PreviewMetaPastedText" Grid.Row="1" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
 
                             <TextBlock Grid.Row="2" Grid.Column="0" Text="Source app" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                            <TextBlock x:Name="PreviewMetaSourceText" Grid.Row="2" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Image x:Name="PreviewSourceAppIcon" Visibility="Collapsed" Width="13" Height="13" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PreviewMetaSourceText" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
 
                             <TextBlock Grid.Row="3" Grid.Column="0" Text="Formats" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
                             <TextBlock x:Name="PreviewMetaFormatsText" Grid.Row="3" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" />
@@ -744,30 +835,35 @@
 
                     <!-- Preview Footer Quick Actions -->
                     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6">
-                        <Button Content="Paste"
+                        <Button x:Name="PreviewPasteBtn"
+                                Content="Paste"
                                 Style="{StaticResource AccentButtonStyle}"
                                 CornerRadius="6"
                                 Padding="12,5"
                                 Click="PreviewPasteButton_Click"
-                                ToolTipService.ToolTip="Paste into active app (Enter)" />
-                        <Button Content="Plain"
+                                ToolTipService.ToolTip="Paste into active app" />
+                        <Button x:Name="PreviewPastePlainBtn"
+                                Content="Plain"
                                 CornerRadius="6"
                                 Padding="10,5"
                                 Click="PreviewPastePlainButton_Click"
-                                ToolTipService.ToolTip="Paste as plain unformatted text (Shift+Enter)" />
-                        <Button Content="Edit"
+                                ToolTipService.ToolTip="Paste as plain unformatted text" />
+                        <Button x:Name="PreviewEditBtn"
+                                Content="Edit"
                                 CornerRadius="6"
                                 Padding="10,5"
                                 Click="PreviewEditButton_Click"
-                                ToolTipService.ToolTip="Edit clip text &amp; alias (Ctrl+E)" />
-                        <Button Style="{StaticResource FluentIconButtonStyle}"
+                                ToolTipService.ToolTip="Edit clip text, alias &amp; hotkey" />
+                        <Button x:Name="PreviewPinBtn"
+                                Style="{StaticResource FluentIconButtonStyle}"
                                 Click="PreviewPinButton_Click"
-                                ToolTipService.ToolTip="Pin or unpin clip (Ctrl+P)">
+                                ToolTipService.ToolTip="Pin or unpin clip">
                             <FontIcon Glyph="&#xE718;" FontFamily="{StaticResource FluentIconFont}" FontSize="12" />
                         </Button>
-                        <Button Style="{StaticResource FluentIconButtonStyle}"
+                        <Button x:Name="PreviewDeleteBtn"
+                                Style="{StaticResource FluentIconButtonStyle}"
                                 Click="PreviewDeleteButton_Click"
-                                ToolTipService.ToolTip="Delete clip (Del)">
+                                ToolTipService.ToolTip="Delete clip">
                             <FontIcon Glyph="&#xE74D;" FontFamily="{StaticResource FluentIconFont}" FontSize="12" />
                         </Button>
                     </StackPanel>

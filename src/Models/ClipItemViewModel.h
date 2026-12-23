@@ -8,20 +8,28 @@ namespace winrt::DittoFluent::implementation
     struct ClipItemViewModel : ClipItemViewModelT<ClipItemViewModel>
     {
         ClipItemViewModel() = default;
-        ClipItemViewModel(const ::DittoFluent::Core::ClipMeta& meta, int quickIndex, int maxLines, double fontSize);
+        ClipItemViewModel(
+            const ::DittoFluent::Core::ClipMeta& meta,
+            int quickIndex,
+            int maxLines,
+            double fontSize,
+            ::DittoFluent::Core::CardDensity density = ::DittoFluent::Core::CardDensity::Comfortable);
 
         int64_t ClipId() const noexcept { return m_clipId; }
+        int64_t TotalBytes() const noexcept { return m_totalBytes; }
         hstring PreviewText() const noexcept { return m_previewText; }
         hstring MetaSubtitle() const noexcept { return m_metaSubtitle; }
         hstring RelativeTime() const noexcept { return m_relativeTime; }
         hstring CopiedDateTime() const noexcept { return m_copiedDateTime; }
         hstring LastPastedDateTime() const noexcept { return m_lastPastedDateTime; }
         hstring SourceAppName() const noexcept { return m_sourceAppName; }
+        hstring FriendlySourceApp() const noexcept { return m_friendlySourceApp; }
         hstring FormatsSummary() const noexcept { return m_formatsSummary; }
         hstring SizeLabel() const noexcept { return m_sizeLabel; }
         hstring FormatGlyph() const noexcept { return m_formatGlyph; }
         hstring FormatBadge() const noexcept { return m_formatBadge; }
         hstring ShortcutLabel() const noexcept { return m_shortcutLabel; }
+        hstring ClipHotkeyLabel() const noexcept { return m_clipHotkeyLabel; }
         hstring QuickPasteAlias() const noexcept { return m_quickPasteAlias; }
         hstring MatchSnippet() const noexcept { return m_matchSnippet; }
         hstring DomainBadge() const noexcept { return m_domainBadge; }
@@ -31,6 +39,9 @@ namespace winrt::DittoFluent::implementation
 
         bool IsPinned() const noexcept { return m_isPinned; }
         void IsPinned(bool value);
+
+        bool IsSelectedCard() const noexcept { return m_isSelectedCard; }
+        void IsSelectedCard(bool value);
 
         bool IsGroup() const noexcept { return m_isGroup; }
         bool IsImage() const noexcept { return m_isImage; }
@@ -48,9 +59,14 @@ namespace winrt::DittoFluent::implementation
         double ItemFontSize() const noexcept { return m_fontSize; }
         void ItemFontSize(double value);
 
+        Microsoft::UI::Xaml::Thickness CardPadding() const noexcept { return m_cardPadding; }
+
         Microsoft::UI::Xaml::Visibility PinnedVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility SelectedAccentVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility ShortcutVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ClipHotkeyVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility ImageVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility AppIconVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility ColorSwatchVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility AliasVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility MatchSnippetVisibility() const noexcept;
@@ -63,6 +79,9 @@ namespace winrt::DittoFluent::implementation
         Microsoft::UI::Xaml::Media::ImageSource ThumbnailSource() const noexcept { return m_thumbnail; }
         void ThumbnailSource(Microsoft::UI::Xaml::Media::ImageSource const& value);
 
+        Microsoft::UI::Xaml::Media::ImageSource AppIconSource() const noexcept { return m_appIcon; }
+        void AppIconSource(Microsoft::UI::Xaml::Media::ImageSource const& value);
+
         event_token PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler);
         void PropertyChanged(event_token const& token) noexcept;
 
@@ -74,23 +93,27 @@ namespace winrt::DittoFluent::implementation
         void RaisePropertyChanged(hstring const& name);
 
         int64_t m_clipId = 0;
+        int64_t m_totalBytes = 0;
         hstring m_previewText;
         hstring m_metaSubtitle;
         hstring m_relativeTime;
         hstring m_copiedDateTime;
         hstring m_lastPastedDateTime;
         hstring m_sourceAppName;
+        hstring m_friendlySourceApp;
         hstring m_formatsSummary;
         hstring m_sizeLabel;
         hstring m_formatGlyph;
         hstring m_formatBadge;
         hstring m_shortcutLabel;
+        hstring m_clipHotkeyLabel;
         hstring m_quickPasteAlias;
         hstring m_matchSnippet;
         hstring m_domainBadge;
         hstring m_tooltipSummary;
 
         bool m_isPinned = false;
+        bool m_isSelectedCard = false;
         bool m_isGroup = false;
         bool m_isImage = false;
         bool m_isCode = false;
@@ -102,9 +125,11 @@ namespace winrt::DittoFluent::implementation
         int32_t m_imageHeight = 0;
         int32_t m_maxLines = 2;
         double m_fontSize = 13.0;
+        Microsoft::UI::Xaml::Thickness m_cardPadding{ 10, 7, 8, 7 };
 
         Windows::UI::Color m_swatchColor{ 255, 0, 120, 212 };
         Microsoft::UI::Xaml::Media::ImageSource m_thumbnail{ nullptr };
+        Microsoft::UI::Xaml::Media::ImageSource m_appIcon{ nullptr };
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
     };
 }

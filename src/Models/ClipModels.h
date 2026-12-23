@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.1.0";
+    inline constexpr const wchar_t* kAppVersion = L"1.2.0";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -67,6 +67,13 @@ namespace DittoFluent::Core
         Groups = 6
     };
 
+    enum class CardDensity : int
+    {
+        Compact = 0,
+        Comfortable = 1,
+        Cozy = 2
+    };
+
     enum class PasteTransform : uint8_t
     {
         Default = 0,
@@ -74,7 +81,25 @@ namespace DittoFluent::Core
         Trimmed = 2,
         Uppercase = 3,
         Lowercase = 4,
-        SingleLine = 5
+        SingleLine = 5,
+        TitleCase = 6,
+        CamelCase = 7,
+        SnakeCase = 8,
+        UrlEncode = 9,
+        UrlDecode = 10,
+        Base64Encode = 11,
+        Base64Decode = 12,
+        PrettyJson = 13,
+        SortUniqueLines = 14,
+        StripBlankLines = 15,
+        CopyImageAsFile = 16
+    };
+
+    struct SearchOptions
+    {
+        bool regexMode = false;
+        std::wstring appFilter;     // Optional source app filter (substring, case-insensitive)
+        int dateFilterDays = 0;     // 0 = any time, 1 = today (24h), 7 = last 7 days, 30 = last 30 days
     };
 
     enum class BackdropMode : int
@@ -126,6 +151,18 @@ namespace DittoFluent::Core
 
         bool hasColor = false;
         uint8_t colorR = 0, colorG = 0, colorB = 0, colorA = 255;
+
+        // Optional per-clip / per-group dedicated global hotkey
+        uint32_t hotkeyMods = 0;
+        uint32_t hotkeyVk = 0;
+    };
+
+    struct ClipHotkeyEntry
+    {
+        int64_t clipId = 0;
+        bool isGroup = false;
+        uint32_t mods = 0;
+        uint32_t vk = 0;
     };
 
     struct LargestClipInfo
@@ -141,6 +178,12 @@ namespace DittoFluent::Core
     {
         std::wstring formatName;
         std::vector<uint8_t> data;
+    };
+
+    struct DeletedClipBackup
+    {
+        ClipMeta meta;
+        std::vector<ClipFormatBlob> formats;
     };
 
     struct GroupInfo
@@ -217,14 +260,17 @@ namespace DittoFluent::Core
         UpdateCheckFrequency updateFrequency = UpdateCheckFrequency::Weekly;
         int64_t lastUpdateCheckEpoch = 0;
         int downloadSegments = 8;
+        bool autoDownloadUpdates = false;
 
         // Appearance (Fluent / WinUI 3)
         AppThemeMode themeMode = AppThemeMode::System;
         BackdropMode backdropMode = BackdropMode::MicaAlt;
         bool compactDensity = true;
+        CardDensity cardDensity = CardDensity::Comfortable;
         bool showThumbnails = true;
         bool showQuickNumbers = true;
         bool showPreviewPane = false;
+        int previewPaneWidth = 340;
         int previewMaxLines = 2;
         int fontSize = 13;
 

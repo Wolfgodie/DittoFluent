@@ -7,23 +7,27 @@ namespace DittoFluent
         ClipItemViewModel();
 
         Int64 ClipId { get; };
+        Int64 TotalBytes { get; };
         String PreviewText { get; };
         String MetaSubtitle { get; };
         String RelativeTime { get; };
         String CopiedDateTime { get; };
         String LastPastedDateTime { get; };
         String SourceAppName { get; };
+        String FriendlySourceApp { get; };
         String FormatsSummary { get; };
         String SizeLabel { get; };
         String FormatGlyph { get; };
         String FormatBadge { get; };
         String ShortcutLabel { get; };
+        String ClipHotkeyLabel { get; };
         String QuickPasteAlias { get; };
         String MatchSnippet { get; };
         String DomainBadge { get; };
         String TooltipSummary { get; set; };
 
         Boolean IsPinned { get; set; };
+        Boolean IsSelectedCard { get; set; };
         Boolean IsGroup { get; };
         Boolean IsImage { get; };
         Boolean IsCode { get; };
@@ -34,10 +38,14 @@ namespace DittoFluent
         Int32 ImageHeight { get; };
         Int32 MaxPreviewLines { get; set; };
         Double ItemFontSize { get; set; };
+        Microsoft.UI.Xaml.Thickness CardPadding { get; };
 
         Microsoft.UI.Xaml.Visibility PinnedVisibility { get; };
+        Microsoft.UI.Xaml.Visibility SelectedAccentVisibility { get; };
         Microsoft.UI.Xaml.Visibility ShortcutVisibility { get; };
+        Microsoft.UI.Xaml.Visibility ClipHotkeyVisibility { get; };
         Microsoft.UI.Xaml.Visibility ImageVisibility { get; };
+        Microsoft.UI.Xaml.Visibility AppIconVisibility { get; };
         Microsoft.UI.Xaml.Visibility ColorSwatchVisibility { get; };
         Microsoft.UI.Xaml.Visibility AliasVisibility { get; };
         Microsoft.UI.Xaml.Visibility MatchSnippetVisibility { get; };
@@ -47,5 +55,6 @@ namespace DittoFluent
 
         Windows.UI.Color SwatchColor { get; };
         Microsoft.UI.Xaml.Media.ImageSource ThumbnailSource { get; set; };
+        Microsoft.UI.Xaml.Media.ImageSource AppIconSource { get; set; };
     }
 }

@@ -2,6 +2,8 @@
 #include "Models/ClipItemViewModel.h"
 #include "ClipItemViewModel.g.cpp"
 #include "Core/OcrAndSyntax.h"
+#include "Core/SettingsManager.h"
+#include "Core/TextTransforms.h"
 
 #include <chrono>
 #include <iomanip>
@@ -61,8 +63,10 @@ namespace winrt::DittoFluent::implementation
         const ::DittoFluent::Core::ClipMeta& meta,
         int quickIndex,
         int maxLines,
-        double fontSize)
+        double fontSize,
+        ::DittoFluent::Core::CardDensity density)
         : m_clipId(meta.id),
+          m_totalBytes(meta.totalBytes),
           m_isPinned(meta.isPinned),
           m_isGroup(meta.isGroup),
           m_isImage(meta.kind == ::DittoFluent::Core::ClipKind::Image),
@@ -76,71 +80,83 @@ namespace winrt::DittoFluent::implementation
           m_maxLines(maxLines),
           m_fontSize(fontSize)
     {
+        switch (density)
+        {
+        case ::DittoFluent::Core::CardDensity::Compact:
+            m_cardPadding = { 8, 4, 8, 4 };
+            break;
+        case ::DittoFluent::Core::CardDensity::Cozy:
+            m_cardPadding = { 12, 10, 10, 10 };
+            break;
+        case ::DittoFluent::Core::CardDensity::Comfortable:
+        default:
+            m_cardPadding = { 10, 7, 8, 7 };
+            break;
+        }
+
         m_previewText = hstring(meta.title.empty() ? L"(Empty clip)" : meta.title);
         m_relativeTime = FormatRelativeTime(meta.createdEpoch);
         m_copiedDateTime = FormatExactDateTime(meta.createdEpoch);
         m_lastPastedDateTime = (meta.lastPastedEpoch > 0) ? FormatExactDateTime(meta.lastPastedEpoch) : L"Never pasted";
         m_sourceAppName = hstring(meta.sourceApp.empty() ? L"Unknown" : meta.sourceApp);
+        auto friendlyApp = ::DittoFluent::Core::TextTransforms::FriendlyAppName(meta.sourceApp);
+        m_friendlySourceApp = hstring(friendlyApp);
         m_formatsSummary = hstring(meta.formatsSummary);
         m_sizeLabel = FormatByteSize(meta.totalBytes);
         m_quickPasteAlias = hstring(meta.quickPasteText);
         m_matchSnippet = hstring(meta.matchSnippet);
         if (m_isLink)
-        {
             m_domainBadge = hstring(::DittoFluent::Core::OcrAndSyntax::ExtractDomain(meta.title));
-        }
 
         if (quickIndex >= 1 && quickIndex <= 9)
-        {
             m_shortcutLabel = hstring(std::to_wstring(quickIndex));
-        }
+
+        if (meta.hotkeyVk != 0)
+            m_clipHotkeyLabel = hstring(::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(meta.hotkeyMods, meta.hotkeyVk));
 
         if (m_hasColor)
-        {
             m_swatchColor = Windows::UI::Color{ meta.colorA, meta.colorR, meta.colorG, meta.colorB };
-        }
 
-        // Segoe Fluent Icons glyph + badge per detected content type
         switch (meta.kind)
         {
         case ::DittoFluent::Core::ClipKind::Image:
-            m_formatGlyph = L"\uE91B"; // Photo
+            m_formatGlyph = L"\uE91B";
             if (meta.imageWidth > 0 && meta.imageHeight > 0)
                 m_formatBadge = hstring(std::to_wstring(meta.imageWidth) + L"×" + std::to_wstring(meta.imageHeight));
             else
                 m_formatBadge = L"Image";
             break;
         case ::DittoFluent::Core::ClipKind::Link:
-            m_formatGlyph = L"\uE71B"; // Link
+            m_formatGlyph = L"\uE71B";
             m_formatBadge = L"Link";
             break;
         case ::DittoFluent::Core::ClipKind::Files:
-            m_formatGlyph = L"\uE8B7"; // Folder
+            m_formatGlyph = L"\uE8B7";
             m_formatBadge = L"Files";
             break;
         case ::DittoFluent::Core::ClipKind::Code:
-            m_formatGlyph = L"\uE943"; // Code
+            m_formatGlyph = L"\uE943";
             m_formatBadge = L"Code";
             break;
         case ::DittoFluent::Core::ClipKind::Color:
-            m_formatGlyph = L"\uE790"; // Color
+            m_formatGlyph = L"\uE790";
             m_formatBadge = L"Color";
             break;
         case ::DittoFluent::Core::ClipKind::RichText:
-            m_formatGlyph = L"\uE8A5"; // Document
+            m_formatGlyph = L"\uE8A5";
             m_formatBadge = L"Rich";
             break;
         case ::DittoFluent::Core::ClipKind::Group:
-            m_formatGlyph = L"\uE8D5"; // FolderOpen / Group
+            m_formatGlyph = L"\uE8D5";
             m_formatBadge = L"Group";
             break;
         default:
-            m_formatGlyph = L"\uE8C8"; // Copy / Text
+            m_formatGlyph = L"\uE8C8";
             m_formatBadge = L"Text";
             break;
         }
 
-        // Concise metadata line (badge + size + source app)
+        // Concise metadata line (badge + size + friendly source app)
         std::wstring sub = m_formatBadge.c_str();
         if (!m_sizeLabel.empty() && !m_isGroup)
         {
@@ -150,11 +166,11 @@ namespace winrt::DittoFluent::implementation
         if (!meta.sourceApp.empty() && meta.sourceApp != L"Ditto Import")
         {
             sub += L" · ";
-            sub += meta.sourceApp;
+            sub += friendlyApp;
         }
         m_metaSubtitle = hstring(sub);
 
-        // Content preview + full metadata fallback tooltip (never shortcut hints)
+        // Content preview + metadata fallback tooltip
         std::wostringstream tip;
         if (m_isGroup)
         {
@@ -170,7 +186,7 @@ namespace winrt::DittoFluent::implementation
             if (meta.lastPastedEpoch > 0)
                 tip << L"\nLast pasted: " << m_lastPastedDateTime.c_str();
             if (!meta.sourceApp.empty())
-                tip << L"\nSource app: " << meta.sourceApp;
+                tip << L"\nSource app: " << friendlyApp;
             if (!meta.formatsSummary.empty())
                 tip << L"\nFormats: " << meta.formatsSummary;
             if (!m_sizeLabel.empty())
@@ -195,6 +211,16 @@ namespace winrt::DittoFluent::implementation
             m_isPinned = value;
             RaisePropertyChanged(L"IsPinned");
             RaisePropertyChanged(L"PinnedVisibility");
+        }
+    }
+
+    void ClipItemViewModel::IsSelectedCard(bool value)
+    {
+        if (m_isSelectedCard != value)
+        {
+            m_isSelectedCard = value;
+            RaisePropertyChanged(L"IsSelectedCard");
+            RaisePropertyChanged(L"SelectedAccentVisibility");
         }
     }
 
@@ -224,50 +250,25 @@ namespace winrt::DittoFluent::implementation
         RaisePropertyChanged(L"FormatIconVisibility");
     }
 
-    Visibility ClipItemViewModel::PinnedVisibility() const noexcept
+    void ClipItemViewModel::AppIconSource(Microsoft::UI::Xaml::Media::ImageSource const& value)
     {
-        return m_isPinned ? Visibility::Visible : Visibility::Collapsed;
+        m_appIcon = value;
+        RaisePropertyChanged(L"AppIconSource");
+        RaisePropertyChanged(L"AppIconVisibility");
     }
 
-    Visibility ClipItemViewModel::ShortcutVisibility() const noexcept
-    {
-        return m_shortcutLabel.empty() ? Visibility::Collapsed : Visibility::Visible;
-    }
-
-    Visibility ClipItemViewModel::ImageVisibility() const noexcept
-    {
-        return (m_isImage && m_thumbnail != nullptr) ? Visibility::Visible : Visibility::Collapsed;
-    }
-
-    Visibility ClipItemViewModel::ColorSwatchVisibility() const noexcept
-    {
-        return m_hasColor ? Visibility::Visible : Visibility::Collapsed;
-    }
-
-    Visibility ClipItemViewModel::AliasVisibility() const noexcept
-    {
-        return m_quickPasteAlias.empty() ? Visibility::Collapsed : Visibility::Visible;
-    }
-
-    Visibility ClipItemViewModel::MatchSnippetVisibility() const noexcept
-    {
-        return m_matchSnippet.empty() ? Visibility::Collapsed : Visibility::Visible;
-    }
-
-    Visibility ClipItemViewModel::DomainBadgeVisibility() const noexcept
-    {
-        return m_domainBadge.empty() ? Visibility::Collapsed : Visibility::Visible;
-    }
-
-    Visibility ClipItemViewModel::EphemeralVisibility() const noexcept
-    {
-        return m_isEphemeral ? Visibility::Visible : Visibility::Collapsed;
-    }
-
-    Visibility ClipItemViewModel::FormatIconVisibility() const noexcept
-    {
-        return (m_hasColor || (m_isImage && m_thumbnail != nullptr)) ? Visibility::Collapsed : Visibility::Visible;
-    }
+    Visibility ClipItemViewModel::PinnedVisibility() const noexcept { return m_isPinned ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::SelectedAccentVisibility() const noexcept { return m_isSelectedCard ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ShortcutVisibility() const noexcept { return m_shortcutLabel.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::ClipHotkeyVisibility() const noexcept { return m_clipHotkeyLabel.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::ImageVisibility() const noexcept { return (m_isImage && m_thumbnail != nullptr) ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::AppIconVisibility() const noexcept { return m_appIcon != nullptr ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ColorSwatchVisibility() const noexcept { return m_hasColor ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::AliasVisibility() const noexcept { return m_quickPasteAlias.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::MatchSnippetVisibility() const noexcept { return m_matchSnippet.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::DomainBadgeVisibility() const noexcept { return m_domainBadge.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::EphemeralVisibility() const noexcept { return m_isEphemeral ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::FormatIconVisibility() const noexcept { return (m_hasColor || (m_isImage && m_thumbnail != nullptr)) ? Visibility::Collapsed : Visibility::Visible; }
 
     event_token ClipItemViewModel::PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler)
     {

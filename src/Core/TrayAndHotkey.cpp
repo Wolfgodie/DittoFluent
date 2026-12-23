@@ -13,6 +13,8 @@ namespace DittoFluent::Core
         constexpr int HOTKEY_ID = 0xDF01;
         constexpr int HOTKEY_ID_PLAIN = 0xDF02;
         constexpr int HOTKEY_ID_QUEUE = 0xDF03;
+        constexpr int HOTKEY_CLIP_BASE = 0xE000;
+        constexpr int HOTKEY_CLIP_MAX = 128;
         constexpr UINT_PTR TIMER_MAINTENANCE = 0xDF10;
         constexpr UINT_PTR TIMER_DELAYED_TRIM = 0xDF11;
 
@@ -63,6 +65,7 @@ namespace DittoFluent::Core
         RegisterClassExW(&wc);
 
         m_taskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+        m_activateExistingMsg = ActivateExistingMessage();
 
         m_hwnd = CreateWindowExW(
             0, kTrayClassName, L"DittoFluent Tray",
@@ -101,6 +104,9 @@ namespace DittoFluent::Core
             UnregisterHotKey(m_hwnd, HOTKEY_ID);
             UnregisterHotKey(m_hwnd, HOTKEY_ID_PLAIN);
             UnregisterHotKey(m_hwnd, HOTKEY_ID_QUEUE);
+            for (const auto& [hkId, _] : m_clipHotkeys)
+                UnregisterHotKey(m_hwnd, hkId);
+            m_clipHotkeys.clear();
             RemoveClipboardFormatListener(m_hwnd);
             RemoveTrayIcon();
             DestroyWindow(m_hwnd);
@@ -173,6 +179,75 @@ namespace DittoFluent::Core
         UnregisterHotKey(m_hwnd, HOTKEY_ID_QUEUE);
         if (vk == 0) return true;
         return RegisterHotKey(m_hwnd, HOTKEY_ID_QUEUE, mods | MOD_NOREPEAT, vk) != FALSE;
+    }
+
+    void TrayAndHotkey::SyncClipHotkeys(const std::vector<ClipHotkeyEntry>& entries)
+    {
+        if (!m_hwnd) return;
+        for (const auto& [hkId, _] : m_clipHotkeys)
+            UnregisterHotKey(m_hwnd, hkId);
+        m_clipHotkeys.clear();
+
+        int idx = 0;
+        for (const auto& e : entries)
+        {
+            if (e.vk == 0 || idx >= HOTKEY_CLIP_MAX) continue;
+            int id = HOTKEY_CLIP_BASE + idx;
+            if (RegisterHotKey(m_hwnd, id, e.mods | MOD_NOREPEAT, e.vk))
+            {
+                m_clipHotkeys[id] = { e.clipId, e.isGroup };
+                ++idx;
+            }
+        }
+    }
+
+    UINT TrayAndHotkey::ActivateExistingMessage()
+    {
+        static UINT s_msg = RegisterWindowMessageW(L"DittoFluent_ActivateExisting_v1");
+        return s_msg;
+    }
+
+    bool TrayAndHotkey::IsCurrentProcessElevated()
+    {
+        HANDLE hTok = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok)) return false;
+        TOKEN_ELEVATION elev{};
+        DWORD len = sizeof(elev);
+        bool isElev = false;
+        if (GetTokenInformation(hTok, TokenElevation, &elev, sizeof(elev), &len))
+            isElev = (elev.TokenIsElevated != 0);
+        CloseHandle(hTok);
+        return isElev;
+    }
+
+    bool TrayAndHotkey::IsWindowElevated(HWND hwnd)
+    {
+        if (!hwnd || !IsWindow(hwnd)) return false;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (!pid) return false;
+        HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!hProc)
+        {
+            // Access denied on non-elevated caller strongly indicates target process is elevated
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        HANDLE hTok = nullptr;
+        bool isElev = false;
+        if (OpenProcessToken(hProc, TOKEN_QUERY, &hTok))
+        {
+            TOKEN_ELEVATION elev{};
+            DWORD len = sizeof(elev);
+            if (GetTokenInformation(hTok, TokenElevation, &elev, sizeof(elev), &len))
+                isElev = (elev.TokenIsElevated != 0);
+            CloseHandle(hTok);
+        }
+        else if (GetLastError() == ERROR_ACCESS_DENIED)
+        {
+            isElev = true;
+        }
+        CloseHandle(hProc);
+        return isElev;
     }
 
     void TrayAndHotkey::ScheduleDelayedTrim(UINT delayMs)
@@ -291,6 +366,11 @@ namespace DittoFluent::Core
             AddTrayIcon();
             return 0;
         }
+        if (msg == m_activateExistingMsg && m_activateExistingMsg != 0)
+        {
+            if (m_callbacks.onToggleWindow) m_callbacks.onToggleWindow();
+            return 0;
+        }
 
         switch (msg)
         {
@@ -306,6 +386,14 @@ namespace DittoFluent::Core
             else if (wParam == HOTKEY_ID_QUEUE && m_callbacks.onQueuePaste)
             {
                 m_callbacks.onQueuePaste();
+            }
+            else
+            {
+                auto it = m_clipHotkeys.find(static_cast<int>(wParam));
+                if (it != m_clipHotkeys.end() && m_callbacks.onClipHotkey)
+                {
+                    m_callbacks.onClipHotkey(it->second.first, it->second.second);
+                }
             }
             return 0;
 

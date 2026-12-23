@@ -3,15 +3,19 @@
 #include "Core/SettingsManager.h"
 
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <shellapi.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstring>
+#include <cwctype>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
 
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace DittoFluent::Core
 {
@@ -48,6 +52,16 @@ namespace DittoFluent::Core
                 out.isHttps = (uc.nScheme == INTERNET_SCHEME_HTTPS);
                 out.valid = !out.host.empty();
             }
+            return out;
+        }
+
+        std::string WideToUtf8(const std::wstring& w)
+        {
+            if (w.empty()) return {};
+            int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+            if (len <= 0) return {};
+            std::string out(len, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
             return out;
         }
 
@@ -130,11 +144,224 @@ namespace DittoFluent::Core
         : m_updatesDir(dataDir + L"\\Updates")
     {
         CreateDirectoryW(m_updatesDir.c_str(), nullptr);
+        LoadPersistedDownloadState();
     }
 
     UpdateManager::~UpdateManager()
     {
         StopWorkers(false);
+    }
+
+    std::wstring UpdateManager::EscapePowerShellSingleQuoted(const std::wstring& s)
+    {
+        std::wstring out;
+        out.reserve(s.size() + 8);
+        for (wchar_t c : s)
+        {
+            out.push_back(c);
+            if (c == L'\'') out.push_back(L'\'');
+        }
+        return out;
+    }
+
+    std::wstring UpdateManager::ComputeFileSha256(const std::wstring& filePath)
+    {
+        std::ifstream in(filePath, std::ios::binary);
+        if (!in.is_open()) return {};
+
+        BCRYPT_ALG_HANDLE hAlg = nullptr;
+        BCRYPT_HASH_HANDLE hHash = nullptr;
+        DWORD hashObjSize = 0, hashLen = 0, cbData = 0;
+
+        if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
+            return {};
+        if (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&hashObjSize), sizeof(DWORD), &cbData, 0) != 0 ||
+            BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLen), sizeof(DWORD), &cbData, 0) != 0)
+        {
+            BCryptCloseAlgorithmProvider(hAlg, 0);
+            return {};
+        }
+
+        std::vector<UCHAR> hashObj(hashObjSize);
+        std::vector<UCHAR> hashVal(hashLen);
+        std::wstring hexOut;
+
+        if (BCryptCreateHash(hAlg, &hHash, hashObj.data(), hashObjSize, nullptr, 0, 0) == 0)
+        {
+            std::vector<char> buf(65536);
+            while (in.good())
+            {
+                in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+                std::streamsize n = in.gcount();
+                if (n > 0)
+                    BCryptHashData(hHash, reinterpret_cast<PUCHAR>(buf.data()), static_cast<ULONG>(n), 0);
+            }
+            if (BCryptFinishHash(hHash, hashVal.data(), hashLen, 0) == 0)
+            {
+                std::wostringstream oss;
+                oss << std::uppercase << std::hex;
+                for (UCHAR b : hashVal)
+                    oss << std::setw(2) << std::setfill(L'0') << static_cast<int>(b);
+                hexOut = oss.str();
+            }
+            BCryptDestroyHash(hHash);
+        }
+        BCryptCloseAlgorithmProvider(hAlg, 0);
+        return hexOut;
+    }
+
+    std::wstring UpdateManager::ExtractSha256FromText(const std::wstring& text)
+    {
+        if (text.empty()) return {};
+        // Look for any contiguous 64-char hex string (especially near "sha256" / "sha-256")
+        std::wstring low = text;
+        for (auto& c : low) c = static_cast<wchar_t>(std::towlower(c));
+
+        auto scanFrom = [&](size_t start) -> std::wstring {
+            for (size_t i = start; i + 64 <= text.size(); ++i)
+            {
+                bool allHex = true;
+                for (size_t k = 0; k < 64; ++k)
+                {
+                    wchar_t ch = low[i + k];
+                    if (!((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f')))
+                    {
+                        allHex = false;
+                        i += k;
+                        break;
+                    }
+                }
+                if (allHex)
+                {
+                    bool leftBound = (i == 0 || !std::iswalnum(low[i - 1]));
+                    bool rightBound = (i + 64 == text.size() || !std::iswalnum(low[i + 64]));
+                    if (leftBound && rightBound)
+                    {
+                        std::wstring h = text.substr(i, 64);
+                        for (auto& c : h) c = static_cast<wchar_t>(std::towupper(c));
+                        return h;
+                    }
+                }
+            }
+            return {};
+        };
+
+        size_t hint = low.find(L"sha-256");
+        if (hint == std::wstring::npos) hint = low.find(L"sha256");
+        if (hint != std::wstring::npos)
+        {
+            auto found = scanFrom(hint);
+            if (!found.empty()) return found;
+        }
+        return scanFrom(0);
+    }
+
+    void UpdateManager::SaveDownloadState()
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_segments.empty() || m_partPath.empty()) return;
+        std::wstring statePath = m_updatesDir + L"\\download.state";
+        std::ofstream out(statePath, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return;
+        out << "url=" << WideToUtf8(m_lastInfo.assetDownloadUrl) << "\n"
+            << "version=" << WideToUtf8(m_lastInfo.latestVersion) << "\n"
+            << "title=" << WideToUtf8(m_lastInfo.releaseTitle) << "\n"
+            << "asset=" << WideToUtf8(m_lastInfo.assetName) << "\n"
+            << "sha256=" << WideToUtf8(m_lastInfo.expectedSha256) << "\n"
+            << "part=" << WideToUtf8(m_partPath) << "\n"
+            << "final=" << WideToUtf8(m_finalZipPath) << "\n"
+            << "total=" << m_progress.totalBytes << "\n"
+            << "range=" << (m_supportsRange ? 1 : 0) << "\n";
+        for (const auto& s : m_segments)
+            out << "seg=" << s.start << ":" << s.end << ":" << s.current << "\n";
+    }
+
+    void UpdateManager::ClearDownloadState()
+    {
+        std::wstring statePath = m_updatesDir + L"\\download.state";
+        DeleteFileW(statePath.c_str());
+    }
+
+    void UpdateManager::LoadPersistedDownloadState()
+    {
+        std::wstring statePath = m_updatesDir + L"\\download.state";
+        std::ifstream in(statePath, std::ios::binary);
+        if (!in.is_open()) return;
+
+        UpdateReleaseInfo info;
+        std::wstring partPath, finalPath;
+        int64_t totalBytes = 0;
+        bool supportsRange = false;
+        std::vector<Segment> segs;
+
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string k = line.substr(0, eq);
+            std::string v = line.substr(eq + 1);
+            if (k == "url") info.assetDownloadUrl = Utf8ToWide(v);
+            else if (k == "version") info.latestVersion = Utf8ToWide(v);
+            else if (k == "title") info.releaseTitle = Utf8ToWide(v);
+            else if (k == "asset") info.assetName = Utf8ToWide(v);
+            else if (k == "sha256") info.expectedSha256 = Utf8ToWide(v);
+            else if (k == "part") partPath = Utf8ToWide(v);
+            else if (k == "final") finalPath = Utf8ToWide(v);
+            else if (k == "total") { try { totalBytes = std::stoll(v); } catch (...) {} }
+            else if (k == "range") supportsRange = (v == "1");
+            else if (k == "seg")
+            {
+                auto p1 = v.find(':');
+                auto p2 = (p1 != std::string::npos) ? v.find(':', p1 + 1) : std::string::npos;
+                if (p1 != std::string::npos && p2 != std::string::npos)
+                {
+                    try {
+                        Segment s;
+                        s.start = std::stoll(v.substr(0, p1));
+                        s.end = std::stoll(v.substr(p1 + 1, p2 - p1 - 1));
+                        s.current = std::stoll(v.substr(p2 + 1));
+                        segs.push_back(s);
+                    } catch (...) {}
+                }
+            }
+        }
+
+        if (partPath.empty() || segs.empty() || GetFileAttributesW(partPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            ClearDownloadState();
+            return;
+        }
+
+        // Only restore if this update is still newer than currently running version
+        if (!info.latestVersion.empty() && CompareSemVer(info.latestVersion, kAppVersion) <= 0)
+        {
+            DeleteFileW(partPath.c_str());
+            ClearDownloadState();
+            return;
+        }
+
+        int64_t downloaded = 0;
+        for (const auto& s : segs)
+            downloaded += std::max<int64_t>(0, s.current - s.start);
+
+        info.checkSucceeded = true;
+        info.updateAvailable = true;
+        info.assetSizeBytes = totalBytes;
+
+        std::lock_guard lock(m_mutex);
+        m_lastInfo = info;
+        m_activeUrl = info.assetDownloadUrl;
+        m_partPath = partPath;
+        m_finalZipPath = finalPath;
+        m_supportsRange = supportsRange;
+        m_segments = std::move(segs);
+        m_downloadedAtomic.store(downloaded);
+        m_progress.state = UpdateDownloadState::Paused;
+        m_progress.downloadedBytes = downloaded;
+        m_progress.totalBytes = totalBytes;
+        m_progress.statusText = L"Paused download restored — click Resume to continue";
     }
 
     int UpdateManager::CompareSemVer(const std::wstring& aRaw, const std::wstring& bRaw)
@@ -253,6 +480,7 @@ namespace DittoFluent::Core
         info.releaseTitle = Utf8ToWide(ExtractJsonString(body, "name"));
         info.releaseNotes = Utf8ToWide(ExtractJsonString(body, "body"));
         info.releasePageUrl = Utf8ToWide(ExtractJsonString(body, "html_url"));
+        info.expectedSha256 = ExtractSha256FromText(info.releaseNotes);
 
         // Find the .zip asset inside "assets"
         size_t assetsPos = body.find("\"assets\"");
@@ -424,6 +652,8 @@ namespace DittoFluent::Core
         }
         if (m_coordinatorThread.joinable()) m_coordinatorThread.join();
 
+        SaveDownloadState();
+
         std::lock_guard lock(m_mutex);
         if (m_progress.state == UpdateDownloadState::Downloading || m_progress.state == UpdateDownloadState::Paused)
         {
@@ -475,6 +705,7 @@ namespace DittoFluent::Core
 
         if (deletePartialFile)
         {
+            ClearDownloadState();
             std::lock_guard lock(m_mutex);
             if (!m_partPath.empty()) DeleteFileW(m_partPath.c_str());
             m_segments.clear();
@@ -793,16 +1024,37 @@ namespace DittoFluent::Core
             if (!validZip)
             {
                 DeleteFileW(partPath.c_str());
+                ClearDownloadState();
                 EmitProgress(UpdateDownloadState::Error, L"Downloaded file failed integrity check (invalid ZIP).");
                 return;
             }
 
+            // Verify SHA-256 checksum if published in the release notes
+            std::wstring expectedHash;
+            {
+                std::lock_guard lock(m_mutex);
+                expectedHash = m_lastInfo.expectedSha256;
+            }
+            if (!expectedHash.empty())
+            {
+                EmitProgress(UpdateDownloadState::Downloading, L"Verifying SHA-256 checksum…");
+                std::wstring actualHash = ComputeFileSha256(partPath);
+                if (!actualHash.empty() && actualHash != expectedHash)
+                {
+                    DeleteFileW(partPath.c_str());
+                    ClearDownloadState();
+                    EmitProgress(UpdateDownloadState::Error, L"Security check failed: SHA-256 checksum mismatch.");
+                    return;
+                }
+            }
+
             MoveFileExW(partPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+            ClearDownloadState();
             {
                 std::lock_guard lock(m_mutex);
                 m_progress.localZipPath = finalPath;
             }
-            EmitProgress(UpdateDownloadState::ReadyToInstall, L"Download complete — ready to install & restart");
+            EmitProgress(UpdateDownloadState::ReadyToInstall, L"Verified & ready to install & restart");
         });
     }
 
@@ -833,12 +1085,16 @@ namespace DittoFluent::Core
         std::wofstream ps(scriptPath, std::ios::trunc);
         if (!ps.is_open()) { outError = L"Unable to write updater script."; return false; }
 
+        std::wstring psZip = EscapePowerShellSingleQuoted(zipPath);
+        std::wstring psDst = EscapePowerShellSingleQuoted(installDir);
+        std::wstring psStage = EscapePowerShellSingleQuoted(m_updatesDir + L"\\_extract");
+
         ps << L"$ErrorActionPreference = 'SilentlyContinue'\n"
            << L"try { Wait-Process -Id " << pid << L" -Timeout 12 } catch {}\n"
            << L"Start-Sleep -Milliseconds 350\n"
-           << L"$zip = '" << zipPath << L"'\n"
-           << L"$dst = '" << installDir << L"'\n"
-           << L"$stage = '" << m_updatesDir << L"\\_extract'\n"
+           << L"$zip = '" << psZip << L"'\n"
+           << L"$dst = '" << psDst << L"'\n"
+           << L"$stage = '" << psStage << L"'\n"
            << L"Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
            << L"Expand-Archive -Path $zip -DestinationPath $stage -Force\n"
            << L"for ($i = 0; $i -lt 6; $i++) {\n"

@@ -50,10 +50,16 @@ namespace DittoFluent::Core
             int64_t expiresAtEpoch = 0);
 
         bool UpdateClipText(int64_t clipId, const std::wstring& newTitle, const std::wstring& newPlainText, const std::wstring& quickPasteText);
+        bool SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk);
+        int64_t RestoreClip(const ClipMeta& meta, const std::vector<ClipFormatBlob>& formats);
         bool SetPinned(int64_t clipId, bool pinned);
         bool TouchLastPasted(int64_t clipId);
         bool DeleteClip(int64_t clipId);
         int DeleteNonPinnedClips();
+
+        // Portable JSON & Windows DPAPI-encrypted backup/restore
+        bool ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError);
+        bool ImportBackup(const std::wstring& filePath, int& outImported, int& outSkipped, std::wstring& outError);
 
         int64_t CreateGroup(const std::wstring& name, int64_t parentId = -1);
         bool RenameGroup(int64_t groupId, const std::wstring& newName);

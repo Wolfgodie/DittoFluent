@@ -21,13 +21,14 @@ namespace DittoFluent::Core
             int64_t clipId,
             PasteTransform transform,
             HWND targetHwnd,
-            bool sendCtrlV);
+            bool sendCtrlV,
+            bool* outTargetElevated = nullptr);
 
         // Strips formatting from current Windows clipboard and pastes plain text (classic Ditto Ctrl+Shift+V)
         bool PasteCurrentClipboardAsPlainText(HWND targetHwnd);
 
         // Pastes arbitrary joined text (for multi-select paste or OCR copy)
-        bool PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV);
+        bool PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV, bool* outTargetElevated = nullptr);
 
         static std::wstring TransformText(const std::wstring& input, PasteTransform transform);
 

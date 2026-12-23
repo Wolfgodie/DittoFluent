@@ -257,6 +257,8 @@
                         </Border>
 
                         <!-- In-App Keyboard Shortcuts Card -->
+                        <InfoBar x:Name="ShortcutConflictInfoBar" IsOpen="False" Severity="Warning" CornerRadius="8" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
                             <StackPanel Spacing="9">
                                 <StackPanel Spacing="2">
@@ -384,6 +386,20 @@
                                     <ComboBoxItem Content="Mica" />
                                     <ComboBoxItem Content="Desktop Acrylic" />
                                     <ComboBoxItem Content="Solid Surface" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Card density" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Adjust vertical spacing inside clip cards" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="CardDensityCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBoxItem Content="Compact" />
+                                    <ComboBoxItem Content="Comfortable" />
+                                    <ComboBoxItem Content="Cozy" />
                                 </ComboBox>
                             </Grid>
                         </Border>
@@ -632,6 +648,25 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Portable & Encrypted Backup / Restore Card -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Backup &amp; Restore" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Export your clips, pins, groups &amp; hotkeys to a portable bundle or a Windows DPAPI-encrypted backup." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Export Portable…" CornerRadius="6" Click="ExportPortableBackup_Click"
+                                            ToolTipService.ToolTip="Export clips and groups to a portable backup file for any PC" />
+                                    <Button Content="Export Encrypted…" CornerRadius="6" Click="ExportEncryptedBackup_Click"
+                                            ToolTipService.ToolTip="Export encrypted backup protected by your Windows user account (DPAPI)" />
+                                    <Button Content="Import Backup…" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" Click="ImportBackup_Click"
+                                            ToolTipService.ToolTip="Import a portable or encrypted DittoFluent backup (skips duplicates)" />
+                                </StackPanel>
+                                <InfoBar x:Name="BackupResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
+                            </StackPanel>
+                        </Border>
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
                             <Grid>
                                 <StackPanel Spacing="2" VerticalAlignment="Center">
@@ -682,7 +717,7 @@
                                                     VerticalAlignment="Center"
                                                     Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                                 <TextBlock x:Name="AboutVersionBadgeText"
-                                                           Text="v1.1.0"
+                                                           Text="v1.2.0"
                                                            FontFamily="{StaticResource FluentSmallFont}"
                                                            FontSize="11"
                                                            FontWeight="SemiBold"
@@ -712,7 +747,7 @@
                                     <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.1.0 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.0 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
                                     <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentCaptionStyle}" />
@@ -779,6 +814,14 @@
                                         <ComboBoxItem Content="12 parallel streams" />
                                         <ComboBoxItem Content="16 parallel streams" />
                                     </ComboBox>
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Auto-download updates in background" FontWeight="SemiBold" FontSize="13" />
+                                        <TextBlock Text="Automatically fetch &amp; verify new releases so they are ready to install immediately" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoDownloadUpdatesSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
                                 </Grid>
 
                                 <InfoBar x:Name="UpdateStatusInfoBar" IsOpen="False" Severity="Informational" CornerRadius="8" />

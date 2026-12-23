@@ -1,12 +1,17 @@
 #include "pch.h"
 #include "Core/Database.h"
 #include "Core/ImageUtils.h"
+#include "Core/TextTransforms.h"
 
+#include <wincrypt.h>
 #include <algorithm>
 #include <chrono>
 #include <cwctype>
+#include <fstream>
 #include <unordered_map>
 #include <sstream>
+
+#pragma comment(lib, "crypt32.lib")
 
 namespace DittoFluent::Core
 {
@@ -313,6 +318,8 @@ namespace DittoFluent::Core
         // Safe schema upgrade for existing databases (ignore duplicate column error)
         ExecSql("ALTER TABLE Clips ADD COLUMN is_ephemeral INTEGER NOT NULL DEFAULT 0;");
         ExecSql("ALTER TABLE Clips ADD COLUMN expires_at_epoch INTEGER NOT NULL DEFAULT 0;");
+        ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_mods INTEGER NOT NULL DEFAULT 0;");
+        ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_vk INTEGER NOT NULL DEFAULT 0;");
         BackfillFtsIfNeeded();
         return true;
     }
@@ -526,7 +533,8 @@ namespace DittoFluent::Core
         const char* sql =
             "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, "
             "crc, clip_order, sticky_order, total_bytes, image_width, image_height, "
-            "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch "
+            "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch, "
+            "hotkey_mods, hotkey_vk "
             "FROM Clips "
             "ORDER BY is_pinned DESC, sticky_order DESC, is_group DESC, clip_order DESC, id DESC;";
 
@@ -554,9 +562,11 @@ namespace DittoFluent::Core
             m.sourceApp = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 15)));
             m.isEphemeral = sqlite3_column_int(stmt, 16) != 0;
             m.expiresAtEpoch = sqlite3_column_int64(stmt, 17);
+            m.hotkeyMods = static_cast<uint32_t>(sqlite3_column_int(stmt, 18));
+            m.hotkeyVk = static_cast<uint32_t>(sqlite3_column_int(stmt, 19));
 
             m.kind = ClassifyClip(m.title, m.formatsSummary, m.isGroup, m.hasColor, m.colorR, m.colorG, m.colorB);
-            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp);
+            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp));
             items.push_back(std::move(m));
         }
 
@@ -886,6 +896,114 @@ namespace DittoFluent::Core
 
         ExecSql("COMMIT;");
         return true;
+    }
+
+    bool Database::SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        // Clear any other clip using the exact same shortcut to avoid ambiguity
+        if (vk != 0)
+        {
+            sqlite3_stmt* clr = nullptr;
+            if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET hotkey_mods = 0, hotkey_vk = 0 WHERE hotkey_mods = ? AND hotkey_vk = ? AND id != ?;", -1, &clr, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int(clr, 1, static_cast<int>(mods));
+                sqlite3_bind_int(clr, 2, static_cast<int>(vk));
+                sqlite3_bind_int64(clr, 3, clipId);
+                sqlite3_step(clr);
+                sqlite3_finalize(clr);
+            }
+        }
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET hotkey_mods = ?, hotkey_vk = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_int(stmt, 1, static_cast<int>(mods));
+        sqlite3_bind_int(stmt, 2, static_cast<int>(vk));
+        sqlite3_bind_int64(stmt, 3, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    int64_t Database::RestoreClip(const ClipMeta& meta, const std::vector<ClipFormatBlob>& formats)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return -1;
+
+        ExecSql("BEGIN IMMEDIATE;");
+        const char* insSql =
+            "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, "
+            "sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, "
+            "is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+
+        int64_t newId = -1;
+        sqlite3_stmt* ins = nullptr;
+        if (sqlite3_prepare_v2(m_db, insSql, -1, &ins, nullptr) == SQLITE_OK)
+        {
+            auto t8 = WideToUtf8(meta.title);
+            auto q8 = WideToUtf8(meta.quickPasteText);
+            auto f8 = WideToUtf8(meta.formatsSummary);
+            auto a8 = WideToUtf8(meta.sourceApp);
+
+            sqlite3_bind_int64(ins, 1, meta.createdEpoch > 0 ? meta.createdEpoch : NowEpoch());
+            sqlite3_bind_int64(ins, 2, meta.lastPastedEpoch);
+            sqlite3_bind_int64(ins, 3, meta.parentId);
+            sqlite3_bind_int(ins, 4, meta.isGroup ? 1 : 0);
+            sqlite3_bind_int(ins, 5, meta.isPinned ? 1 : 0);
+            sqlite3_bind_int64(ins, 6, static_cast<int64_t>(meta.crc));
+            sqlite3_bind_double(ins, 7, meta.clipOrder > 0 ? meta.clipOrder : static_cast<double>(NowEpoch()));
+            sqlite3_bind_double(ins, 8, meta.stickyOrder);
+            sqlite3_bind_int64(ins, 9, meta.totalBytes);
+            sqlite3_bind_int(ins, 10, meta.imageWidth);
+            sqlite3_bind_int(ins, 11, meta.imageHeight);
+            sqlite3_bind_text(ins, 12, t8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 13, q8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 14, f8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 15, a8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(ins, 16, meta.isEphemeral ? 1 : 0);
+            sqlite3_bind_int64(ins, 17, meta.expiresAtEpoch);
+            sqlite3_bind_int(ins, 18, static_cast<int>(meta.hotkeyMods));
+            sqlite3_bind_int(ins, 19, static_cast<int>(meta.hotkeyVk));
+
+            if (sqlite3_step(ins) == SQLITE_DONE)
+                newId = sqlite3_last_insert_rowid(m_db);
+            sqlite3_finalize(ins);
+        }
+
+        if (newId > 0)
+        {
+            std::wstring plainBody;
+            sqlite3_stmt* ds = nullptr;
+            if (sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, ?, ?);", -1, &ds, nullptr) == SQLITE_OK)
+            {
+                for (const auto& b : formats)
+                {
+                    auto fn = WideToUtf8(b.formatName);
+                    sqlite3_reset(ds);
+                    sqlite3_bind_int64(ds, 1, newId);
+                    sqlite3_bind_text(ds, 2, fn.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_blob(ds, 3, b.data.data(), static_cast<int>(b.data.size()), SQLITE_TRANSIENT);
+                    sqlite3_step(ds);
+                    if (b.formatName == L"CF_UNICODETEXT" && b.data.size() >= 2)
+                    {
+                        size_t wlen = b.data.size() / sizeof(wchar_t);
+                        const wchar_t* wp = reinterpret_cast<const wchar_t*>(b.data.data());
+                        while (wlen > 0 && wp[wlen - 1] == L'\0') --wlen;
+                        plainBody.assign(wp, wlen);
+                    }
+                }
+                sqlite3_finalize(ds);
+            }
+            UpsertFtsRow(newId, meta.title, plainBody, meta.quickPasteText, meta.sourceApp);
+            ExecSql("COMMIT;");
+        }
+        else
+        {
+            ExecSql("ROLLBACK;");
+        }
+        return newId;
     }
 
     bool Database::SetPinned(int64_t clipId, bool pinned)
@@ -1315,5 +1433,273 @@ namespace DittoFluent::Core
         ExecSql("VACUUM;");
         ExecSql("PRAGMA shrink_memory;");
         return stats;
+    }
+
+    namespace
+    {
+        std::string JsonEscape(const std::string& in)
+        {
+            std::string out;
+            out.reserve(in.size() + 8);
+            for (unsigned char c : in)
+            {
+                switch (c)
+                {
+                case '"': out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\b': out += "\\b"; break;
+                case '\f': out += "\\f"; break;
+                case '\n': out += "\\n"; break;
+                case '\r': out += "\\r"; break;
+                case '\t': out += "\\t"; break;
+                default:
+                    if (c < 0x20)
+                    {
+                        char buf[8];
+                        snprintf(buf, sizeof(buf), "\\u%04x", c);
+                        out += buf;
+                    }
+                    else out.push_back(static_cast<char>(c));
+                }
+            }
+            return out;
+        }
+
+        // Line-oriented backup format (fast, streaming, zero JSON depth limits):
+        // Header: DFJSON2
+        // Each clip record is one compact JSON-like line:
+        // C|<created>|<lastPasted>|<pinned>|<crc>|<imgW>|<imgH>|<hkMods>|<hkVk>|<b64(title)>|<b64(quickPaste)>|<b64(sourceApp)>|<fmtCount>|<fmtName1>:<b64(data1)>|...
+        // Each group record:
+        // G|<id>|<b64(name)>
+    }
+
+    bool Database::ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError)
+    {
+        outCount = 0;
+        std::lock_guard lock(m_mutex);
+        if (!m_db) { outError = L"Database is not open."; return false; }
+
+        std::ostringstream payload;
+        payload << "DFBACKUP2\n";
+
+        auto b64Str = [](const std::string& s) {
+            return TextTransforms::Base64EncodeBytes(reinterpret_cast<const uint8_t*>(s.data()), s.size());
+        };
+
+        // Export clips + formats
+        const char* sql =
+            "SELECT id, created_epoch, last_pasted_epoch, is_group, is_pinned, crc, image_width, image_height, "
+            "hotkey_mods, hotkey_vk, title, quick_paste, source_app FROM Clips ORDER BY is_group DESC, id ASC;";
+        sqlite3_stmt* st = nullptr;
+        sqlite3_stmt* ds = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &st, nullptr) != SQLITE_OK)
+        {
+            outError = L"Failed to query clips for export.";
+            return false;
+        }
+        sqlite3_prepare_v2(m_db, "SELECT format_name, payload FROM ClipData WHERE clip_id = ?;", -1, &ds, nullptr);
+
+        while (sqlite3_step(st) == SQLITE_ROW)
+        {
+            int64_t id = sqlite3_column_int64(st, 0);
+            int64_t created = sqlite3_column_int64(st, 1);
+            int64_t lastP = sqlite3_column_int64(st, 2);
+            int isGroup = sqlite3_column_int(st, 3);
+            int pinned = sqlite3_column_int(st, 4);
+            int64_t crc = sqlite3_column_int64(st, 5);
+            int imgW = sqlite3_column_int(st, 6);
+            int imgH = sqlite3_column_int(st, 7);
+            int hkM = sqlite3_column_int(st, 8);
+            int hkV = sqlite3_column_int(st, 9);
+            std::string title = reinterpret_cast<const char*>(sqlite3_column_text(st, 10) ? sqlite3_column_text(st, 10) : reinterpret_cast<const unsigned char*>(""));
+            std::string qp = reinterpret_cast<const char*>(sqlite3_column_text(st, 11) ? sqlite3_column_text(st, 11) : reinterpret_cast<const unsigned char*>(""));
+            std::string app = reinterpret_cast<const char*>(sqlite3_column_text(st, 12) ? sqlite3_column_text(st, 12) : reinterpret_cast<const unsigned char*>(""));
+
+            if (isGroup)
+            {
+                payload << "G|" << id << "|" << b64Str(title) << "\n";
+                continue;
+            }
+
+            std::vector<std::pair<std::string, std::string>> fmts;
+            if (ds)
+            {
+                sqlite3_reset(ds);
+                sqlite3_bind_int64(ds, 1, id);
+                while (sqlite3_step(ds) == SQLITE_ROW)
+                {
+                    const char* fn = reinterpret_cast<const char*>(sqlite3_column_text(ds, 0));
+                    const uint8_t* blob = static_cast<const uint8_t*>(sqlite3_column_blob(ds, 1));
+                    int blen = sqlite3_column_bytes(ds, 1);
+                    if (fn && blob && blen > 0)
+                        fmts.emplace_back(fn, TextTransforms::Base64EncodeBytes(blob, static_cast<size_t>(blen)));
+                }
+            }
+            if (fmts.empty()) continue;
+
+            payload << "C|" << created << "|" << lastP << "|" << pinned << "|" << crc << "|"
+                    << imgW << "|" << imgH << "|" << hkM << "|" << hkV << "|"
+                    << b64Str(title) << "|" << b64Str(qp) << "|" << b64Str(app) << "|" << fmts.size();
+            for (const auto& [fn, b64] : fmts)
+                payload << "|" << b64Str(fn) << ":" << b64;
+            payload << "\n";
+            ++outCount;
+        }
+        sqlite3_finalize(st);
+        if (ds) sqlite3_finalize(ds);
+
+        std::string raw = payload.str();
+        std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) { outError = L"Cannot write backup file."; return false; }
+
+        if (encryptDpapi)
+        {
+            DATA_BLOB inBlob{ static_cast<DWORD>(raw.size()), reinterpret_cast<BYTE*>(raw.data()) };
+            DATA_BLOB outBlob{};
+            if (!CryptProtectData(&inBlob, L"DittoFluent Backup", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob))
+            {
+                outError = L"Windows DPAPI encryption failed.";
+                return false;
+            }
+            const char magic[8] = { 'D', 'F', 'B', 'A', 'K', '1', '\0', '\0' };
+            out.write(magic, 8);
+            out.write(reinterpret_cast<const char*>(outBlob.pbData), outBlob.cbData);
+            LocalFree(outBlob.pbData);
+        }
+        else
+        {
+            out.write(raw.data(), static_cast<std::streamsize>(raw.size()));
+        }
+        return true;
+    }
+
+    bool Database::ImportBackup(const std::wstring& filePath, int& outImported, int& outSkipped, std::wstring& outError)
+    {
+        outImported = 0;
+        outSkipped = 0;
+        std::ifstream in(filePath, std::ios::binary);
+        if (!in.is_open()) { outError = L"Unable to open backup file."; return false; }
+
+        std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        if (raw.size() < 8) { outError = L"Backup file is empty or invalid."; return false; }
+
+        if (std::memcmp(raw.data(), "DFBAK1\0\0", 8) == 0)
+        {
+            DATA_BLOB inBlob{ static_cast<DWORD>(raw.size() - 8), reinterpret_cast<BYTE*>(raw.data() + 8) };
+            DATA_BLOB outBlob{};
+            if (!CryptUnprotectData(&inBlob, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob))
+            {
+                outError = L"Unable to decrypt DPAPI backup (must be decrypted on the same Windows account).";
+                return false;
+            }
+            raw.assign(reinterpret_cast<const char*>(outBlob.pbData), outBlob.cbData);
+            LocalFree(outBlob.pbData);
+        }
+
+        std::istringstream ss(raw);
+        std::string header;
+        if (!std::getline(ss, header)) { outError = L"Invalid backup header."; return false; }
+        if (!header.empty() && header.back() == '\r') header.pop_back();
+        if (header != "DFBACKUP2") { outError = L"Unrecognized DittoFluent backup format."; return false; }
+
+        auto decStr = [](const std::string& b64) -> std::wstring {
+            auto bytes = TextTransforms::Base64DecodeBytes(b64);
+            if (bytes.empty()) return {};
+            return Utf8ToWide(reinterpret_cast<const char*>(bytes.data()), static_cast<int>(bytes.size()));
+        };
+
+        std::unordered_map<uint32_t, bool> existingCrcs;
+        {
+            std::lock_guard lock(m_mutex);
+            sqlite3_stmt* s = nullptr;
+            if (sqlite3_prepare_v2(m_db, "SELECT crc FROM Clips WHERE is_group = 0;", -1, &s, nullptr) == SQLITE_OK)
+            {
+                while (sqlite3_step(s) == SQLITE_ROW)
+                    existingCrcs[static_cast<uint32_t>(sqlite3_column_int64(s, 0))] = true;
+                sqlite3_finalize(s);
+            }
+        }
+
+        std::string line;
+        while (std::getline(ss, line))
+        {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.size() < 3) continue;
+
+            std::vector<std::string> parts;
+            size_t start = 0;
+            while (start <= line.size())
+            {
+                size_t bar = line.find('|', start);
+                if (bar == std::string::npos) { parts.push_back(line.substr(start)); break; }
+                parts.push_back(line.substr(start, bar - start));
+                start = bar + 1;
+            }
+
+            if (parts[0] == "G" && parts.size() >= 3)
+            {
+                auto name = decStr(parts[2]);
+                if (!name.empty()) CreateGroup(name, -1);
+                continue;
+            }
+            if (parts[0] != "C" || parts.size() < 13) continue;
+
+            try
+            {
+                ClipMeta m;
+                m.createdEpoch = std::stoll(parts[1]);
+                m.lastPastedEpoch = std::stoll(parts[2]);
+                m.isPinned = (parts[3] == "1");
+                m.crc = static_cast<uint32_t>(std::stoll(parts[4]));
+                m.imageWidth = std::stoi(parts[5]);
+                m.imageHeight = std::stoi(parts[6]);
+                m.hotkeyMods = static_cast<uint32_t>(std::stoul(parts[7]));
+                m.hotkeyVk = static_cast<uint32_t>(std::stoul(parts[8]));
+                m.title = decStr(parts[9]);
+                m.quickPasteText = decStr(parts[10]);
+                m.sourceApp = decStr(parts[11]);
+                m.clipOrder = static_cast<double>(m.createdEpoch);
+                if (m.isPinned) m.stickyOrder = static_cast<double>(m.createdEpoch);
+
+                if (m.crc != 0 && existingCrcs.count(m.crc))
+                {
+                    ++outSkipped;
+                    continue;
+                }
+
+                int fmtCount = std::stoi(parts[12]);
+                std::vector<ClipFormatBlob> blobs;
+                int64_t totalBytes = 0;
+                std::wstring fmtSum;
+                for (int i = 0; i < fmtCount && (13 + i) < static_cast<int>(parts.size()); ++i)
+                {
+                    const auto& fp = parts[13 + i];
+                    auto col = fp.find(':');
+                    if (col == std::string::npos) continue;
+                    ClipFormatBlob b;
+                    b.formatName = decStr(fp.substr(0, col));
+                    b.data = TextTransforms::Base64DecodeBytes(fp.substr(col + 1));
+                    if (!b.formatName.empty() && !b.data.empty())
+                    {
+                        totalBytes += static_cast<int64_t>(b.data.size());
+                        if (!fmtSum.empty()) fmtSum += L", ";
+                        fmtSum += b.formatName;
+                        blobs.push_back(std::move(b));
+                    }
+                }
+                if (blobs.empty()) continue;
+                m.totalBytes = totalBytes;
+                m.formatsSummary = fmtSum;
+
+                if (RestoreClip(m, blobs) > 0)
+                {
+                    if (m.crc != 0) existingCrcs[m.crc] = true;
+                    ++outImported;
+                }
+            }
+            catch (...) {}
+        }
+        return true;
     }
 }
