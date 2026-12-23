@@ -1,0 +1,381 @@
+#include "pch.h"
+#include "Core/SettingsManager.h"
+
+#include <shlobj.h>
+#include <fstream>
+#include <sstream>
+#include <algorithm>
+#include <cwctype>
+
+namespace DittoFluent::Core
+{
+    namespace
+    {
+        std::wstring GetKnownFolder(REFKNOWNFOLDERID id)
+        {
+            PWSTR raw = nullptr;
+            std::wstring result;
+            if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &raw)) && raw)
+            {
+                result = raw;
+                CoTaskMemFree(raw);
+            }
+            return result;
+        }
+
+        std::wstring Trim(std::wstring s)
+        {
+            auto notSpace = [](wchar_t ch) { return !std::iswspace(ch); };
+            s.erase(s.begin(), std::find_if(s.begin(), s.end(), notSpace));
+            s.erase(std::find_if(s.rbegin(), s.rend(), notSpace).base(), s.end());
+            return s;
+        }
+
+        std::wstring ToLower(std::wstring s)
+        {
+            std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            return s;
+        }
+
+        std::string WideToUtf8(const std::wstring& w)
+        {
+            if (w.empty()) return {};
+            int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+            std::string out(len, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+            return out;
+        }
+
+        std::wstring Utf8ToWide(const std::string& s)
+        {
+            if (s.empty()) return {};
+            int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+            std::wstring out(len, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
+            return out;
+        }
+    }
+
+    SettingsManager::SettingsManager()
+    {
+        auto localAppData = GetKnownFolder(FOLDERID_LocalAppData);
+        m_dataDir = localAppData + L"\\DittoFluent";
+        CreateDirectoryW(m_dataDir.c_str(), nullptr);
+        m_settings.dittoSourceDbPath = DetectClassicDittoDbPath();
+    }
+
+    std::wstring SettingsManager::DataDirectory() const { return m_dataDir; }
+    std::wstring SettingsManager::DatabasePath() const { return m_dataDir + L"\\clips.db"; }
+    std::wstring SettingsManager::SettingsPath() const { return m_dataDir + L"\\settings.ini"; }
+
+    std::wstring SettingsManager::DetectClassicDittoDbPath() const
+    {
+        // 1. Check Ditto Registry key HKCU\Software\Ditto\DBPath3
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Ditto", 0, KEY_READ, &hKey) == ERROR_SUCCESS)
+        {
+            wchar_t buf[MAX_PATH * 2]{};
+            DWORD size = sizeof(buf);
+            DWORD type = 0;
+            if (RegQueryValueExW(hKey, L"DBPath3", nullptr, &type, reinterpret_cast<LPBYTE>(buf), &size) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ))
+            {
+                RegCloseKey(hKey);
+                if (GetFileAttributesW(buf) != INVALID_FILE_ATTRIBUTES)
+                {
+                    return buf;
+                }
+            }
+            else
+            {
+                RegCloseKey(hKey);
+            }
+        }
+
+        // 2. Fallback to %APPDATA%\Ditto\Ditto.db
+        auto roaming = GetKnownFolder(FOLDERID_RoamingAppData);
+        auto candidate = roaming + L"\\Ditto\\Ditto.db";
+        if (GetFileAttributesW(candidate.c_str()) != INVALID_FILE_ATTRIBUTES)
+        {
+            return candidate;
+        }
+        return {};
+    }
+
+    void SettingsManager::Load()
+    {
+        std::ifstream in(SettingsPath(), std::ios::binary);
+        if (!in.is_open())
+        {
+            return;
+        }
+
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+
+            std::string key = line.substr(0, eq);
+            std::string val = line.substr(eq + 1);
+            if (!val.empty() && val.back() == '\r') val.pop_back();
+
+            auto asBool = [&]() { return val == "1" || val == "true"; };
+            auto asInt = [&](int fallback) {
+                try { return std::stoi(val); } catch (...) { return fallback; }
+            };
+
+            if (key == "launchAtStartup") m_settings.launchAtStartup = asBool();
+            else if (key == "startMinimized") m_settings.startMinimized = asBool();
+            else if (key == "autoPasteOnSelect") m_settings.autoPasteOnSelect = asBool();
+            else if (key == "hideOnDeactivate") m_settings.hideOnDeactivate = asBool();
+            else if (key == "keepOpenPinned") m_settings.keepOpenPinned = asBool();
+            else if (key == "positionMode") m_settings.positionMode = static_cast<PopupPositionMode>(std::clamp(asInt(0), 0, 2));
+            else if (key == "hotkeyModifiers") m_settings.hotkeyModifiers = static_cast<uint32_t>(asInt(0x0002));
+            else if (key == "hotkeyVk") m_settings.hotkeyVk = static_cast<uint32_t>(asInt(0xC0));
+            else if (key == "plainPasteModifiers") m_settings.plainPasteModifiers = static_cast<uint32_t>(asInt(0x0006));
+            else if (key == "plainPasteVk") m_settings.plainPasteVk = static_cast<uint32_t>(asInt('V'));
+            else if (key == "queuePasteModifiers") m_settings.queuePasteModifiers = static_cast<uint32_t>(asInt(0x0003));
+            else if (key == "queuePasteVk") m_settings.queuePasteVk = static_cast<uint32_t>(asInt('V'));
+            else if (key == "themeMode") m_settings.themeMode = static_cast<AppThemeMode>(std::clamp(asInt(0), 0, 2));
+            else if (key == "backdropMode") m_settings.backdropMode = static_cast<BackdropMode>(std::clamp(asInt(0), 0, 3));
+            else if (key == "compactDensity") m_settings.compactDensity = asBool();
+            else if (key == "showThumbnails") m_settings.showThumbnails = asBool();
+            else if (key == "showQuickNumbers") m_settings.showQuickNumbers = asBool();
+            else if (key == "showPreviewPane") m_settings.showPreviewPane = asBool();
+            else if (key == "previewMaxLines") m_settings.previewMaxLines = std::clamp(asInt(2), 1, 4);
+            else if (key == "fontSize") m_settings.fontSize = std::clamp(asInt(13), 11, 18);
+            else if (key == "windowWidth") m_settings.windowWidth = std::clamp(asInt(440), 340, 1400);
+            else if (key == "windowHeight") m_settings.windowHeight = std::clamp(asInt(620), 360, 1200);
+            else if (key == "windowX") m_settings.windowX = asInt(-1);
+            else if (key == "windowY") m_settings.windowY = asInt(-1);
+            else if (key == "maxClips") m_settings.maxClips = std::clamp(asInt(1000), 50, 25000);
+            else if (key == "expireDays") m_settings.expireDays = std::clamp(asInt(90), 0, 3650);
+            else if (key == "maxClipSizeMB") m_settings.maxClipSizeMB = std::clamp(asInt(12), 1, 100);
+            else if (key == "storePngOnlyForImages") m_settings.storePngOnlyForImages = asBool();
+            else if (key == "deduplicateClips") m_settings.deduplicateClips = asBool();
+            else if (key == "trimMemoryOnHide") m_settings.trimMemoryOnHide = asBool();
+            else if (key == "honorPrivacyFormats") m_settings.honorPrivacyFormats = asBool();
+            else if (key == "autoExpireSecrets") m_settings.autoExpireSecrets = asBool();
+            else if (key == "secretExpireSeconds") m_settings.secretExpireSeconds = std::clamp(asInt(120), 15, 3600);
+            else if (key == "excludedApps") m_settings.excludedApps = Utf8ToWide(val);
+            else if (key == "hasOfferedDittoImport") m_settings.hasOfferedDittoImport = asBool();
+            else if (key == "dittoSourceDbPath" && !val.empty()) m_settings.dittoSourceDbPath = Utf8ToWide(val);
+        }
+    }
+
+    void SettingsManager::Save() const
+    {
+        std::ofstream out(SettingsPath(), std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) return;
+
+        auto writeKV = [&](const char* k, const std::string& v) {
+            out << k << "=" << v << "\n";
+        };
+        auto b = [](bool v) -> std::string { return v ? "1" : "0"; };
+
+        out << "# DittoFluent Settings\n";
+        writeKV("launchAtStartup", b(m_settings.launchAtStartup));
+        writeKV("startMinimized", b(m_settings.startMinimized));
+        writeKV("autoPasteOnSelect", b(m_settings.autoPasteOnSelect));
+        writeKV("hideOnDeactivate", b(m_settings.hideOnDeactivate));
+        writeKV("keepOpenPinned", b(m_settings.keepOpenPinned));
+        writeKV("positionMode", std::to_string(static_cast<int>(m_settings.positionMode)));
+        writeKV("hotkeyModifiers", std::to_string(m_settings.hotkeyModifiers));
+        writeKV("hotkeyVk", std::to_string(m_settings.hotkeyVk));
+        writeKV("plainPasteModifiers", std::to_string(m_settings.plainPasteModifiers));
+        writeKV("plainPasteVk", std::to_string(m_settings.plainPasteVk));
+        writeKV("queuePasteModifiers", std::to_string(m_settings.queuePasteModifiers));
+        writeKV("queuePasteVk", std::to_string(m_settings.queuePasteVk));
+        writeKV("themeMode", std::to_string(static_cast<int>(m_settings.themeMode)));
+        writeKV("backdropMode", std::to_string(static_cast<int>(m_settings.backdropMode)));
+        writeKV("compactDensity", b(m_settings.compactDensity));
+        writeKV("showThumbnails", b(m_settings.showThumbnails));
+        writeKV("showQuickNumbers", b(m_settings.showQuickNumbers));
+        writeKV("showPreviewPane", b(m_settings.showPreviewPane));
+        writeKV("previewMaxLines", std::to_string(m_settings.previewMaxLines));
+        writeKV("fontSize", std::to_string(m_settings.fontSize));
+        writeKV("windowWidth", std::to_string(m_settings.windowWidth));
+        writeKV("windowHeight", std::to_string(m_settings.windowHeight));
+        writeKV("windowX", std::to_string(m_settings.windowX));
+        writeKV("windowY", std::to_string(m_settings.windowY));
+        writeKV("maxClips", std::to_string(m_settings.maxClips));
+        writeKV("expireDays", std::to_string(m_settings.expireDays));
+        writeKV("maxClipSizeMB", std::to_string(m_settings.maxClipSizeMB));
+        writeKV("storePngOnlyForImages", b(m_settings.storePngOnlyForImages));
+        writeKV("deduplicateClips", b(m_settings.deduplicateClips));
+        writeKV("trimMemoryOnHide", b(m_settings.trimMemoryOnHide));
+        writeKV("honorPrivacyFormats", b(m_settings.honorPrivacyFormats));
+        writeKV("autoExpireSecrets", b(m_settings.autoExpireSecrets));
+        writeKV("secretExpireSeconds", std::to_string(m_settings.secretExpireSeconds));
+        writeKV("excludedApps", WideToUtf8(m_settings.excludedApps));
+        writeKV("hasOfferedDittoImport", b(m_settings.hasOfferedDittoImport));
+        writeKV("dittoSourceDbPath", WideToUtf8(m_settings.dittoSourceDbPath));
+    }
+
+    void SettingsManager::DecodeDittoHotkeyWord(uint32_t dittoWord, uint32_t& outMods, uint32_t& outVk)
+    {
+        outMods = 0;
+        outVk = dittoWord & 0xFFu;
+        uint32_t hkFlags = (dittoWord >> 8) & 0xFFu;
+        // MFC CHotKeyCtrl / Ditto flags: HOTKEYF_SHIFT=1, HOTKEYF_CONTROL=2, HOTKEYF_ALT=4, HOTKEYF_EXT=8 (Win)
+        if (hkFlags & 0x01u) outMods |= MOD_SHIFT;
+        if (hkFlags & 0x02u) outMods |= MOD_CONTROL;
+        if (hkFlags & 0x04u) outMods |= MOD_ALT;
+        if (hkFlags & 0x08u) outMods |= MOD_WIN;
+    }
+
+    bool SettingsManager::ImportClassicDittoSettings()
+    {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Ditto", 0, KEY_READ, &hKey) != ERROR_SUCCESS)
+            return false;
+
+        auto readDword = [&](const wchar_t* name, DWORD& val) -> bool {
+            DWORD sz = sizeof(DWORD);
+            DWORD type = 0;
+            return RegQueryValueExW(hKey, name, nullptr, &type, reinterpret_cast<LPBYTE>(&val), &sz) == ERROR_SUCCESS && type == REG_DWORD;
+        };
+
+        auto readStr = [&](const wchar_t* name, std::wstring& out) -> bool {
+            wchar_t buf[1024]{};
+            DWORD sz = sizeof(buf);
+            DWORD type = 0;
+            if (RegQueryValueExW(hKey, name, nullptr, &type, reinterpret_cast<LPBYTE>(buf), &sz) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ))
+            {
+                out = buf;
+                return true;
+            }
+            return false;
+        };
+
+        DWORD dw = 0;
+        if (readDword(L"DittoHotKey", dw) && dw != 0)
+        {
+            uint32_t mods = 0, vk = 0;
+            DecodeDittoHotkeyWord(dw, mods, vk);
+            if (vk != 0)
+            {
+                m_settings.hotkeyModifiers = mods;
+                m_settings.hotkeyVk = vk;
+            }
+        }
+        if (readDword(L"TextOnlyPaste", dw))
+        {
+            if (dw == 0)
+            {
+                m_settings.plainPasteModifiers = 0;
+                m_settings.plainPasteVk = 0;
+            }
+            else
+            {
+                uint32_t mods = 0, vk = 0;
+                DecodeDittoHotkeyWord(dw, mods, vk);
+                if (vk != 0)
+                {
+                    m_settings.plainPasteModifiers = mods;
+                    m_settings.plainPasteVk = vk;
+                }
+            }
+        }
+        if (readDword(L"MaxEntries", dw) && dw >= 50)
+            m_settings.maxClips = std::clamp<int>(static_cast<int>(dw), 50, 25000);
+        if (readDword(L"ExpiredEntries", dw))
+            m_settings.expireDays = std::clamp<int>(static_cast<int>(dw), 0, 3650);
+        if (readDword(L"ShowPersistent", dw))
+            m_settings.keepOpenPinned = (dw != 0);
+
+        std::wstring dbPath;
+        if (readStr(L"DBPath3", dbPath) && !dbPath.empty() && GetFileAttributesW(dbPath.c_str()) != INVALID_FILE_ATTRIBUTES)
+            m_settings.dittoSourceDbPath = dbPath;
+
+        std::wstring excl;
+        if (readStr(L"CopyAppExclude", excl) && !excl.empty())
+        {
+            if (!m_settings.excludedApps.empty() && m_settings.excludedApps.back() != L';')
+                m_settings.excludedApps += L';';
+            m_settings.excludedApps += excl;
+        }
+
+        RegCloseKey(hKey);
+        return true;
+    }
+
+    bool SettingsManager::ApplyStartupRegistration(bool enable) const
+    {
+        HKEY hKey = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+            0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS)
+        {
+            return false;
+        }
+
+        bool ok = false;
+        if (enable)
+        {
+            wchar_t exePath[MAX_PATH]{};
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            std::wstring cmd = L"\"";
+            cmd += exePath;
+            cmd += L"\" --minimized";
+            ok = RegSetValueExW(hKey, L"DittoFluent", 0, REG_SZ,
+                reinterpret_cast<const BYTE*>(cmd.c_str()),
+                static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+        }
+        else
+        {
+            LSTATUS st = RegDeleteValueW(hKey, L"DittoFluent");
+            ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+        }
+        RegCloseKey(hKey);
+        return ok;
+    }
+
+    bool SettingsManager::IsProcessExcluded(const std::wstring& exeName) const
+    {
+        if (exeName.empty() || m_settings.excludedApps.empty()) return false;
+        auto target = ToLower(exeName);
+        std::wstringstream ss(m_settings.excludedApps);
+        std::wstring token;
+        while (std::getline(ss, token, L';'))
+        {
+            auto trimmed = ToLower(Trim(token));
+            if (!trimmed.empty() && trimmed == target)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    std::wstring SettingsManager::FormatHotkeyDisplay(uint32_t mods, uint32_t vk)
+    {
+        std::wstring out;
+        if (mods & MOD_CONTROL) out += L"Ctrl + ";
+        if (mods & MOD_ALT) out += L"Alt + ";
+        if (mods & MOD_SHIFT) out += L"Shift + ";
+        if (mods & MOD_WIN) out += L"Win + ";
+
+        if (vk == VK_OEM_3) out += L"`";
+        else if (vk >= 'A' && vk <= 'Z') out += static_cast<wchar_t>(vk);
+        else if (vk >= '0' && vk <= '9') out += static_cast<wchar_t>(vk);
+        else if (vk >= VK_F1 && vk <= VK_F12) out += L"F" + std::to_wstring(vk - VK_F1 + 1);
+        else
+        {
+            UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+            wchar_t name[64]{};
+            if (GetKeyNameTextW(static_cast<LONG>(scan << 16), name, 64) > 0)
+            {
+                out += name;
+            }
+            else
+            {
+                out += L"Key " + std::to_wstring(vk);
+            }
+        }
+        return out;
+    }
+}

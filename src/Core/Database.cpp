@@ -1,0 +1,1319 @@
+#include "pch.h"
+#include "Core/Database.h"
+#include "Core/ImageUtils.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cwctype>
+#include <unordered_map>
+#include <sstream>
+
+namespace DittoFluent::Core
+{
+    namespace
+    {
+        std::string WideToUtf8(const std::wstring& w)
+        {
+            if (w.empty()) return {};
+            int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+            std::string out(len, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
+            return out;
+        }
+
+        std::wstring Utf8ToWide(const char* s, int bytes = -1)
+        {
+            if (!s) return {};
+            int len = MultiByteToWideChar(CP_UTF8, 0, s, bytes, nullptr, 0);
+            if (len <= 0) return {};
+            // If bytes == -1, len includes null terminator
+            std::wstring out(bytes == -1 ? len - 1 : len, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s, bytes, out.data(), len);
+            return out;
+        }
+
+        int64_t NowEpoch()
+        {
+            using namespace std::chrono;
+            return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+        }
+
+        int HexVal(wchar_t c)
+        {
+            if (c >= L'0' && c <= L'9') return c - L'0';
+            if (c >= L'a' && c <= L'f') return 10 + (c - L'a');
+            if (c >= L'A' && c <= L'F') return 10 + (c - L'A');
+            return -1;
+        }
+
+        bool TryParseColor(const std::wstring& raw, uint8_t& r, uint8_t& g, uint8_t& b)
+        {
+            std::wstring s;
+            s.reserve(raw.size());
+            for (wchar_t c : raw)
+            {
+                if (!std::iswspace(c)) s.push_back(c);
+                if (s.size() > 32) return false;
+            }
+            if (s.size() == 7 && s[0] == L'#')
+            {
+                int r1 = HexVal(s[1]), r2 = HexVal(s[2]);
+                int g1 = HexVal(s[3]), g2 = HexVal(s[4]);
+                int b1 = HexVal(s[5]), b2 = HexVal(s[6]);
+                if (r1 >= 0 && r2 >= 0 && g1 >= 0 && g2 >= 0 && b1 >= 0 && b2 >= 0)
+                {
+                    r = static_cast<uint8_t>((r1 << 4) | r2);
+                    g = static_cast<uint8_t>((g1 << 4) | g2);
+                    b = static_cast<uint8_t>((b1 << 4) | b2);
+                    return true;
+                }
+            }
+            else if (s.size() == 4 && s[0] == L'#')
+            {
+                int r1 = HexVal(s[1]), g1 = HexVal(s[2]), b1 = HexVal(s[3]);
+                if (r1 >= 0 && g1 >= 0 && b1 >= 0)
+                {
+                    r = static_cast<uint8_t>((r1 << 4) | r1);
+                    g = static_cast<uint8_t>((g1 << 4) | g1);
+                    b = static_cast<uint8_t>((b1 << 4) | b1);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool LooksLikeUrl(const std::wstring& s)
+        {
+            size_t start = 0;
+            while (start < s.size() && std::iswspace(s[start])) ++start;
+            auto rest = s.substr(start, 10);
+            auto low = Database::ToLowerFast(rest);
+            if (low.rfind(L"http://", 0) == 0 || low.rfind(L"https://", 0) == 0 || low.rfind(L"www.", 0) == 0)
+            {
+                // Single-line URL check
+                return s.find(L'\n', start) == std::wstring::npos;
+            }
+            return false;
+        }
+
+        bool LooksLikeCode(const std::wstring& s)
+        {
+            if (s.size() < 16) return false;
+            int score = 0;
+            if (s.find(L"{") != std::wstring::npos && s.find(L"}") != std::wstring::npos) score += 2;
+            if (s.find(L"->") != std::wstring::npos || s.find(L"::") != std::wstring::npos || s.find(L"=>") != std::wstring::npos) score += 2;
+            if (s.find(L"#include") != std::wstring::npos || s.find(L"function ") != std::wstring::npos ||
+                s.find(L"const ") != std::wstring::npos || s.find(L"SELECT ") != std::wstring::npos ||
+                s.find(L"import ") != std::wstring::npos || s.find(L"class ") != std::wstring::npos ||
+                s.find(L"return ") != std::wstring::npos || s.find(L"def ") != std::wstring::npos) score += 2;
+            if (s.find(L";\n") != std::wstring::npos || s.find(L";\r") != std::wstring::npos) score += 1;
+            return score >= 3;
+        }
+    }
+
+    Database::Database() = default;
+    Database::~Database() { Close(); }
+
+    uint32_t Database::ComputeCrc32(const uint8_t* data, size_t len)
+    {
+        static uint32_t table[256]{};
+        static bool init = false;
+        if (!init)
+        {
+            for (uint32_t i = 0; i < 256; ++i)
+            {
+                uint32_t c = i;
+                for (int k = 0; k < 8; ++k)
+                    c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+                table[i] = c;
+            }
+            init = true;
+        }
+        uint32_t crc = 0xFFFFFFFFu;
+        for (size_t i = 0; i < len; ++i)
+            crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    std::wstring Database::ToLowerFast(const std::wstring& s)
+    {
+        std::wstring out = s;
+        for (auto& c : out)
+        {
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + 32);
+            else if (c > 127) c = static_cast<wchar_t>(std::towlower(c));
+        }
+        return out;
+    }
+
+    std::wstring Database::MakePreviewTitle(const std::wstring& text, size_t maxChars)
+    {
+        std::wstring out;
+        out.reserve((std::min)(text.size(), maxChars));
+        bool lastSpace = false;
+        size_t i = 0;
+        while (i < text.size() && std::iswspace(text[i])) ++i;
+        for (; i < text.size() && out.size() < maxChars; ++i)
+        {
+            wchar_t c = text[i];
+            if (c == L'\r') continue;
+            if (c == L'\n' || c == L'\t')
+            {
+                if (!lastSpace) { out.push_back(c == L'\n' ? L'\n' : L' '); lastSpace = true; }
+            }
+            else if (c == L' ')
+            {
+                if (!lastSpace) { out.push_back(L' '); lastSpace = true; }
+            }
+            else
+            {
+                out.push_back(c);
+                lastSpace = false;
+            }
+        }
+        while (!out.empty() && std::iswspace(out.back())) out.pop_back();
+        return out;
+    }
+
+    ClipKind Database::ClassifyClip(
+        const std::wstring& text,
+        const std::wstring& formatsSummary,
+        bool isGroup,
+        bool& hasColor,
+        uint8_t& r, uint8_t& g, uint8_t& b)
+    {
+        hasColor = false;
+        if (isGroup) return ClipKind::Group;
+
+        auto fmtLow = ToLowerFast(formatsSummary);
+        if (fmtLow.find(L"cf_hdrop") != std::wstring::npos || fmtLow.find(L"files") != std::wstring::npos)
+            return ClipKind::Files;
+
+        bool hasImg = (fmtLow.find(L"png") != std::wstring::npos || fmtLow.find(L"cf_dib") != std::wstring::npos);
+        bool hasText = (fmtLow.find(L"cf_unicodetext") != std::wstring::npos || fmtLow.find(L"cf_text") != std::wstring::npos || !text.empty());
+
+        if (hasImg && (!hasText || text == L"CF_DIB" || text == L"PNG" || text.rfind(L"Image", 0) == 0))
+            return ClipKind::Image;
+
+        if (!text.empty())
+        {
+            if (TryParseColor(text, r, g, b))
+            {
+                hasColor = true;
+                return ClipKind::Color;
+            }
+            if (LooksLikeUrl(text))
+                return ClipKind::Link;
+            if (LooksLikeCode(text))
+                return ClipKind::Code;
+        }
+
+        if (hasImg) return ClipKind::Image;
+        if (fmtLow.find(L"html") != std::wstring::npos || fmtLow.find(L"rich text") != std::wstring::npos)
+            return ClipKind::RichText;
+
+        return ClipKind::Text;
+    }
+
+    bool Database::Open(const std::wstring& dbPath)
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_db) Close();
+
+        m_dbPath = dbPath;
+        int rc = sqlite3_open_v2(
+            WideToUtf8(dbPath).c_str(),
+            &m_db,
+            SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+            nullptr);
+
+        if (rc != SQLITE_OK)
+        {
+            if (m_db) { sqlite3_close(m_db); m_db = nullptr; }
+            return false;
+        }
+
+        // High-performance, low-memory SQLite pragmas
+        ExecSql("PRAGMA journal_mode = WAL;");
+        ExecSql("PRAGMA synchronous = NORMAL;");
+        ExecSql("PRAGMA temp_store = MEMORY;");
+        ExecSql("PRAGMA cache_size = -8000;");      // Bounded 8 MB page cache
+        ExecSql("PRAGMA mmap_size = 67108864;");    // 64 MB mmap for instant reads
+        ExecSql("PRAGMA foreign_keys = ON;");
+        ExecSql("PRAGMA busy_timeout = 3000;");
+
+        return InitSchema();
+    }
+
+    void Database::Close()
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_db)
+        {
+            sqlite3_close(m_db);
+            m_db = nullptr;
+        }
+    }
+
+    void Database::ExecSql(const char* sql)
+    {
+        if (!m_db) return;
+        sqlite3_exec(m_db, sql, nullptr, nullptr, nullptr);
+    }
+
+    bool Database::InitSchema()
+    {
+        const char* ddl = R"SQL(
+            CREATE TABLE IF NOT EXISTS Clips (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_epoch INTEGER NOT NULL,
+                last_pasted_epoch INTEGER NOT NULL DEFAULT 0,
+                parent_id INTEGER NOT NULL DEFAULT -1,
+                is_group INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                crc INTEGER NOT NULL DEFAULT 0,
+                clip_order REAL NOT NULL DEFAULT 0,
+                sticky_order REAL NOT NULL DEFAULT 0,
+                total_bytes INTEGER NOT NULL DEFAULT 0,
+                image_width INTEGER NOT NULL DEFAULT 0,
+                image_height INTEGER NOT NULL DEFAULT 0,
+                title TEXT NOT NULL DEFAULT '',
+                quick_paste TEXT NOT NULL DEFAULT '',
+                formats_summary TEXT NOT NULL DEFAULT '',
+                source_app TEXT NOT NULL DEFAULT '',
+                is_ephemeral INTEGER NOT NULL DEFAULT 0,
+                expires_at_epoch INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS ClipData (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                clip_id INTEGER NOT NULL,
+                format_name TEXT NOT NULL,
+                payload BLOB NOT NULL,
+                FOREIGN KEY(clip_id) REFERENCES Clips(id) ON DELETE CASCADE
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS ClipsFts USING fts5(
+                title,
+                body,
+                quick_paste,
+                source_app,
+                tokenize='unicode61 remove_diacritics 2'
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clips_order ON Clips(is_pinned DESC, sticky_order DESC, clip_order DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_parent ON Clips(parent_id, is_group DESC, clip_order DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_crc ON Clips(crc);
+            CREATE INDEX IF NOT EXISTS idx_clipdata_clip ON ClipData(clip_id, format_name);
+        )SQL";
+
+        if (sqlite3_exec(m_db, ddl, nullptr, nullptr, nullptr) != SQLITE_OK)
+            return false;
+
+        // Safe schema upgrade for existing databases (ignore duplicate column error)
+        ExecSql("ALTER TABLE Clips ADD COLUMN is_ephemeral INTEGER NOT NULL DEFAULT 0;");
+        ExecSql("ALTER TABLE Clips ADD COLUMN expires_at_epoch INTEGER NOT NULL DEFAULT 0;");
+        BackfillFtsIfNeeded();
+        return true;
+    }
+
+    void Database::UpsertFtsRow(int64_t clipId, const std::wstring& title, const std::wstring& body, const std::wstring& quickPaste, const std::wstring& sourceApp)
+    {
+        if (!m_db) return;
+        DeleteFtsRow(clipId);
+
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(m_db,
+            "INSERT INTO ClipsFts(rowid, title, body, quick_paste, source_app) VALUES (?, ?, ?, ?, ?);",
+            -1, &st, nullptr) == SQLITE_OK)
+        {
+            auto t8 = WideToUtf8(title);
+            // Cap indexed body per clip to 32KB to keep FTS index razor-fast & tiny
+            auto b8 = WideToUtf8(body.size() > 16384 ? body.substr(0, 16384) : body);
+            auto q8 = WideToUtf8(quickPaste);
+            auto a8 = WideToUtf8(sourceApp);
+            sqlite3_bind_int64(st, 1, clipId);
+            sqlite3_bind_text(st, 2, t8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, b8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 4, q8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 5, a8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
+    }
+
+    void Database::DeleteFtsRow(int64_t clipId)
+    {
+        if (!m_db) return;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM ClipsFts WHERE rowid = ?;", -1, &st, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int64(st, 1, clipId);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
+    }
+
+    void Database::BackfillFtsIfNeeded()
+    {
+        if (!m_db) return;
+        int clipCount = 0, ftsCount = 0;
+        sqlite3_stmt* s = nullptr;
+        if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM Clips;", -1, &s, nullptr) == SQLITE_OK)
+        {
+            if (sqlite3_step(s) == SQLITE_ROW) clipCount = sqlite3_column_int(s, 0);
+            sqlite3_finalize(s);
+        }
+        if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM ClipsFts;", -1, &s, nullptr) == SQLITE_OK)
+        {
+            if (sqlite3_step(s) == SQLITE_ROW) ftsCount = sqlite3_column_int(s, 0);
+            sqlite3_finalize(s);
+        }
+        if (clipCount == 0 || ftsCount >= clipCount) return;
+
+        ExecSql("BEGIN IMMEDIATE;");
+        ExecSql("DELETE FROM ClipsFts;");
+
+        const char* sql =
+            "SELECT c.id, c.title, c.quick_paste, c.source_app, "
+            "(SELECT d.payload FROM ClipData d WHERE d.clip_id = c.id AND d.format_name = 'CF_UNICODETEXT' LIMIT 1) "
+            "FROM Clips c;";
+
+        sqlite3_stmt* sel = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &sel, nullptr) == SQLITE_OK)
+        {
+            while (sqlite3_step(sel) == SQLITE_ROW)
+            {
+                int64_t id = sqlite3_column_int64(sel, 0);
+                std::wstring title = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 1)));
+                std::wstring qp = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 2)));
+                std::wstring app = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 3)));
+                std::wstring body;
+                const uint8_t* blob = static_cast<const uint8_t*>(sqlite3_column_blob(sel, 4));
+                int blen = sqlite3_column_bytes(sel, 4);
+                if (blob && blen >= 2)
+                {
+                    size_t wlen = static_cast<size_t>(blen) / sizeof(wchar_t);
+                    const wchar_t* wptr = reinterpret_cast<const wchar_t*>(blob);
+                    while (wlen > 0 && wptr[wlen - 1] == L'\0') --wlen;
+                    body.assign(wptr, (std::min)(wlen, size_t{ 16384 }));
+                }
+                UpsertFtsRow(id, title, body, qp, app);
+            }
+            sqlite3_finalize(sel);
+        }
+        ExecSql("COMMIT;");
+    }
+
+    std::vector<std::pair<int64_t, std::wstring>> Database::SearchFullTextFts(const std::wstring& query, int limit)
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<std::pair<int64_t, std::wstring>> results;
+        if (!m_db || query.empty()) return results;
+
+        // Build safe FTS5 prefix query: quote each alphanumeric token and append *
+        std::wstring ftsExpr;
+        std::wstring cur;
+        auto flushToken = [&]() {
+            if (cur.empty()) return;
+            if (!ftsExpr.empty()) ftsExpr += L" AND ";
+            ftsExpr += L"\"";
+            ftsExpr += cur;
+            ftsExpr += L"\"*";
+            cur.clear();
+        };
+        for (wchar_t c : query)
+        {
+            if (std::iswalnum(c) || c == L'_') cur.push_back(c);
+            else flushToken();
+        }
+        flushToken();
+        if (ftsExpr.empty()) return results;
+
+        const char* sql =
+            "SELECT rowid, snippet(ClipsFts, 1, '[', ']', '…', 14) "
+            "FROM ClipsFts WHERE ClipsFts MATCH ? ORDER BY bm25(ClipsFts) LIMIT ?;";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+        {
+            auto q8 = WideToUtf8(ftsExpr);
+            sqlite3_bind_text(stmt, 1, q8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(stmt, 2, limit);
+            while (sqlite3_step(stmt) == SQLITE_ROW)
+            {
+                int64_t id = sqlite3_column_int64(stmt, 0);
+                std::wstring snip = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)));
+                results.emplace_back(id, std::move(snip));
+            }
+            sqlite3_finalize(stmt);
+        }
+        return results;
+    }
+
+    std::vector<LargestClipInfo> Database::GetLargestClips(int limit)
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<LargestClipInfo> out;
+        if (!m_db) return out;
+
+        const char* sql =
+            "SELECT id, title, formats_summary, total_bytes, is_pinned "
+            "FROM Clips WHERE is_group = 0 ORDER BY total_bytes DESC LIMIT ?;";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int(stmt, 1, limit);
+            while (sqlite3_step(stmt) == SQLITE_ROW)
+            {
+                LargestClipInfo info;
+                info.id = sqlite3_column_int64(stmt, 0);
+                info.title = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)));
+                info.formats = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)));
+                info.bytes = sqlite3_column_int64(stmt, 3);
+                info.isPinned = sqlite3_column_int(stmt, 4) != 0;
+                out.push_back(std::move(info));
+            }
+            sqlite3_finalize(stmt);
+        }
+        return out;
+    }
+
+    int Database::DeleteExpiredEphemeralClips()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return 0;
+
+        int64_t now = NowEpoch();
+        std::vector<int64_t> expiredIds;
+        sqlite3_stmt* sel = nullptr;
+        if (sqlite3_prepare_v2(m_db,
+            "SELECT id FROM Clips WHERE is_ephemeral = 1 AND is_pinned = 0 AND expires_at_epoch > 0 AND expires_at_epoch <= ?;",
+            -1, &sel, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int64(sel, 1, now);
+            while (sqlite3_step(sel) == SQLITE_ROW)
+                expiredIds.push_back(sqlite3_column_int64(sel, 0));
+            sqlite3_finalize(sel);
+        }
+
+        if (expiredIds.empty()) return 0;
+
+        ExecSql("BEGIN IMMEDIATE;");
+        sqlite3_stmt* del = nullptr;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE id = ?;", -1, &del, nullptr) == SQLITE_OK)
+        {
+            for (int64_t id : expiredIds)
+            {
+                sqlite3_reset(del);
+                sqlite3_bind_int64(del, 1, id);
+                sqlite3_step(del);
+                DeleteFtsRow(id);
+            }
+            sqlite3_finalize(del);
+        }
+        ExecSql("COMMIT;");
+        return static_cast<int>(expiredIds.size());
+    }
+
+    std::vector<ClipMeta> Database::LoadAllMetadata()
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<ClipMeta> items;
+        if (!m_db) return items;
+
+        // Zero BLOB reads — pure lightweight metadata table scan
+        const char* sql =
+            "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, "
+            "crc, clip_order, sticky_order, total_bytes, image_width, image_height, "
+            "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch "
+            "FROM Clips "
+            "ORDER BY is_pinned DESC, sticky_order DESC, is_group DESC, clip_order DESC, id DESC;";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return items;
+
+        while (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            ClipMeta m;
+            m.id = sqlite3_column_int64(stmt, 0);
+            m.createdEpoch = sqlite3_column_int64(stmt, 1);
+            m.lastPastedEpoch = sqlite3_column_int64(stmt, 2);
+            m.parentId = sqlite3_column_int64(stmt, 3);
+            m.isGroup = sqlite3_column_int(stmt, 4) != 0;
+            m.isPinned = sqlite3_column_int(stmt, 5) != 0;
+            m.crc = static_cast<uint32_t>(sqlite3_column_int64(stmt, 6));
+            m.clipOrder = sqlite3_column_double(stmt, 7);
+            m.stickyOrder = sqlite3_column_double(stmt, 8);
+            m.totalBytes = sqlite3_column_int64(stmt, 9);
+            m.imageWidth = sqlite3_column_int(stmt, 10);
+            m.imageHeight = sqlite3_column_int(stmt, 11);
+            m.title = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12)));
+            m.quickPasteText = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 13)));
+            m.formatsSummary = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 14)));
+            m.sourceApp = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 15)));
+            m.isEphemeral = sqlite3_column_int(stmt, 16) != 0;
+            m.expiresAtEpoch = sqlite3_column_int64(stmt, 17);
+
+            m.kind = ClassifyClip(m.title, m.formatsSummary, m.isGroup, m.hasColor, m.colorR, m.colorG, m.colorB);
+            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp);
+            items.push_back(std::move(m));
+        }
+
+        sqlite3_finalize(stmt);
+        return items;
+    }
+
+    std::vector<GroupInfo> Database::LoadGroups()
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<GroupInfo> groups;
+        if (!m_db) return groups;
+
+        const char* sql =
+            "SELECT g.id, g.parent_id, g.title, "
+            "(SELECT COUNT(*) FROM Clips c WHERE c.parent_id = g.id AND c.is_group = 0) "
+            "FROM Clips g WHERE g.is_group = 1 ORDER BY g.title COLLATE NOCASE ASC;";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return groups;
+
+        while (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            GroupInfo g;
+            g.id = sqlite3_column_int64(stmt, 0);
+            g.parentId = sqlite3_column_int64(stmt, 1);
+            g.name = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)));
+            g.clipCount = sqlite3_column_int(stmt, 3);
+            groups.push_back(std::move(g));
+        }
+        sqlite3_finalize(stmt);
+        return groups;
+    }
+
+    std::vector<ClipFormatBlob> Database::GetClipFormats(int64_t clipId)
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<ClipFormatBlob> out;
+        if (!m_db) return out;
+
+        const char* sql = "SELECT format_name, payload FROM ClipData WHERE clip_id = ?;";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return out;
+
+        sqlite3_bind_int64(stmt, 1, clipId);
+        while (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            ClipFormatBlob blob;
+            blob.formatName = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+            const void* ptr = sqlite3_column_blob(stmt, 1);
+            int sz = sqlite3_column_bytes(stmt, 1);
+            if (ptr && sz > 0)
+            {
+                blob.data.resize(static_cast<size_t>(sz));
+                std::memcpy(blob.data.data(), ptr, static_cast<size_t>(sz));
+            }
+            out.push_back(std::move(blob));
+        }
+        sqlite3_finalize(stmt);
+        return out;
+    }
+
+    bool Database::GetClipPrimaryImage(int64_t clipId, std::vector<uint8_t>& outBytes, bool& outIsDib)
+    {
+        std::lock_guard lock(m_mutex);
+        outBytes.clear();
+        outIsDib = false;
+        if (!m_db) return false;
+
+        // Prefer PNG over CF_DIB
+        const char* sql =
+            "SELECT format_name, payload FROM ClipData "
+            "WHERE clip_id = ? AND (format_name = 'PNG' OR format_name = 'CF_DIB') "
+            "ORDER BY CASE WHEN format_name = 'PNG' THEN 0 ELSE 1 END LIMIT 1;";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+        sqlite3_bind_int64(stmt, 1, clipId);
+
+        bool found = false;
+        if (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            auto fmt = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+            const void* ptr = sqlite3_column_blob(stmt, 1);
+            int sz = sqlite3_column_bytes(stmt, 1);
+            if (ptr && sz > 0)
+            {
+                outBytes.resize(static_cast<size_t>(sz));
+                std::memcpy(outBytes.data(), ptr, static_cast<size_t>(sz));
+                outIsDib = (fmt == L"CF_DIB");
+                found = true;
+            }
+        }
+        sqlite3_finalize(stmt);
+        return found;
+    }
+
+    std::wstring Database::GetClipPlainText(int64_t clipId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return {};
+
+        const char* sql =
+            "SELECT format_name, payload FROM ClipData "
+            "WHERE clip_id = ? AND (format_name = 'CF_UNICODETEXT' OR format_name = 'CF_TEXT') "
+            "ORDER BY CASE WHEN format_name = 'CF_UNICODETEXT' THEN 0 ELSE 1 END LIMIT 1;";
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return {};
+        sqlite3_bind_int64(stmt, 1, clipId);
+
+        std::wstring text;
+        if (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            auto fmt = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+            const uint8_t* ptr = static_cast<const uint8_t*>(sqlite3_column_blob(stmt, 1));
+            int sz = sqlite3_column_bytes(stmt, 1);
+            if (ptr && sz > 0)
+            {
+                if (fmt == L"CF_UNICODETEXT")
+                {
+                    size_t wlen = static_cast<size_t>(sz) / sizeof(wchar_t);
+                    const wchar_t* wptr = reinterpret_cast<const wchar_t*>(ptr);
+                    while (wlen > 0 && wptr[wlen - 1] == L'\0') --wlen;
+                    text.assign(wptr, wlen);
+                }
+                else
+                {
+                    size_t len = static_cast<size_t>(sz);
+                    while (len > 0 && ptr[len - 1] == '\0') --len;
+                    int wlen = MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char*>(ptr), static_cast<int>(len), nullptr, 0);
+                    if (wlen > 0)
+                    {
+                        text.resize(wlen);
+                        MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char*>(ptr), static_cast<int>(len), text.data(), wlen);
+                    }
+                }
+            }
+        }
+        sqlite3_finalize(stmt);
+
+        if (text.empty())
+        {
+            // Fallback to stored title
+            const char* sql2 = "SELECT title FROM Clips WHERE id = ?;";
+            if (sqlite3_prepare_v2(m_db, sql2, -1, &stmt, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(stmt, 1, clipId);
+                if (sqlite3_step(stmt) == SQLITE_ROW)
+                    text = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+                sqlite3_finalize(stmt);
+            }
+        }
+        return text;
+    }
+
+    int64_t Database::InsertClip(
+        const std::wstring& title,
+        const std::wstring& plainText,
+        const std::wstring& sourceApp,
+        uint32_t crc,
+        const std::vector<ClipFormatBlob>& formats,
+        int imgW,
+        int imgH,
+        bool deduplicate,
+        bool isEphemeral,
+        int64_t expiresAtEpoch)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || formats.empty()) return -1;
+
+        int64_t now = NowEpoch();
+        double orderVal = static_cast<double>(now);
+
+        // Ensure strictly monotonic clip_order even within same second
+        {
+            sqlite3_stmt* maxStmt = nullptr;
+            if (sqlite3_prepare_v2(m_db, "SELECT COALESCE(MAX(clip_order), 0) FROM Clips;", -1, &maxStmt, nullptr) == SQLITE_OK)
+            {
+                if (sqlite3_step(maxStmt) == SQLITE_ROW)
+                {
+                    double maxOrd = sqlite3_column_double(maxStmt, 0);
+                    if (orderVal <= maxOrd) orderVal = maxOrd + 1.0;
+                }
+                sqlite3_finalize(maxStmt);
+            }
+        }
+
+        // Deduplicate by CRC if enabled: bump existing clip to top instead of duplicating BLOBs
+        if (deduplicate && crc != 0)
+        {
+            sqlite3_stmt* findStmt = nullptr;
+            if (sqlite3_prepare_v2(m_db, "SELECT id FROM Clips WHERE crc = ? AND is_group = 0 LIMIT 1;", -1, &findStmt, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(findStmt, 1, static_cast<int64_t>(crc));
+                if (sqlite3_step(findStmt) == SQLITE_ROW)
+                {
+                    int64_t existingId = sqlite3_column_int64(findStmt, 0);
+                    sqlite3_finalize(findStmt);
+
+                    sqlite3_stmt* upd = nullptr;
+                    if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET created_epoch = ?, clip_order = ? WHERE id = ?;", -1, &upd, nullptr) == SQLITE_OK)
+                    {
+                        sqlite3_bind_int64(upd, 1, now);
+                        sqlite3_bind_double(upd, 2, orderVal);
+                        sqlite3_bind_int64(upd, 3, existingId);
+                        sqlite3_step(upd);
+                        sqlite3_finalize(upd);
+                    }
+                    return existingId;
+                }
+                sqlite3_finalize(findStmt);
+            }
+        }
+
+        int64_t totalBytes = 0;
+        std::wstring fmtSummary;
+        for (size_t i = 0; i < formats.size(); ++i)
+        {
+            totalBytes += static_cast<int64_t>(formats[i].data.size());
+            if (i > 0) fmtSummary += L", ";
+            fmtSummary += formats[i].formatName;
+        }
+
+        ExecSql("BEGIN IMMEDIATE;");
+
+        sqlite3_stmt* ins = nullptr;
+        const char* insSql =
+            "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, "
+            "sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch) "
+            "VALUES (?, 0, -1, 0, 0, ?, ?, 0, ?, ?, ?, ?, '', ?, ?, ?, ?);";
+
+        int64_t newId = -1;
+        if (sqlite3_prepare_v2(m_db, insSql, -1, &ins, nullptr) == SQLITE_OK)
+        {
+            auto titleUtf8 = WideToUtf8(title);
+            auto fmtUtf8 = WideToUtf8(fmtSummary);
+            auto appUtf8 = WideToUtf8(sourceApp);
+
+            sqlite3_bind_int64(ins, 1, now);
+            sqlite3_bind_int64(ins, 2, static_cast<int64_t>(crc));
+            sqlite3_bind_double(ins, 3, orderVal);
+            sqlite3_bind_int64(ins, 4, totalBytes);
+            sqlite3_bind_int(ins, 5, imgW);
+            sqlite3_bind_int(ins, 6, imgH);
+            sqlite3_bind_text(ins, 7, titleUtf8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 8, fmtUtf8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(ins, 9, appUtf8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(ins, 10, isEphemeral ? 1 : 0);
+            sqlite3_bind_int64(ins, 11, expiresAtEpoch);
+
+            if (sqlite3_step(ins) == SQLITE_DONE)
+            {
+                newId = sqlite3_last_insert_rowid(m_db);
+            }
+            sqlite3_finalize(ins);
+        }
+
+        if (newId > 0)
+        {
+            sqlite3_stmt* dataStmt = nullptr;
+            if (sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, ?, ?);", -1, &dataStmt, nullptr) == SQLITE_OK)
+            {
+                for (const auto& blob : formats)
+                {
+                    auto fname = WideToUtf8(blob.formatName);
+                    sqlite3_reset(dataStmt);
+                    sqlite3_bind_int64(dataStmt, 1, newId);
+                    sqlite3_bind_text(dataStmt, 2, fname.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_blob(dataStmt, 3, blob.data.data(), static_cast<int>(blob.data.size()), SQLITE_TRANSIENT);
+                    sqlite3_step(dataStmt);
+                }
+                sqlite3_finalize(dataStmt);
+            }
+            UpsertFtsRow(newId, title, plainText, L"", sourceApp);
+            ExecSql("COMMIT;");
+        }
+        else
+        {
+            ExecSql("ROLLBACK;");
+        }
+
+        return newId;
+    }
+
+    bool Database::UpdateClipText(int64_t clipId, const std::wstring& newTitle, const std::wstring& newPlainText, const std::wstring& quickPasteText)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        ExecSql("BEGIN IMMEDIATE;");
+        auto titleUtf8 = WideToUtf8(newTitle.empty() ? MakePreviewTitle(newPlainText) : newTitle);
+        auto qpUtf8 = WideToUtf8(quickPasteText);
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET title = ?, quick_paste = ? WHERE id = ?;", -1, &stmt, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_text(stmt, 1, titleUtf8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(stmt, 2, qpUtf8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(stmt, 3, clipId);
+            sqlite3_step(stmt);
+            sqlite3_finalize(stmt);
+        }
+
+        if (!newPlainText.empty())
+        {
+            // Update CF_UNICODETEXT payload (with null terminator)
+            size_t byteLen = (newPlainText.size() + 1) * sizeof(wchar_t);
+            sqlite3_stmt* del = nullptr;
+            if (sqlite3_prepare_v2(m_db, "DELETE FROM ClipData WHERE clip_id = ? AND (format_name = 'CF_UNICODETEXT' OR format_name = 'CF_TEXT');", -1, &del, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(del, 1, clipId);
+                sqlite3_step(del);
+                sqlite3_finalize(del);
+            }
+
+            sqlite3_stmt* ins = nullptr;
+            if (sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, 'CF_UNICODETEXT', ?);", -1, &ins, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(ins, 1, clipId);
+                sqlite3_bind_blob(ins, 2, newPlainText.c_str(), static_cast<int>(byteLen), SQLITE_TRANSIENT);
+                sqlite3_step(ins);
+                sqlite3_finalize(ins);
+            }
+            UpsertFtsRow(clipId, newTitle.empty() ? MakePreviewTitle(newPlainText) : newTitle, newPlainText, quickPasteText, L"");
+        }
+
+        ExecSql("COMMIT;");
+        return true;
+    }
+
+    bool Database::SetPinned(int64_t clipId, bool pinned)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET is_pinned = ?, sticky_order = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+
+        sqlite3_bind_int(stmt, 1, pinned ? 1 : 0);
+        sqlite3_bind_double(stmt, 2, pinned ? static_cast<double>(NowEpoch()) : 0.0);
+        sqlite3_bind_int64(stmt, 3, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool Database::TouchLastPasted(int64_t clipId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET last_pasted_epoch = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+
+        sqlite3_bind_int64(stmt, 1, NowEpoch());
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool Database::DeleteClip(int64_t clipId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+
+        sqlite3_bind_int64(stmt, 1, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        if (ok) DeleteFtsRow(clipId);
+        return ok;
+    }
+
+    int Database::DeleteNonPinnedClips()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return 0;
+        ExecSql("DELETE FROM Clips WHERE is_pinned = 0 AND is_group = 0;");
+        int n = sqlite3_changes(m_db);
+        ExecSql("DELETE FROM ClipsFts WHERE rowid NOT IN (SELECT id FROM Clips);");
+        return n;
+    }
+
+    int64_t Database::CreateGroup(const std::wstring& name, int64_t parentId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || name.empty()) return -1;
+
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql =
+            "INSERT INTO Clips (created_epoch, parent_id, is_group, is_pinned, clip_order, title, formats_summary) "
+            "VALUES (?, ?, 1, 0, ?, ?, 'Group');";
+
+        int64_t id = -1;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+        {
+            int64_t now = NowEpoch();
+            auto utf8 = WideToUtf8(name);
+            sqlite3_bind_int64(stmt, 1, now);
+            sqlite3_bind_int64(stmt, 2, parentId);
+            sqlite3_bind_double(stmt, 3, static_cast<double>(now));
+            sqlite3_bind_text(stmt, 4, utf8.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(stmt) == SQLITE_DONE)
+                id = sqlite3_last_insert_rowid(m_db);
+            sqlite3_finalize(stmt);
+        }
+        return id;
+    }
+
+    bool Database::RenameGroup(int64_t groupId, const std::wstring& newName)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || newName.empty()) return false;
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET title = ? WHERE id = ? AND is_group = 1;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+
+        auto utf8 = WideToUtf8(newName);
+        sqlite3_bind_text(stmt, 1, utf8.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, groupId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool Database::MoveClipToGroup(int64_t clipId, int64_t groupId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET parent_id = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+
+        sqlite3_bind_int64(stmt, 1, groupId);
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    void Database::EnforceLimits(int maxClips, int expireDays)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return;
+
+        if (expireDays > 0)
+        {
+            int64_t cutoff = NowEpoch() - static_cast<int64_t>(expireDays) * 86400;
+            sqlite3_stmt* stmt = nullptr;
+            if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE is_pinned = 0 AND is_group = 0 AND created_epoch < ?;", -1, &stmt, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int64(stmt, 1, cutoff);
+                sqlite3_step(stmt);
+                sqlite3_finalize(stmt);
+            }
+        }
+
+        if (maxClips > 0)
+        {
+            sqlite3_stmt* stmt = nullptr;
+            const char* sql =
+                "DELETE FROM Clips WHERE id IN ("
+                "SELECT id FROM Clips WHERE is_pinned = 0 AND is_group = 0 "
+                "ORDER BY clip_order DESC, id DESC LIMIT -1 OFFSET ?);";
+            if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
+            {
+                sqlite3_bind_int(stmt, 1, maxClips);
+                sqlite3_step(stmt);
+                sqlite3_finalize(stmt);
+            }
+        }
+    }
+
+    bool Database::VacuumAndOptimize()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        ExecSql("PRAGMA wal_checkpoint(TRUNCATE);");
+        bool ok = (sqlite3_exec(m_db, "VACUUM;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        ExecSql("PRAGMA optimize;");
+        return ok;
+    }
+
+    void Database::ShrinkMemory()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return;
+        ExecSql("PRAGMA shrink_memory;");
+    }
+
+    double Database::GetDatabaseSizeMB() const
+    {
+        WIN32_FILE_ATTRIBUTE_DATA fad{};
+        if (!GetFileAttributesExW(m_dbPath.c_str(), GetFileExInfoStandard, &fad)) return 0.0;
+        ULONGLONG bytes = (static_cast<ULONGLONG>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        return static_cast<double>(bytes) / (1024.0 * 1024.0);
+    }
+
+    ImportStats Database::ImportFromClassicDitto(const std::wstring& classicDbPath, bool optimizeImagesToPng)
+    {
+        ImportStats stats;
+        if (classicDbPath.empty() || GetFileAttributesW(classicDbPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            stats.errorMessage = L"Classic Ditto database file not found.";
+            return stats;
+        }
+
+        sqlite3* src = nullptr;
+        int rc = sqlite3_open_v2(WideToUtf8(classicDbPath).c_str(), &src, SQLITE_OPEN_READONLY, nullptr);
+        if (rc != SQLITE_OK || !src)
+        {
+            stats.errorMessage = L"Unable to open Ditto.db in read-only mode.";
+            if (src) sqlite3_close(src);
+            return stats;
+        }
+
+        std::lock_guard lock(m_mutex);
+        if (!m_db)
+        {
+            sqlite3_close(src);
+            stats.errorMessage = L"Local database is not open.";
+            return stats;
+        }
+
+        // Collect existing CRCs to skip duplicates cleanly
+        std::unordered_map<uint32_t, bool> existingCrcs;
+        {
+            sqlite3_stmt* s = nullptr;
+            if (sqlite3_prepare_v2(m_db, "SELECT crc FROM Clips WHERE crc != 0 AND is_group = 0;", -1, &s, nullptr) == SQLITE_OK)
+            {
+                while (sqlite3_step(s) == SQLITE_ROW)
+                    existingCrcs[static_cast<uint32_t>(sqlite3_column_int64(s, 0))] = true;
+                sqlite3_finalize(s);
+            }
+        }
+
+        ExecSql("BEGIN IMMEDIATE;");
+
+        // Pass 1: Import Groups so we can map old lID -> new group id
+        std::unordered_map<int64_t, int64_t> groupMap;
+        {
+            sqlite3_stmt* gstmt = nullptr;
+            const char* gsql = "SELECT lID, lDate, mText, lParentID, clipOrder FROM Main WHERE bIsGroup = 1 ORDER BY lID ASC;";
+            if (sqlite3_prepare_v2(src, gsql, -1, &gstmt, nullptr) == SQLITE_OK)
+            {
+                sqlite3_stmt* ins = nullptr;
+                sqlite3_prepare_v2(m_db,
+                    "INSERT INTO Clips (created_epoch, parent_id, is_group, is_pinned, clip_order, title, formats_summary) "
+                    "VALUES (?, ?, 1, 0, ?, ?, 'Group');", -1, &ins, nullptr);
+
+                while (sqlite3_step(gstmt) == SQLITE_ROW)
+                {
+                    int64_t oldId = sqlite3_column_int64(gstmt, 0);
+                    int64_t dt = sqlite3_column_int64(gstmt, 1);
+                    const char* txt = reinterpret_cast<const char*>(sqlite3_column_text(gstmt, 2));
+                    int64_t oldParent = sqlite3_column_int64(gstmt, 3);
+                    double ord = sqlite3_column_double(gstmt, 4);
+
+                    int64_t newParent = (oldParent > 0 && groupMap.count(oldParent)) ? groupMap[oldParent] : -1;
+                    sqlite3_reset(ins);
+                    sqlite3_bind_int64(ins, 1, dt > 0 ? dt : NowEpoch());
+                    sqlite3_bind_int64(ins, 2, newParent);
+                    sqlite3_bind_double(ins, 3, ord);
+                    sqlite3_bind_text(ins, 4, txt ? txt : "Group", -1, SQLITE_TRANSIENT);
+                    if (sqlite3_step(ins) == SQLITE_DONE)
+                    {
+                        groupMap[oldId] = sqlite3_last_insert_rowid(m_db);
+                        stats.groupsImported++;
+                    }
+                }
+                if (ins) sqlite3_finalize(ins);
+                sqlite3_finalize(gstmt);
+            }
+        }
+
+        // Pass 2: Import Clips + Data BLOBs (with smart PNG optimization to crush 143MB bloat!)
+        {
+            sqlite3_stmt* cstmt = nullptr;
+            const char* csql =
+                "SELECT lID, lDate, mText, lDontAutoDelete, CRC, lParentID, QuickPasteText, "
+                "clipOrder, lastPasteDate, stickyClipOrder "
+                "FROM Main WHERE bIsGroup = 0 ORDER BY lID ASC;";
+
+            sqlite3_stmt* dstmt = nullptr;
+            sqlite3_prepare_v2(src, "SELECT strClipBoardFormat, ooData FROM Data WHERE lParentID = ?;", -1, &dstmt, nullptr);
+
+            sqlite3_stmt* insClip = nullptr;
+            sqlite3_prepare_v2(m_db,
+                "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, "
+                "sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app) "
+                "VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Ditto Import');",
+                -1, &insClip, nullptr);
+
+            sqlite3_stmt* insData = nullptr;
+            sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, ?, ?);", -1, &insData, nullptr);
+
+            if (sqlite3_prepare_v2(src, csql, -1, &cstmt, nullptr) == SQLITE_OK)
+            {
+                while (sqlite3_step(cstmt) == SQLITE_ROW)
+                {
+                    int64_t oldId = sqlite3_column_int64(cstmt, 0);
+                    int64_t created = sqlite3_column_int64(cstmt, 1);
+                    std::wstring rawText = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(cstmt, 2)));
+                    bool dontAutoDel = sqlite3_column_int(cstmt, 3) != 0;
+                    uint32_t crc = static_cast<uint32_t>(sqlite3_column_int64(cstmt, 4));
+                    int64_t oldParent = sqlite3_column_int64(cstmt, 5);
+                    std::wstring qp = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(cstmt, 6)));
+                    double clipOrd = sqlite3_column_double(cstmt, 7);
+                    int64_t lastPaste = sqlite3_column_int64(cstmt, 8);
+                    double stickyOrd = sqlite3_column_double(cstmt, 9);
+                    bool pinned = dontAutoDel || (stickyOrd > 0.0);
+
+                    if (crc != 0 && existingCrcs.count(crc))
+                    {
+                        stats.skippedDuplicates++;
+                        continue;
+                    }
+
+                    // Fetch all formats for this clip
+                    std::vector<ClipFormatBlob> blobs;
+                    bool hasPng = false;
+                    sqlite3_reset(dstmt);
+                    sqlite3_bind_int64(dstmt, 1, oldId);
+                    while (sqlite3_step(dstmt) == SQLITE_ROW)
+                    {
+                        ClipFormatBlob b;
+                        b.formatName = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(dstmt, 0)));
+                        const void* p = sqlite3_column_blob(dstmt, 1);
+                        int sz = sqlite3_column_bytes(dstmt, 1);
+                        if (p && sz > 0)
+                        {
+                            b.data.resize(static_cast<size_t>(sz));
+                            std::memcpy(b.data.data(), p, static_cast<size_t>(sz));
+                            if (b.formatName == L"PNG") hasPng = true;
+                            blobs.push_back(std::move(b));
+                        }
+                    }
+
+                    if (blobs.empty()) continue;
+
+                    // Smart deduplication: drop huge uncompressed CF_DIB if PNG exists, or convert CF_DIB -> PNG!
+                    int imgW = 0, imgH = 0;
+                    std::vector<ClipFormatBlob> finalBlobs;
+                    finalBlobs.reserve(blobs.size());
+
+                    for (auto& b : blobs)
+                    {
+                        if (optimizeImagesToPng && b.formatName == L"CF_DIB")
+                        {
+                            if (hasPng)
+                            {
+                                stats.bytesSavedByDedup += static_cast<int64_t>(b.data.size());
+                                continue; // PNG already carries identical lossless image at ~10% the size!
+                            }
+                            else
+                            {
+                                DecodedImageInfo pngInfo;
+                                if (ImageUtils::DibToPng(b.data.data(), b.data.size(), pngInfo))
+                                {
+                                    if (b.data.size() > pngInfo.pngBytes.size())
+                                        stats.bytesSavedByDedup += static_cast<int64_t>(b.data.size() - pngInfo.pngBytes.size());
+                                    imgW = pngInfo.width;
+                                    imgH = pngInfo.height;
+                                    b.formatName = L"PNG";
+                                    b.data = std::move(pngInfo.pngBytes);
+                                    hasPng = true;
+                                }
+                            }
+                        }
+                        if (b.formatName == L"PNG" && imgW == 0)
+                        {
+                            ImageUtils::PeekDimensions(b.data.data(), b.data.size(), false, imgW, imgH);
+                        }
+                        else if (b.formatName == L"CF_DIB" && imgW == 0)
+                        {
+                            ImageUtils::PeekDimensions(b.data.data(), b.data.size(), true, imgW, imgH);
+                        }
+                        finalBlobs.push_back(std::move(b));
+                    }
+
+                    int64_t totalBytes = 0;
+                    std::wstring fmtSummary;
+                    for (size_t i = 0; i < finalBlobs.size(); ++i)
+                    {
+                        totalBytes += static_cast<int64_t>(finalBlobs[i].data.size());
+                        if (i > 0) fmtSummary += L", ";
+                        fmtSummary += finalBlobs[i].formatName;
+                    }
+
+                    std::wstring title = MakePreviewTitle(rawText);
+                    if ((title.empty() || title == L"CF_DIB" || title == L"PNG") && imgW > 0)
+                    {
+                        title = L"Image " + std::to_wstring(imgW) + L" × " + std::to_wstring(imgH);
+                    }
+
+                    int64_t newParent = (oldParent > 0 && groupMap.count(oldParent)) ? groupMap[oldParent] : -1;
+                    auto titleUtf8 = WideToUtf8(title);
+                    auto qpUtf8 = WideToUtf8(qp);
+                    auto fmtUtf8 = WideToUtf8(fmtSummary);
+
+                    sqlite3_reset(insClip);
+                    sqlite3_bind_int64(insClip, 1, created > 0 ? created : NowEpoch());
+                    sqlite3_bind_int64(insClip, 2, lastPaste);
+                    sqlite3_bind_int64(insClip, 3, newParent);
+                    sqlite3_bind_int(insClip, 4, pinned ? 1 : 0);
+                    sqlite3_bind_int64(insClip, 5, static_cast<int64_t>(crc));
+                    sqlite3_bind_double(insClip, 6, clipOrd);
+                    sqlite3_bind_double(insClip, 7, stickyOrd);
+                    sqlite3_bind_int64(insClip, 8, totalBytes);
+                    sqlite3_bind_int(insClip, 9, imgW);
+                    sqlite3_bind_int(insClip, 10, imgH);
+                    sqlite3_bind_text(insClip, 11, titleUtf8.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(insClip, 12, qpUtf8.c_str(), -1, SQLITE_TRANSIENT);
+                    sqlite3_bind_text(insClip, 13, fmtUtf8.c_str(), -1, SQLITE_TRANSIENT);
+
+                    if (sqlite3_step(insClip) == SQLITE_DONE)
+                    {
+                        int64_t newClipId = sqlite3_last_insert_rowid(m_db);
+                        for (const auto& b : finalBlobs)
+                        {
+                            auto fn = WideToUtf8(b.formatName);
+                            sqlite3_reset(insData);
+                            sqlite3_bind_int64(insData, 1, newClipId);
+                            sqlite3_bind_text(insData, 2, fn.c_str(), -1, SQLITE_TRANSIENT);
+                            sqlite3_bind_blob(insData, 3, b.data.data(), static_cast<int>(b.data.size()), SQLITE_TRANSIENT);
+                            sqlite3_step(insData);
+                        }
+                        if (crc != 0) existingCrcs[crc] = true;
+                        stats.clipsImported++;
+                    }
+                }
+                sqlite3_finalize(cstmt);
+            }
+
+            if (dstmt) sqlite3_finalize(dstmt);
+            if (insClip) sqlite3_finalize(insClip);
+            if (insData) sqlite3_finalize(insData);
+        }
+
+        ExecSql("COMMIT;");
+        BackfillFtsIfNeeded();
+        ExecSql("PRAGMA optimize;");
+        sqlite3_close(src);
+
+        // Immediately checkpoint WAL & compact so disk usage stays minimal right after import
+        ExecSql("PRAGMA wal_checkpoint(TRUNCATE);");
+        ExecSql("VACUUM;");
+        ExecSql("PRAGMA shrink_memory;");
+        return stats;
+    }
+}

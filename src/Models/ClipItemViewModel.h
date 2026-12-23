@@ -1,0 +1,99 @@
+#pragma once
+
+#include "ClipItemViewModel.g.h"
+#include "Models/ClipModels.h"
+
+namespace winrt::DittoFluent::implementation
+{
+    struct ClipItemViewModel : ClipItemViewModelT<ClipItemViewModel>
+    {
+        ClipItemViewModel() = default;
+        ClipItemViewModel(const ::DittoFluent::Core::ClipMeta& meta, int quickIndex, int maxLines, double fontSize);
+
+        int64_t ClipId() const noexcept { return m_clipId; }
+        hstring PreviewText() const noexcept { return m_previewText; }
+        hstring MetaSubtitle() const noexcept { return m_metaSubtitle; }
+        hstring RelativeTime() const noexcept { return m_relativeTime; }
+        hstring FormatGlyph() const noexcept { return m_formatGlyph; }
+        hstring FormatBadge() const noexcept { return m_formatBadge; }
+        hstring ShortcutLabel() const noexcept { return m_shortcutLabel; }
+        hstring QuickPasteAlias() const noexcept { return m_quickPasteAlias; }
+        hstring MatchSnippet() const noexcept { return m_matchSnippet; }
+        hstring DomainBadge() const noexcept { return m_domainBadge; }
+        hstring TooltipSummary() const noexcept { return m_tooltipSummary; }
+
+        bool IsPinned() const noexcept { return m_isPinned; }
+        void IsPinned(bool value);
+
+        bool IsGroup() const noexcept { return m_isGroup; }
+        bool IsImage() const noexcept { return m_isImage; }
+        bool IsCode() const noexcept { return m_isCode; }
+        bool IsLink() const noexcept { return m_isLink; }
+        bool IsFiles() const noexcept { return m_isFiles; }
+        bool IsEphemeral() const noexcept { return m_isEphemeral; }
+
+        int32_t MaxPreviewLines() const noexcept { return m_maxLines; }
+        void MaxPreviewLines(int32_t value);
+
+        double ItemFontSize() const noexcept { return m_fontSize; }
+        void ItemFontSize(double value);
+
+        Microsoft::UI::Xaml::Visibility PinnedVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ShortcutVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ImageVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ColorSwatchVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility AliasVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility MatchSnippetVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility DomainBadgeVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility EphemeralVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility FormatIconVisibility() const noexcept;
+
+        Windows::UI::Color SwatchColor() const noexcept { return m_swatchColor; }
+
+        Microsoft::UI::Xaml::Media::ImageSource ThumbnailSource() const noexcept { return m_thumbnail; }
+        void ThumbnailSource(Microsoft::UI::Xaml::Media::ImageSource const& value);
+
+        event_token PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler);
+        void PropertyChanged(event_token const& token) noexcept;
+
+        static hstring FormatRelativeTime(int64_t epochSeconds);
+        static hstring FormatByteSize(int64_t bytes);
+
+    private:
+        void RaisePropertyChanged(hstring const& name);
+
+        int64_t m_clipId = 0;
+        hstring m_previewText;
+        hstring m_metaSubtitle;
+        hstring m_relativeTime;
+        hstring m_formatGlyph;
+        hstring m_formatBadge;
+        hstring m_shortcutLabel;
+        hstring m_quickPasteAlias;
+        hstring m_matchSnippet;
+        hstring m_domainBadge;
+        hstring m_tooltipSummary;
+
+        bool m_isPinned = false;
+        bool m_isGroup = false;
+        bool m_isImage = false;
+        bool m_isCode = false;
+        bool m_isLink = false;
+        bool m_isFiles = false;
+        bool m_isEphemeral = false;
+        bool m_hasColor = false;
+        int32_t m_maxLines = 2;
+        double m_fontSize = 13.0;
+
+        Windows::UI::Color m_swatchColor{ 255, 0, 120, 212 };
+        Microsoft::UI::Xaml::Media::ImageSource m_thumbnail{ nullptr };
+        event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;
+    };
+}
+
+namespace winrt::DittoFluent::factory_implementation
+{
+    struct ClipItemViewModel : ClipItemViewModelT<ClipItemViewModel, implementation::ClipItemViewModel>
+    {
+    };
+}

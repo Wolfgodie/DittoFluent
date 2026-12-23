@@ -1,0 +1,563 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="DittoFluent.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="DittoFluent Settings">
+
+    <Grid x:Name="SettingsRootGrid" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Fluent Settings TitleBar -->
+        <Grid x:Name="SettingsTitleBar" Grid.Row="0" Padding="16,0,0,0" Background="Transparent">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Border Width="20" Height="20" CornerRadius="5"
+                        Background="{ThemeResource AccentFillColorDefaultBrush}">
+                    <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" FontSize="11"
+                              Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                </Border>
+                <TextBlock Text="DittoFluent Settings"
+                           FontFamily="{StaticResource FluentDisplayFont}"
+                           FontSize="13"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Authentic Windows 11 NavigationView Settings Shell -->
+        <NavigationView x:Name="SettingsNav"
+                        Grid.Row="1"
+                        IsBackButtonVisible="Collapsed"
+                        IsSettingsVisible="False"
+                        PaneDisplayMode="Left"
+                        OpenPaneLength="210"
+                        SelectionChanged="SettingsNav_SelectionChanged">
+            <NavigationView.MenuItems>
+                <NavigationViewItem Content="General" Tag="general" IsSelected="True">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Appearance" Tag="appearance">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE790;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Performance" Tag="performance">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE945;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Privacy" Tag="privacy">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE72E;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Import &amp; Data" Tag="data">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE8B5;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Shortcuts" Tag="shortcuts">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE765;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <ScrollViewer Padding="24,12,24,24" VerticalScrollBarVisibility="Auto">
+                <Grid MaxWidth="720" HorizontalAlignment="Left" Width="620">
+
+                    <!-- SECTION 1: GENERAL -->
+                    <StackPanel x:Name="SectionGeneral" Spacing="8">
+                        <TextBlock Text="General" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <!-- Interactive Hotkey Recorder: Open DittoFluent -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="10">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Global activation hotkey" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock x:Name="OpenHotkeyStatusText" Text="Click Record and press any key combination" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="RecordOpenHotkeyBtn"
+                                            Content="Win + `"
+                                            MinWidth="150"
+                                            CornerRadius="6"
+                                            Click="RecordHotkeyBtn_Click"
+                                            KeyDown="HotkeyRecorder_KeyDown"
+                                            Tag="open"
+                                            ToolTipService.ToolTip="Click then press any modifier + key combo (Esc to cancel)" />
+                                    <Button Style="{StaticResource FluentMiniActionButtonStyle}"
+                                            Click="ClearHotkeyBtn_Click"
+                                            Tag="open"
+                                            ToolTipService.ToolTip="Disable hotkey">
+                                        <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Interactive Hotkey Recorder: Global Plain-Text Paste -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="10">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Global plain-text paste hotkey" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock x:Name="PlainHotkeyStatusText" Text="Paste clipboard as plain unformatted text anywhere in Windows" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="RecordPlainHotkeyBtn"
+                                            Content="Ctrl + Shift + V"
+                                            MinWidth="150"
+                                            CornerRadius="6"
+                                            Click="RecordHotkeyBtn_Click"
+                                            KeyDown="HotkeyRecorder_KeyDown"
+                                            Tag="plain"
+                                            ToolTipService.ToolTip="Click then press any modifier + key combo" />
+                                    <Button Style="{StaticResource FluentMiniActionButtonStyle}"
+                                            Click="ClearHotkeyBtn_Click"
+                                            Tag="plain"
+                                            ToolTipService.ToolTip="Disable plain-text paste hotkey">
+                                        <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Interactive Hotkey Recorder: Sequential Queue Paste -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="10">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Sequential queue paste hotkey (FIFO)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock x:Name="QueueHotkeyStatusText" Text="Paste the next queued clip in order anywhere in Windows" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="RecordQueueHotkeyBtn"
+                                            Content="Ctrl + Alt + V"
+                                            MinWidth="150"
+                                            CornerRadius="6"
+                                            Click="RecordHotkeyBtn_Click"
+                                            KeyDown="HotkeyRecorder_KeyDown"
+                                            Tag="queue"
+                                            ToolTipService.ToolTip="Click then press any modifier + key combo" />
+                                    <Button Style="{StaticResource FluentMiniActionButtonStyle}"
+                                            Click="ClearHotkeyBtn_Click"
+                                            Tag="queue"
+                                            ToolTipService.ToolTip="Disable queue paste hotkey">
+                                        <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Popup position" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Where DittoFluent appears when triggered" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="PositionModeCombo"
+                                          HorizontalAlignment="Right"
+                                          VerticalAlignment="Center"
+                                          Width="170"
+                                          CornerRadius="6"
+                                          SelectionChanged="SettingControl_Changed">
+                                    <ComboBoxItem Content="Near cursor" />
+                                    <ComboBoxItem Content="Last position" />
+                                    <ComboBoxItem Content="Center of screen" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-paste on selection" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Immediately send Ctrl+V into the previous window when picking a clip" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoPasteSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Hide when clicking outside" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Automatically dismiss to the system tray on focus loss" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="HideOnDeactivateSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Start with Windows" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Launch DittoFluent silently in the system tray at sign-in" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="StartupSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 2: APPEARANCE (WINUI 3 / FLUENT DESIGN) -->
+                    <StackPanel x:Name="SectionAppearance" Visibility="Collapsed" Spacing="8">
+                        <TextBlock Text="Appearance" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="App theme" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Match Windows theme or lock to Light / Dark Fluent mode" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="ThemeModeCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBoxItem Content="Use system setting" />
+                                    <ComboBoxItem Content="Light" />
+                                    <ComboBoxItem Content="Dark" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Fluent backdrop material" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Choose translucent Mica Alt, Mica, Desktop Acrylic, or Solid" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="BackdropModeCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBoxItem Content="Mica Alt (Fluent 2)" />
+                                    <ComboBoxItem Content="Mica" />
+                                    <ComboBoxItem Content="Desktop Acrylic" />
+                                    <ComboBoxItem Content="Solid Surface" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Clip text font size" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Adjust Segoe UI Variable Text size inside clip cards" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Slider x:Name="FontSizeSlider" Minimum="11" Maximum="17" StepFrequency="1" Width="120" ValueChanged="SliderSetting_Changed" />
+                                    <TextBlock x:Name="FontSizeValueText" Text="13px" Style="{StaticResource FluentCaptionStyle}" VerticalAlignment="Center" Width="32" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Preview lines per card" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Maximum lines shown before truncating in the list" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="PreviewLinesBox" Minimum="1" Maximum="4" SpinButtonPlacementMode="Compact" Width="110" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Show image thumbnails" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Render WIC hardware-scaled thumbnails with bounded LRU cache" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ShowThumbnailsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Show quick-paste numbers (1–9)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Display Alt+1 through Alt+9 keycap badges on top clips" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ShowQuickNumbersSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 3: PERFORMANCE & HISTORY -->
+                    <StackPanel x:Name="SectionPerformance" Visibility="Collapsed" Spacing="8">
+                        <TextBlock Text="Performance &amp; History" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <!-- Live Resource Monitor Card -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Live resource monitor" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Real-time native C++ memory, database footprint, and search latency" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <Button Content="Refresh" HorizontalAlignment="Right" CornerRadius="6" Click="RefreshStatsButton_Click" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Working Set" Style="{StaticResource FluentCaptionStyle}" />
+                                            <TextBlock x:Name="StatRamText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Database Size" Style="{StaticResource FluentCaptionStyle}" />
+                                            <TextBlock x:Name="StatDbSizeText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Total Clips" Style="{StaticResource FluentCaptionStyle}" />
+                                            <TextBlock x:Name="StatClipsText" Text="0" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="3" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Last Search" Style="{StaticResource FluentCaptionStyle}" />
+                                            <TextBlock x:Name="StatSearchText" Text="-- µs" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Trim RAM Now" CornerRadius="6" Click="TrimMemoryButton_Click"
+                                            ToolTipService.ToolTip="Clear thumbnail cache, shrink SQLite page cache, and trim OS working set" />
+                                    <Button Content="Optimize &amp; Vacuum DB" CornerRadius="6" Click="VacuumDbButton_Click"
+                                            ToolTipService.ToolTip="Compact SQLite storage and rebuild query statistics" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Trim memory when hidden to tray" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Release decoded thumbnails and trim working set automatically on dismiss" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="TrimMemorySwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Store compressed PNG instead of raw CF_DIB" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Cuts screenshot database bloat by up to 85% with lossless quality" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="PngOnlySwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Deduplicate repeated clips" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Move existing matching clip to the top instead of storing duplicates" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DeduplicateSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Maximum stored clips" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Pinned clips are never auto-deleted" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="MaxClipsBox" Minimum="50" Maximum="25000" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-expire unpinned clips (days)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Set to 0 to keep unpinned clips indefinitely" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="ExpireDaysBox" Minimum="0" Maximum="3650" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Largest Clips Storage Cleaner -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Storage breakdown — Largest clips" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Delete oversized screenshots or blobs to reclaim database space immediately" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <Button Content="Refresh List" HorizontalAlignment="Right" CornerRadius="6" Click="RefreshLargestButton_Click" />
+                                </Grid>
+                                <StackPanel x:Name="LargestClipsPanel" Spacing="6" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 4: PRIVACY & FILTERS -->
+                    <StackPanel x:Name="SectionPrivacy" Visibility="Collapsed" Spacing="8">
+                        <TextBlock Text="Privacy &amp; Filters" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Honor password-manager privacy flags" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Automatically ignore sensitive clips marked by 1Password, Bitwarden, KeePass &amp; Windows" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="PrivacyFormatsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-expire OTP codes, API keys &amp; tokens" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Automatically purge 6–8 digit OTPs, JWTs, API keys &amp; secret URLs after timeout" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoExpireSecretsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Secret auto-expiry timeout (seconds)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="How long detected OTPs and tokens stay in history before deletion" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="SecretExpireSecondsBox" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Excluded applications" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Semicolon-separated executable names never recorded by DittoFluent" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <TextBox x:Name="ExcludedAppsBox"
+                                         PlaceholderText="KeePass.exe;1Password.exe;Bitwarden.exe"
+                                         CornerRadius="6"
+                                         TextChanged="ExcludedAppsBox_TextChanged" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 5: IMPORT & DATA -->
+                    <StackPanel x:Name="SectionData" Visibility="Collapsed" Spacing="8">
+                        <TextBlock Text="Import &amp; Data" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Import from classic Ditto (Ditto.db)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Safely reads your classic Ditto.db in read-only mode, imports clips, pins &amp; groups, and compresses redundant raw bitmaps into PNG." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <TextBox x:Name="DittoPathBox"
+                                         Header="Classic Ditto.db path"
+                                         CornerRadius="6"
+                                         PlaceholderText="C:\Users\...\AppData\Roaming\Ditto\Ditto.db" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ImportDittoButton"
+                                            Content="Import from Ditto.db"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            CornerRadius="6"
+                                            Click="ImportDittoButton_Click" />
+                                    <Button Content="Open Data Folder"
+                                            CornerRadius="6"
+                                            Click="OpenDataFolderButton_Click" />
+                                </StackPanel>
+
+                                <InfoBar x:Name="ImportResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Clear unpinned clipboard history" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Deletes all non-pinned clips and vacuums the database" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <Button Content="Clear History"
+                                        HorizontalAlignment="Right"
+                                        CornerRadius="6"
+                                        Click="PurgeHistoryButton_Click" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 6: SHORTCUTS & ABOUT -->
+                    <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed" Spacing="8">
+                        <TextBlock Text="Keyboard Shortcuts &amp; About" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Productivity Shortcuts" Style="{StaticResource FluentSubtitleStyle}" />
+
+                                <Grid RowSpacing="8" ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Enter" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="Paste selected clip into active app" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Shift + Enter" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="Paste as plain unformatted text" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Alt + 1 .. 9" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="Instant quick-paste top 9 clips" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Space" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="Toggle split live preview drawer" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Ctrl + P" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="4" Grid.Column="1" Text="Pin or unpin selected clip" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Ctrl + E" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="5" Grid.Column="1" Text="Edit clip text, title, and quick-paste alias" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Ctrl + F / Esc" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="6" Grid.Column="1" Text="Focus search bar / clear search or hide to tray" Style="{StaticResource FluentCaptionStyle}" />
+
+                                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Delete" FontFamily="{StaticResource FluentMonoFont}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="7" Grid.Column="1" Text="Remove selected clip" Style="{StaticResource FluentCaptionStyle}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="DittoFluent 1.0 · Native C++/WinRT + WinUI 3" Style="{StaticResource FluentSubtitleStyle}" />
+                                <TextBlock Text="Built with Fluent Design System 2 (Mica Alt / Acrylic), SQLite WAL + zero-BLOB metadata indexing, WIC hardware-scaled thumbnails, and 0% idle CPU clipboard monitoring."
+                                           Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </Grid>
+            </ScrollViewer>
+        </NavigationView>
+    </Grid>
+</Window>

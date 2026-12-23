@@ -1,0 +1,43 @@
+# Build outputs & intermediates
+bin/
+obj/
+x64/
+x86/
+ARM64/
+Debug/
+Release/
+Generated Files/
+
+# Visual Studio & MSBuild artifacts
+.vs/
+*.user
+*.suo
+*.sln.docstates
+*.VC.db
+*.VC.opendb
+*.aps
+*.ncb
+*.sdf
+*.opensdf
+*.pdb
+*.ipdb
+*.iobj
+*.ilk
+*.exp
+*.lib
+*.obj
+*.tlog
+*.lastbuildstate
+
+# NuGet packages
+packages/
+project.lock.json
+project.assets.json
+
+# Runtime user data & logs
+*.db
+*.db-wal
+*.db-shm
+settings.ini
+crash.log
+*.log

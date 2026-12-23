@@ -1,0 +1,117 @@
+#pragma once
+
+#include "Models/ClipModels.h"
+#include "Core/Database.h"
+#include "Core/SettingsManager.h"
+#include "Core/ClipboardMonitor.h"
+#include "Core/ImageUtils.h"
+#include "Core/TrayAndHotkey.h"
+
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+namespace DittoFluent::Core
+{
+    class AppController
+    {
+    public:
+        static AppController& Instance();
+
+        bool Initialize();
+        void Shutdown();
+
+        SettingsManager& SettingsMgr() noexcept { return m_settings; }
+        AppSettings& Settings() noexcept { return m_settings.Settings(); }
+        Database& Db() noexcept { return m_db; }
+        ClipboardMonitor& Clipboard() noexcept { return *m_clipboard; }
+        ThumbnailCache& Thumbnails() noexcept { return m_thumbnails; }
+        TrayAndHotkey& Tray() noexcept { return m_tray; }
+
+        // Fast in-memory metadata & sub-millisecond search
+        void ReloadIndex();
+        std::vector<ClipMeta> QueryClips(
+            const std::wstring& searchQuery,
+            FilterMode filter,
+            int64_t activeGroupId,
+            double& outSearchMicros);
+
+        std::optional<ClipMeta> FindMetaById(int64_t clipId) const;
+        std::vector<GroupInfo> GetGroups();
+        std::vector<LargestClipInfo> GetLargestClips(int limit = 25);
+
+        // Bounded, COM-initialized background WIC worker queue (prevents thread spikes & COM errors)
+        void PostBackgroundWork(std::function<void()> task);
+        void ClearPendingBackgroundWork();
+
+        // Operations
+        bool PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV);
+        bool PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV);
+        bool PastePlainTextGlobal();
+        bool CopyPlainTextToClipboard(const std::wstring& text);
+
+        // Sequential Paste Queue (Copy Stack / FIFO)
+        bool IsQueueMode() const noexcept { return m_queueMode; }
+        void SetQueueMode(bool enabled);
+        void EnqueueClip(int64_t clipId);
+        void ClearQueue();
+        int QueueCount() const;
+        std::wstring PeekQueueTitle() const;
+        bool PasteNextFromQueue();
+        bool TogglePin(int64_t clipId);
+        bool DeleteClip(int64_t clipId);
+        bool UpdateClip(int64_t clipId, const std::wstring& title, const std::wstring& fullText, const std::wstring& quickPaste);
+        int64_t CreateGroup(const std::wstring& name, int64_t parentId = -1);
+        bool MoveClipToGroup(int64_t clipId, int64_t groupId);
+
+        // Maintenance & Stats
+        PerfStats GetPerfStats() const;
+        void ReclaimIdleMemory();
+        ImportStats ImportClassicDitto();
+        bool VacuumDatabase();
+        int PurgeNonPinned();
+
+        // UI notifications
+        std::function<void()> onClipsChanged;
+        std::function<void()> onSettingsChanged;
+        std::function<void()> onQueueChanged;
+        std::function<void()> onToggleMainWindow;
+        std::function<void(POINT)> onShowTrayFlyout;
+        std::function<void()> onOpenSettingsWindow;
+        std::function<void()> onRequestQuit;
+
+        void NotifySettingsChanged();
+
+    private:
+        AppController();
+        ~AppController();
+
+        SettingsManager m_settings;
+        Database m_db;
+        std::unique_ptr<ClipboardMonitor> m_clipboard;
+        ThumbnailCache m_thumbnails;
+        TrayAndHotkey m_tray;
+
+        mutable std::mutex m_indexMutex;
+        std::vector<ClipMeta> m_index;
+        double m_lastSearchMicros = 0.0;
+        bool m_initialized = false;
+
+        // Cleanly managed COM worker pool for WIC thumbnails & imports
+        std::mutex m_workerMutex;
+        std::condition_variable m_workerCv;
+        std::deque<std::function<void()>> m_workerQueue;
+        std::vector<std::thread> m_workers;
+        bool m_workerStop = false;
+
+        // Sequential Paste Queue (FIFO)
+        mutable std::mutex m_queueMutex;
+        std::deque<int64_t> m_pasteQueue;
+        bool m_queueMode = false;
+    };
+}

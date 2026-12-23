@@ -1,0 +1,195 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+#include <optional>
+
+namespace DittoFluent::Core
+{
+    enum class ClipKind : uint8_t
+    {
+        Text = 0,
+        Image = 1,
+        Link = 2,
+        Files = 3,
+        Code = 4,
+        Color = 5,
+        RichText = 6,
+        Group = 7
+    };
+
+    enum class FilterMode : uint8_t
+    {
+        All = 0,
+        Pinned = 1,
+        Text = 2,
+        Images = 3,
+        Links = 4,
+        Files = 5,
+        Groups = 6
+    };
+
+    enum class PasteTransform : uint8_t
+    {
+        Default = 0,
+        PlainText = 1,
+        Trimmed = 2,
+        Uppercase = 3,
+        Lowercase = 4,
+        SingleLine = 5
+    };
+
+    enum class BackdropMode : int
+    {
+        MicaAlt = 0,
+        Mica = 1,
+        Acrylic = 2,
+        Solid = 3
+    };
+
+    enum class AppThemeMode : int
+    {
+        System = 0,
+        Light = 1,
+        Dark = 2
+    };
+
+    enum class PopupPositionMode : int
+    {
+        AtCursor = 0,
+        LastPosition = 1,
+        CenterScreen = 2
+    };
+
+    struct ClipMeta
+    {
+        int64_t id = 0;
+        int64_t createdEpoch = 0;
+        int64_t lastPastedEpoch = 0;
+        int64_t expiresAtEpoch = 0;
+        int64_t parentId = -1;
+        bool isGroup = false;
+        bool isPinned = false;
+        bool isEphemeral = false;
+        uint32_t crc = 0;
+        double clipOrder = 0.0;
+        double stickyOrder = 0.0;
+        int64_t totalBytes = 0;
+        int imageWidth = 0;
+        int imageHeight = 0;
+        ClipKind kind = ClipKind::Text;
+
+        std::wstring title;          // Display title / first lines preview
+        std::wstring quickPasteText; // Optional alias
+        std::wstring formatsSummary; // e.g., "Text, HTML" or "PNG"
+        std::wstring sourceApp;      // Process name if captured
+        std::wstring searchLower;    // Pre-lowercased text for sub-ms in-memory search
+        std::wstring matchSnippet;   // Optional FTS5 snippet when deep body matched
+
+        bool hasColor = false;
+        uint8_t colorR = 0, colorG = 0, colorB = 0, colorA = 255;
+    };
+
+    struct LargestClipInfo
+    {
+        int64_t id = 0;
+        std::wstring title;
+        std::wstring formats;
+        int64_t bytes = 0;
+        bool isPinned = false;
+    };
+
+    struct ClipFormatBlob
+    {
+        std::wstring formatName;
+        std::vector<uint8_t> data;
+    };
+
+    struct GroupInfo
+    {
+        int64_t id = -1;
+        int64_t parentId = -1;
+        std::wstring name;
+        int clipCount = 0;
+    };
+
+    struct ImportStats
+    {
+        int clipsImported = 0;
+        int groupsImported = 0;
+        int skippedDuplicates = 0;
+        int64_t bytesSavedByDedup = 0;
+        std::wstring errorMessage;
+    };
+
+    struct PerfStats
+    {
+        double workingSetMB = 0.0;
+        double privateBytesMB = 0.0;
+        double databaseSizeMB = 0.0;
+        int totalClips = 0;
+        int pinnedClips = 0;
+        int cachedThumbnails = 0;
+        double lastSearchMicros = 0.0;
+        bool capturePaused = false;
+    };
+
+    struct AppSettings
+    {
+        // General
+        bool launchAtStartup = false;
+        bool startMinimized = false;
+        bool autoPasteOnSelect = true;
+        bool hideOnDeactivate = true;
+        bool keepOpenPinned = false;
+        bool capturePaused = false;
+        PopupPositionMode positionMode = PopupPositionMode::AtCursor;
+
+        // Global Hotkey (default Ctrl + ` / VK_OEM_3 = 0xC0; migrates from DittoHotKey)
+        uint32_t hotkeyModifiers = 0x0002; // MOD_CONTROL
+        uint32_t hotkeyVk = 0xC0;          // `~ key
+
+        // Global Plain-Text Paste Hotkey (default Ctrl + Shift + V; migrates from TextOnlyPaste)
+        uint32_t plainPasteModifiers = 0x0002 | 0x0004; // MOD_CONTROL | MOD_SHIFT
+        uint32_t plainPasteVk = 'V';                    // 0 = disabled
+
+        // Global Sequential Queue Paste Hotkey (default Ctrl + Alt + V)
+        uint32_t queuePasteModifiers = 0x0002 | 0x0001; // MOD_CONTROL | MOD_ALT
+        uint32_t queuePasteVk = 'V';                    // 0 = disabled
+
+        // Appearance (Fluent / WinUI 3)
+        AppThemeMode themeMode = AppThemeMode::System;
+        BackdropMode backdropMode = BackdropMode::MicaAlt;
+        bool compactDensity = true;
+        bool showThumbnails = true;
+        bool showQuickNumbers = true;
+        bool showPreviewPane = false;
+        int previewMaxLines = 2;
+        int fontSize = 13;
+
+        // Window geometry
+        int windowWidth = 440;
+        int windowHeight = 620;
+        int windowX = -1;
+        int windowY = -1;
+
+        // Performance & History
+        int maxClips = 1000;
+        int expireDays = 90;
+        int maxClipSizeMB = 12;
+        bool storePngOnlyForImages = true;
+        bool deduplicateClips = true;
+        bool trimMemoryOnHide = true;
+
+        // Privacy
+        bool honorPrivacyFormats = true;
+        bool autoExpireSecrets = true;
+        int secretExpireSeconds = 120;
+        std::wstring excludedApps = L"KeePass.exe;KeePassXC.exe;1Password.exe;Bitwarden.exe;LastPass.exe";
+
+        // Data
+        bool hasOfferedDittoImport = false;
+        std::wstring dittoSourceDbPath;
+    };
+}

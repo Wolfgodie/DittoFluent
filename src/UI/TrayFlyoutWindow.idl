@@ -1,0 +1,8 @@
+namespace DittoFluent
+{
+    [default_interface]
+    runtimeclass TrayFlyoutWindow : Microsoft.UI.Xaml.Window
+    {
+        TrayFlyoutWindow();
+    }
+}

@@ -1,0 +1,307 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="Globals">
+    <NuGetPackagesRoot Condition="'$(NuGetPackagesRoot)' == ''">$(UserProfile)\.nuget\packages</NuGetPackagesRoot>
+    <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
+    <MinimalCoreWin>true</MinimalCoreWin>
+    <ProjectGuid>{D1770F10-4E3B-4A92-9B21-7C1D0E4F9A11}</ProjectGuid>
+    <ProjectName>DittoFluent</ProjectName>
+    <RootNamespace>DittoFluent</RootNamespace>
+    <DefaultLanguage>en-US</DefaultLanguage>
+    <MinimumVisualStudioVersion>16.0</MinimumVisualStudioVersion>
+    <AppContainerApplication>false</AppContainerApplication>
+    <AppxPackage>false</AppxPackage>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <TargetPlatformVersion>10.0.26100.0</TargetPlatformVersion>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <EnablePriGenTooling>false</EnablePriGenTooling>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <AppxGeneratePriEnabled>false</AppxGeneratePriEnabled>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+
+  <Import Project="$(NuGetPackagesRoot)\microsoft.windows.sdk.buildtools\10.0.22621.756\build\Microsoft.Windows.SDK.BuildTools.props" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windows.sdk.buildtools\10.0.22621.756\build\Microsoft.Windows.SDK.BuildTools.props')" />
+  <Import Project="$(NuGetPackagesRoot)\microsoft.windows.cppwinrt\2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windows.cppwinrt\2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.props')" />
+  <Import Project="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\build\native\Microsoft.WindowsAppSDK.props" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\build\native\Microsoft.WindowsAppSDK.props')" />
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <DesktopCompatible>true</DesktopCompatible>
+  </PropertyGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)bin\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)obj\$(Platform)\$(Configuration)\</IntDir>
+    <GenerateManifest>true</GenerateManifest>
+    <EmbedManifest>true</EmbedManifest>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)src;$(ProjectDir)third_party\sqlite3;$(GeneratedFilesDir);$(GeneratedFilesDir)src;$(GeneratedFilesDir)src\UI;$(GeneratedFilesDir)src\Models;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32_LEAN_AND_MEAN;NOMINMAX;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+    </ClCompile>
+    <Midl>
+      <AdditionalIncludeDirectories>$(ProjectDir)src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </Midl>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>dwmapi.lib;windowscodecs.lib;shlwapi.lib;psapi.lib;shell32.lib;comdlg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Manifest>
+      <AdditionalManifestFiles>app.manifest %(AdditionalManifestFiles)</AdditionalManifestFiles>
+    </Manifest>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <!-- Packages tracked via packages.config + native NuGet imports -->
+
+  <!-- XAML & App Definition -->
+  <ItemGroup>
+    <ApplicationDefinition Include="src\App.xaml">
+      <SubType>Designer</SubType>
+    </ApplicationDefinition>
+    <Page Include="src\UI\MainWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="src\UI\SettingsWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="src\UI\TrayFlyoutWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+  </ItemGroup>
+
+  <!-- MIDL Runtime Classes -->
+  <ItemGroup>
+    <Midl Include="src\App.idl" />
+    <Midl Include="src\Models\ClipItemViewModel.idl" />
+    <Midl Include="src\UI\MainWindow.idl">
+      <DependentUpon>src\UI\MainWindow.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="src\UI\SettingsWindow.idl">
+      <DependentUpon>src\UI\SettingsWindow.xaml</DependentUpon>
+    </Midl>
+    <Midl Include="src\UI\TrayFlyoutWindow.idl">
+      <DependentUpon>src\UI\TrayFlyoutWindow.xaml</DependentUpon>
+    </Midl>
+  </ItemGroup>
+
+  <!-- Headers -->
+  <ItemGroup>
+    <ClInclude Include="src\pch.h" />
+    <ClInclude Include="src\resource.h" />
+    <ClInclude Include="src\App.xaml.h">
+      <DependentUpon>src\App.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="src\Models\ClipModels.h" />
+    <ClInclude Include="src\Models\ClipItemViewModel.h" />
+    <ClInclude Include="src\Core\SettingsManager.h" />
+    <ClInclude Include="src\Core\ImageUtils.h" />
+    <ClInclude Include="src\Core\OcrAndSyntax.h" />
+    <ClInclude Include="src\Core\Database.h" />
+    <ClInclude Include="src\Core\ClipboardMonitor.h" />
+    <ClInclude Include="src\Core\TrayAndHotkey.h" />
+    <ClInclude Include="src\Core\AppController.h" />
+    <ClInclude Include="src\UI\MainWindow.xaml.h">
+      <DependentUpon>src\UI\MainWindow.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="src\UI\SettingsWindow.xaml.h">
+      <DependentUpon>src\UI\SettingsWindow.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="src\UI\TrayFlyoutWindow.xaml.h">
+      <DependentUpon>src\UI\TrayFlyoutWindow.xaml</DependentUpon>
+    </ClInclude>
+    <ClInclude Include="third_party\sqlite3\sqlite3.h" />
+  </ItemGroup>
+
+  <!-- Sources -->
+  <ItemGroup>
+    <ClCompile Include="src\pch.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
+    <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.g.cpp" />
+    <ClCompile Include="$(GeneratedFilesDir)XamlTypeInfo.Impl.g.cpp" />
+    <ClCompile Include="src\XamlGenerated.cpp" />
+    <ClCompile Include="src\App.xaml.cpp">
+      <DependentUpon>src\App.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="src\Models\ClipItemViewModel.cpp" />
+    <ClCompile Include="src\Core\SettingsManager.cpp" />
+    <ClCompile Include="src\Core\ImageUtils.cpp" />
+    <ClCompile Include="src\Core\OcrAndSyntax.cpp" />
+    <ClCompile Include="src\Core\Database.cpp" />
+    <ClCompile Include="src\Core\ClipboardMonitor.cpp" />
+    <ClCompile Include="src\Core\TrayAndHotkey.cpp" />
+    <ClCompile Include="src\Core\AppController.cpp" />
+    <ClCompile Include="src\UI\MainWindow.xaml.cpp">
+      <DependentUpon>src\UI\MainWindow.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="src\UI\SettingsWindow.xaml.cpp">
+      <DependentUpon>src\UI\SettingsWindow.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="src\UI\TrayFlyoutWindow.xaml.cpp">
+      <DependentUpon>src\UI\TrayFlyoutWindow.xaml</DependentUpon>
+    </ClCompile>
+    <ClCompile Include="third_party\sqlite3\sqlite3.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAs>CompileAsC</CompileAs>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <SDLCheck>false</SDLCheck>
+      <PreprocessorDefinitions>SQLITE_ENABLE_FTS5;SQLITE_ENABLE_JSON1;SQLITE_THREADSAFE=1;SQLITE_OMIT_DEPRECATED;SQLITE_DEFAULT_MEMSTATUS=0;SQLITE_TEMP_STORE=2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ResourceCompile Include="DittoFluent.rc" />
+    <None Include="app.manifest" />
+    <Content Include="Assets\app.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="$(NuGetPackagesRoot)\microsoft.web.webview2\1.0.2903.40\build\native\Microsoft.Web.WebView2.targets" Condition="Exists('$(NuGetPackagesRoot)\microsoft.web.webview2\1.0.2903.40\build\native\Microsoft.Web.WebView2.targets')" />
+    <Import Project="$(NuGetPackagesRoot)\microsoft.windows.sdk.buildtools\10.0.22621.756\build\Microsoft.Windows.SDK.BuildTools.targets" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windows.sdk.buildtools\10.0.22621.756\build\Microsoft.Windows.SDK.BuildTools.targets')" />
+    <Import Project="$(NuGetPackagesRoot)\microsoft.windows.cppwinrt\2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windows.cppwinrt\2.0.250303.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
+    <Import Project="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\build\native\Microsoft.WindowsAppSDK.targets" Condition="Exists('$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\build\native\Microsoft.WindowsAppSDK.targets')" />
+  </ImportGroup>
+
+  <!-- Native C++/WinRT WinUI 3 XAML Markup Compiler wiring for unpackaged Desktop builds -->
+  <PropertyGroup>
+    <ManagedAssembly>false</ManagedAssembly>
+    <XamlLanguage>CppWinRT</XamlLanguage>
+    <DefaultLanguageSourceExtension>.cpp</DefaultLanguageSourceExtension>
+    <OutputType>WinExe</OutputType>
+    <XamlGeneratedOutputPath>$(GeneratedFilesDir)</XamlGeneratedOutputPath>
+    <MarkupCompilePass1DependsOn>$(MarkupCompilePass1DependsOn);_PopulateXamlReferencePathsPass1</MarkupCompilePass1DependsOn>
+    <MarkupCompilePass2DependsOn>$(MarkupCompilePass2DependsOn);_PopulateXamlReferencePathsPass2</MarkupCompilePass2DependsOn>
+    <BuildGenerateSourcesTargets>
+      $(BuildGenerateSourcesTargets);
+      MarkupCompilePass1;
+      MarkupCompilePass2;
+    </BuildGenerateSourcesTargets>
+  </PropertyGroup>
+
+  <Target Name="_PopulateXamlReferencePathsPass1">
+    <ItemGroup>
+      <ReferencePath Include="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\lib\uap10.0\*.winmd" />
+      <ReferencePath Include="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\lib\uap10.0.18362\*.winmd" />
+      <ReferencePath Include="$(NuGetPackagesRoot)\microsoft.web.webview2\1.0.2903.40\lib\*.winmd" />
+      <ReferencePath Include="$(WindowsSdkPath)UnionMetadata\$(TargetPlatformVersion)\Windows.winmd" Condition="Exists('$(WindowsSdkPath)UnionMetadata\$(TargetPlatformVersion)\Windows.winmd')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_PopulateXamlReferencePathsPass2">
+    <ItemGroup>
+      <WinMDReferenceToCompile Include="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\lib\uap10.0\*.winmd" />
+      <WinMDReferenceToCompile Include="$(NuGetPackagesRoot)\microsoft.windowsappsdk\1.7.260224002\lib\uap10.0.18362\*.winmd" />
+      <WinMDReferenceToCompile Include="$(NuGetPackagesRoot)\microsoft.web.webview2\1.0.2903.40\lib\*.winmd" />
+      <WinMDReferenceToCompile Include="$(WindowsSdkPath)UnionMetadata\$(TargetPlatformVersion)\Windows.winmd" Condition="Exists('$(WindowsSdkPath)UnionMetadata\$(TargetPlatformVersion)\Windows.winmd')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_CopyGeneratedXbfToOutput" AfterTargets="Link" DependsOnTargets="ExtractMicrosoftWindowsAppSDKMsixFiles">
+    <ItemGroup>
+      <_XbfFiles Include="$(GeneratedFilesDir)**\*.xbf" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.dll" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.mui" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.pri" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.xbf" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.png" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.winmd" />
+      <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\workloads*.json" />
+      <_AppAssets Include="$(ProjectDir)Assets\**\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_XbfFiles)" DestinationFiles="@(_XbfFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_MsixPayload)" DestinationFiles="@(_MsixPayload->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_AppAssets)" DestinationFiles="@(_AppAssets->'$(OutDir)Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+
+    <!-- Generate merged resources.pri cleanly from a conflict-free staging folder -->
+    <PropertyGroup>
+      <_MakePriExe>$(WindowsSdkPath)bin\$(TargetPlatformVersion)\x64\makepri.exe</_MakePriExe>
+      <_PriConfig>$(IntermediateOutputPath)priconfig.xml</_PriConfig>
+      <_PriStage>$(IntermediateOutputPath)PriStage\</_PriStage>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PriOnlyFiles Include="$(IntermediateOutputPath)MsixContent\**\*.pri" />
+    </ItemGroup>
+    <RemoveDir Directories="$(_PriStage)" Condition="Exists('$(_PriStage)')" />
+    <MakeDir Directories="$(_PriStage)" />
+    <Copy SourceFiles="@(_XbfFiles)" DestinationFiles="@(_XbfFiles->'$(_PriStage)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(_AppAssets)" DestinationFiles="@(_AppAssets->'$(_PriStage)Assets\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(_PriOnlyFiles)" DestinationFiles="@(_PriOnlyFiles->'$(_PriStage)%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Exec Command='"$(_MakePriExe)" createconfig /cf "$(_PriConfig)" /dq en-US /pv 10.0.0 /o' Condition="Exists('$(_MakePriExe)')" />
+    <!-- Strip language split packaging so ONE clean resources.pri is generated without 70+ language .pri files -->
+    <Exec Command='powershell -NoProfile -Command "$c = Get-Content -Raw \"$(_PriConfig)\"; $c = [regex]::Replace($c, \"(?s)&lt;packaging&gt;.*?&lt;/packaging&gt;\", \"\"); Set-Content -Path \"$(_PriConfig)\" -Value $c -Encoding UTF8"' Condition="Exists('$(_PriConfig)')" />
+    <Exec Command='"$(_MakePriExe)" new /pr "$(_PriStage)." /cf "$(_PriConfig)" /of "$(OutDir)resources.pri" /o' Condition="Exists('$(_MakePriExe)')" />
+  </Target>
+
+  <Target Name="AddProcessedXamlFilesToCopyLocal" />
+  <Target Name="GetMrtPackagingOutputs" />
+</Project>

@@ -1,0 +1,36 @@
+#pragma once
+
+#include "Models/ClipModels.h"
+#include <string>
+#include <vector>
+
+namespace DittoFluent::Core
+{
+    class SettingsManager
+    {
+    public:
+        SettingsManager();
+
+        void Load();
+        void Save() const;
+
+        AppSettings& Settings() noexcept { return m_settings; }
+        const AppSettings& Settings() const noexcept { return m_settings; }
+
+        std::wstring DataDirectory() const;
+        std::wstring DatabasePath() const;
+        std::wstring SettingsPath() const;
+        std::wstring DetectClassicDittoDbPath() const;
+
+        bool ApplyStartupRegistration(bool enable) const;
+        bool ImportClassicDittoSettings();
+        bool IsProcessExcluded(const std::wstring& exeName) const;
+
+        static std::wstring FormatHotkeyDisplay(uint32_t mods, uint32_t vk);
+        static void DecodeDittoHotkeyWord(uint32_t dittoWord, uint32_t& outMods, uint32_t& outVk);
+
+    private:
+        AppSettings m_settings;
+        std::wstring m_dataDir;
+    };
+}
