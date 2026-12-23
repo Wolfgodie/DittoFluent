@@ -420,11 +420,22 @@ namespace DittoFluent::Core
         return m_db.GetLargestClips(limit);
     }
 
+    HWND AppController::ResolvePasteTargetWindow() const
+    {
+        HWND fg = GetForegroundWindow();
+        if (TrayAndHotkey::IsRealExternalTargetWindow(fg))
+            return fg;
+        HWND last = m_tray.LastExternalForeground();
+        if (TrayAndHotkey::IsRealExternalTargetWindow(last))
+            return last;
+        return nullptr;
+    }
+
     bool AppController::PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV)
     {
         if (!m_clipboard) return false;
         bool elevated = false;
-        bool ok = m_clipboard->PasteClip(clipId, transform, m_tray.LastExternalForeground(), sendCtrlV, &elevated);
+        bool ok = m_clipboard->PasteClip(clipId, transform, ResolvePasteTargetWindow(), sendCtrlV, &elevated);
         if (elevated && onPasteElevatedHint) onPasteElevatedHint();
         return ok;
     }
@@ -441,7 +452,7 @@ namespace DittoFluent::Core
             joined += txt;
         }
         bool elevated = false;
-        bool ok = m_clipboard->PastePlainTextString(joined, m_tray.LastExternalForeground(), sendCtrlV, &elevated);
+        bool ok = m_clipboard->PastePlainTextString(joined, ResolvePasteTargetWindow(), sendCtrlV, &elevated);
         if (elevated && onPasteElevatedHint) onPasteElevatedHint();
         return ok;
     }
@@ -449,7 +460,7 @@ namespace DittoFluent::Core
     bool AppController::PastePlainTextGlobal()
     {
         if (!m_clipboard) return false;
-        return m_clipboard->PasteCurrentClipboardAsPlainText(GetForegroundWindow());
+        return m_clipboard->PasteCurrentClipboardAsPlainText(ResolvePasteTargetWindow());
     }
 
     bool AppController::CopyPlainTextToClipboard(const std::wstring& text)
@@ -511,8 +522,7 @@ namespace DittoFluent::Core
         }
         if (onQueueChanged) onQueueChanged();
         if (!m_clipboard) return false;
-        HWND fg = GetForegroundWindow();
-        HWND target = TrayAndHotkey::IsRealExternalTargetWindow(fg) ? fg : m_tray.LastExternalForeground();
+        HWND target = ResolvePasteTargetWindow();
         bool elevated = false;
         bool ok = m_clipboard->PasteClip(nextId, PasteTransform::Default, target, true, &elevated);
         if (elevated && onPasteElevatedHint) onPasteElevatedHint();

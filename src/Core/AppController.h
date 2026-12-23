@@ -58,6 +58,7 @@ namespace DittoFluent::Core
         void ClearPendingBackgroundWork();
 
         // Operations
+        HWND ResolvePasteTargetWindow() const;
         bool PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV);
         bool PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV);
         bool PastePlainTextGlobal();

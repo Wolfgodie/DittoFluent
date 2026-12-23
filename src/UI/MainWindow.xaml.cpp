@@ -257,6 +257,18 @@ namespace winrt::DittoFluent::implementation
                 return MA_NOACTIVATE;
             return MA_ACTIVATE;
         }
+        if (msg == WM_EXITSIZEMOVE && self && hwnd == self->m_hwnd)
+        {
+            LRESULT res = DefSubclassProc(hwnd, msg, wParam, lParam);
+            // If dragging/resizing a pinned window activated DittoFluent, immediately return focus to the user's app!
+            if (GetForegroundWindow() == self->m_hwnd)
+            {
+                HWND target = ::DittoFluent::Core::AppController::Instance().ResolvePasteTargetWindow();
+                if (target && IsWindow(target))
+                    SetForegroundWindow(target);
+            }
+            return res;
+        }
         if (msg == WM_APP_DISMISS_OUTSIDE && self && hwnd == self->m_hwnd)
         {
             auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
@@ -295,18 +307,30 @@ namespace winrt::DittoFluent::implementation
         return CallNextHookEx(nullptr, nCode, wParam, lParam);
     }
 
+    void MainWindow::EnsureNonActivatingTopmost()
+    {
+        if (!m_hwnd) return;
+        LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+        LONG_PTR desired = ex | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+        if (desired != ex)
+            SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, desired);
+        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        InstallNoActivateHooks();
+    }
+
     void MainWindow::InstallNoActivateHooks()
     {
         if (!m_hwnd) return;
         g_activeMainWindow = this;
         SetWindowSubclass(m_hwnd, &MainWindow::NoActivateSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
 
-        HWND child = FindWindowExW(m_hwnd, nullptr, L"Microsoft.UI.Content.DesktopChildSiteBridge", nullptr);
-        if (child && child != m_bridgeHwnd)
-        {
-            m_bridgeHwnd = child;
-            SetWindowSubclass(m_bridgeHwnd, &MainWindow::NoActivateSubclassProc, 2, reinterpret_cast<DWORD_PTR>(this));
-        }
+        // Subclass ALL WinUI child/bridge windows (DesktopChildSiteBridge, InputSite, etc.) so clicks NEVER activate DittoFluent
+        EnumChildWindows(m_hwnd, [](HWND child, LPARAM lp) -> BOOL {
+            auto* self = reinterpret_cast<MainWindow*>(lp);
+            if (child && self)
+                SetWindowSubclass(child, &MainWindow::NoActivateSubclassProc, 2, reinterpret_cast<DWORD_PTR>(self));
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(this));
     }
 
     void MainWindow::InstallOutsideClickHook()
@@ -360,51 +384,57 @@ namespace winrt::DittoFluent::implementation
         else if (s.themeMode == ::DittoFluent::Core::AppThemeMode::Dark) theme = ElementTheme::Dark;
         RootGrid().RequestedTheme(theme);
 
-        switch (s.backdropMode)
+        int desiredBackdrop = static_cast<int>(s.backdropMode);
+        if (desiredBackdrop != m_appliedBackdropMode)
         {
-        case ::DittoFluent::Core::BackdropMode::MicaAlt:
-        {
-            MicaBackdrop backdrop;
-            backdrop.Kind(Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
-            SystemBackdrop(backdrop);
-            RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
-            break;
-        }
-        case ::DittoFluent::Core::BackdropMode::Mica:
-        {
-            MicaBackdrop backdrop;
-            backdrop.Kind(Microsoft::UI::Composition::SystemBackdrops::MicaKind::Base);
-            SystemBackdrop(backdrop);
-            RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
-            break;
-        }
-        case ::DittoFluent::Core::BackdropMode::Acrylic:
-        {
-            DesktopAcrylicBackdrop backdrop;
-            SystemBackdrop(backdrop);
-            RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
-            break;
-        }
-        case ::DittoFluent::Core::BackdropMode::Solid:
-        default:
-            SystemBackdrop(nullptr);
-            try
+            m_appliedBackdropMode = desiredBackdrop;
+            switch (s.backdropMode)
             {
-                auto res = Application::Current().Resources();
-                if (res.HasKey(box_value(L"SolidBackgroundFillColorBaseBrush")))
-                    RootGrid().Background(res.Lookup(box_value(L"SolidBackgroundFillColorBaseBrush")).as<Brush>());
-                else
-                    RootGrid().ClearValue(Panel::BackgroundProperty());
+            case ::DittoFluent::Core::BackdropMode::MicaAlt:
+            {
+                MicaBackdrop backdrop;
+                backdrop.Kind(Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
+                SystemBackdrop(backdrop);
+                RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
+                break;
             }
-            catch (...) { RootGrid().ClearValue(Panel::BackgroundProperty()); }
-            break;
+            case ::DittoFluent::Core::BackdropMode::Mica:
+            {
+                MicaBackdrop backdrop;
+                backdrop.Kind(Microsoft::UI::Composition::SystemBackdrops::MicaKind::Base);
+                SystemBackdrop(backdrop);
+                RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
+                break;
+            }
+            case ::DittoFluent::Core::BackdropMode::Acrylic:
+            {
+                DesktopAcrylicBackdrop backdrop;
+                SystemBackdrop(backdrop);
+                RootGrid().Background(SolidColorBrush(Microsoft::UI::Colors::Transparent()));
+                break;
+            }
+            case ::DittoFluent::Core::BackdropMode::Solid:
+            default:
+                SystemBackdrop(nullptr);
+                try
+                {
+                    auto res = Application::Current().Resources();
+                    if (res.HasKey(box_value(L"SolidBackgroundFillColorBaseBrush")))
+                        RootGrid().Background(res.Lookup(box_value(L"SolidBackgroundFillColorBaseBrush")).as<Brush>());
+                    else
+                        RootGrid().ClearValue(Panel::BackgroundProperty());
+                }
+                catch (...) { RootGrid().ClearValue(Panel::BackgroundProperty()); }
+                break;
+            }
         }
 
-        // Keep popup topmost while open just like Windows Clipboard (Win+V)
-        if (auto presenter = AppWindow().Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>())
-            presenter.IsAlwaysOnTop(true);
+        // Keep popup non-activating & topmost via Win32 SetWindowPos (avoid OverlappedPresenter mutating WS_EX_NOACTIVATE!)
+        EnsureNonActivatingTopmost();
 
         PinWindowToggleButton().IsChecked(s.keepOpenPinned);
+        if (s.keepOpenPinned) RemoveOutsideClickHook();
+        else if (IsWindowVisibleNow()) InstallOutsideClickHook();
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
         PausedPill().Visibility(s.capturePaused ? Visibility::Visible : Visibility::Collapsed);
         PauseCaptureIcon().Glyph(s.capturePaused ? L"\uE768" : L"\uE769");
@@ -495,12 +525,15 @@ namespace winrt::DittoFluent::implementation
 
         if (m_hwnd)
         {
-            // Ensure bridge child is subclassed too, then show WITHOUT stealing focus from the user's active app!
-            InstallNoActivateHooks();
+            // Ensure WS_EX_NOACTIVATE + WS_EX_TOPMOST + all bridge children subclassed, then show WITHOUT stealing focus!
+            EnsureNonActivatingTopmost();
             SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             ShowWindow(m_hwnd, SW_SHOWNOACTIVATE);
         }
-        InstallOutsideClickHook();
+        if (::DittoFluent::Core::AppController::Instance().Settings().keepOpenPinned)
+            RemoveOutsideClickHook();
+        else
+            InstallOutsideClickHook();
     }
 
     void MainWindow::HidePopupWindow()
@@ -1126,8 +1159,25 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::PinWindowToggleButton_Click(IInspectable const&, RoutedEventArgs const&)
     {
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        ctrl.Settings().keepOpenPinned = PinWindowToggleButton().IsChecked().GetBoolean();
-        ctrl.NotifySettingsChanged();
+        bool pinned = PinWindowToggleButton().IsChecked().GetBoolean();
+        ctrl.Settings().keepOpenPinned = pinned;
+        ctrl.SettingsMgr().Save();
+
+        EnsureNonActivatingTopmost();
+        if (pinned)
+        {
+            RemoveOutsideClickHook();
+            if (m_hwnd && GetForegroundWindow() == m_hwnd)
+            {
+                HWND target = ctrl.ResolvePasteTargetWindow();
+                if (target && IsWindow(target))
+                    SetForegroundWindow(target);
+            }
+        }
+        else if (IsWindowVisibleNow())
+        {
+            InstallOutsideClickHook();
+        }
     }
 
     void MainWindow::PauseCaptureToggleButton_Click(IInspectable const&, RoutedEventArgs const&)

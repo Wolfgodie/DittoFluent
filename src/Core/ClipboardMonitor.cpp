@@ -451,40 +451,49 @@ namespace DittoFluent::Core
         if (sendCtrlV)
         {
             HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
-            if (effectiveTarget && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
+            if (!effectiveTarget || !IsWindow(effectiveTarget)) return true;
+
+            DWORD targetPid = 0;
+            GetWindowThreadProcessId(effectiveTarget, &targetPid);
+            if (targetPid == GetCurrentProcessId()) return true;
+
+            if (!TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
             {
                 if (outTargetElevated) *outTargetElevated = true;
                 return true;
             }
 
-            // If target window is NOT already foreground (e.g. user focused SearchBox), restore foreground SYNCHRONOUSLY while we still have focus rights!
-            if (effectiveTarget && IsWindow(effectiveTarget) && GetForegroundWindow() != effectiveTarget)
-            {
+            auto forceFocusTarget = [](HWND target) {
+                if (!target || !IsWindow(target) || GetForegroundWindow() == target) return;
+                AllowSetForegroundWindow(ASFW_ANY);
                 DWORD curThread = GetCurrentThreadId();
                 DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                DWORD targetThread = GetWindowThreadProcessId(effectiveTarget, nullptr);
+                DWORD targetThread = GetWindowThreadProcessId(target, nullptr);
                 if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
                 if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
 
-                if (IsIconic(effectiveTarget)) ShowWindow(effectiveTarget, SW_RESTORE);
-                BringWindowToTop(effectiveTarget);
-                SetForegroundWindow(effectiveTarget);
+                if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+                BringWindowToTop(target);
+                SetForegroundWindow(target);
 
                 if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
                 if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
-            }
+            };
 
-            // Inject Ctrl+V after waiting briefly for target focus & modifier release
-            std::thread([effectiveTarget]() {
+            // If target window is NOT already foreground (e.g. user focused SearchBox or dragged pinned window), restore focus synchronously!
+            forceFocusTarget(effectiveTarget);
+
+            // Inject Ctrl+V after waiting briefly for WinUI pointer-up & modifier release; re-verify focus on worker thread too!
+            std::thread([effectiveTarget, forceFocusTarget]() {
+                Sleep(35);
                 if (effectiveTarget && IsWindow(effectiveTarget))
                 {
                     for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
                     {
-                        SetForegroundWindow(effectiveTarget);
-                        Sleep(12);
+                        forceFocusTarget(effectiveTarget);
+                        Sleep(15);
                     }
                 }
-                Sleep(30);
                 ClipboardMonitor::SendCtrlVInput();
             }).detach();
         }
@@ -561,32 +570,44 @@ namespace DittoFluent::Core
         if (sendCtrlV)
         {
             HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
-            if (effectiveTarget && !TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
+            if (!effectiveTarget || !IsWindow(effectiveTarget)) return true;
+
+            DWORD targetPid = 0;
+            GetWindowThreadProcessId(effectiveTarget, &targetPid);
+            if (targetPid == GetCurrentProcessId()) return true;
+
+            if (!TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
             {
                 if (outTargetElevated) *outTargetElevated = true;
                 return true;
             }
-            if (effectiveTarget && IsWindow(effectiveTarget) && GetForegroundWindow() != effectiveTarget)
-            {
+
+            auto forceFocusTarget = [](HWND target) {
+                if (!target || !IsWindow(target) || GetForegroundWindow() == target) return;
+                AllowSetForegroundWindow(ASFW_ANY);
                 DWORD curThread = GetCurrentThreadId();
                 DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                DWORD targetThread = GetWindowThreadProcessId(effectiveTarget, nullptr);
+                DWORD targetThread = GetWindowThreadProcessId(target, nullptr);
                 if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
                 if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
-                SetForegroundWindow(effectiveTarget);
+                if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+                BringWindowToTop(target);
+                SetForegroundWindow(target);
                 if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
                 if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
-            }
-            std::thread([effectiveTarget]() {
+            };
+
+            forceFocusTarget(effectiveTarget);
+            std::thread([effectiveTarget, forceFocusTarget]() {
+                Sleep(35);
                 if (effectiveTarget && IsWindow(effectiveTarget))
                 {
                     for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
                     {
-                        SetForegroundWindow(effectiveTarget);
-                        Sleep(12);
+                        forceFocusTarget(effectiveTarget);
+                        Sleep(15);
                     }
                 }
-                Sleep(30);
                 ClipboardMonitor::SendCtrlVInput();
             }).detach();
         }

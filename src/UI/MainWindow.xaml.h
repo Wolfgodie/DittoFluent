@@ -95,6 +95,7 @@ namespace winrt::DittoFluent::implementation
 
     private:
         void ConfigureWindowChrome();
+        void EnsureNonActivatingTopmost();
         void InstallNoActivateHooks();
         void InstallOutsideClickHook();
         void RemoveOutsideClickHook();
@@ -149,6 +150,7 @@ namespace winrt::DittoFluent::implementation
         HWND m_hwnd = nullptr;
         HWND m_bridgeHwnd = nullptr;
         HHOOK m_outsideClickHook = nullptr;
+        int m_appliedBackdropMode = -1;
         int64_t m_middlePressedClipId = -1;
         int64_t m_leftPressedClipId = -1;
         int64_t m_lastClickedClipId = -1;

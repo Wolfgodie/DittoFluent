@@ -2,6 +2,15 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.2.4] — 2026-12-23
+
+### Fixed
+- **Pasting While Pinned (Always on Top):**
+  - Added `AppController::ResolvePasteTargetWindow()` so double-click, middle-click, multi-paste, plain-text paste, and Sequential Paste (`Ctrl+Alt+V`) **always target your live foreground external window** first (falling back to the tracked external window only when DittoFluent itself is focused), instead of pasting into a stale window handle while pinned.
+  - Replaced `OverlappedPresenter::IsAlwaysOnTop()` re-calls with Win32 `EnsureNonActivatingTopmost()` (`WS_EX_NOACTIVATE | WS_EX_TOPMOST` + `EnumChildWindows` subclassing on all WinUI bridge children) so pinning or changing settings never strips `WS_EX_NOACTIVATE` or steals focus from your target app.
+  - Made toggling the **Pin (Always on Top)** button instant and flicker-free (no backdrop teardown or clip list reload), unhooks the outside-click dismiss hook while pinned, and returns focus cleanly to your active app after dragging/resizing a pinned window (`WM_EXITSIZEMOVE`) or clicking SearchBox.
+  - Guarded `ClipboardMonitor::PasteClip` / `PastePlainTextString` against pasting into DittoFluent's own process and re-verified target foreground focus after WinUI pointer-up before injecting `Ctrl+V`.
+
 ## [1.2.3] — 2026-12-23
 
 ### Fixed
