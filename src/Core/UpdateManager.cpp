@@ -482,27 +482,53 @@ namespace DittoFluent::Core
         info.releasePageUrl = Utf8ToWide(ExtractJsonString(body, "html_url"));
         info.expectedSha256 = ExtractSha256FromText(info.releaseNotes);
 
-        // Find the .zip asset inside "assets"
+        // Prefer Windows Installer (.exe) asset inside "assets", falling back to portable .zip
         size_t assetsPos = body.find("\"assets\"");
         if (assetsPos != std::string::npos)
         {
+            std::wstring exeUrl, exeName, zipUrl, zipName;
+            int64_t exeSize = 0, zipSize = 0;
+
             size_t cur = assetsPos;
             while (cur < body.size())
             {
                 size_t nextPos = cur;
                 std::string dlUrl = ExtractJsonString(body, "browser_download_url", cur, &nextPos);
                 if (dlUrl.empty()) break;
-                if (dlUrl.size() >= 4 && dlUrl.substr(dlUrl.size() - 4) == ".zip")
+
+                std::string lowUrl = dlUrl;
+                for (auto& ch : lowUrl) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                size_t lookBack = (cur > 600) ? (cur - 600) : assetsPos;
+                int64_t sz = ExtractJsonInt(body, "size", lookBack);
+
+                if (lowUrl.size() >= 4 && lowUrl.substr(lowUrl.size() - 4) == ".exe" && exeUrl.empty())
                 {
-                    info.assetDownloadUrl = Utf8ToWide(dlUrl);
-                    auto slash = info.assetDownloadUrl.find_last_of(L'/');
-                    info.assetName = (slash != std::wstring::npos) ? info.assetDownloadUrl.substr(slash + 1) : L"DittoFluent-update.zip";
-                    // Search backwards nearby for asset "size"
-                    size_t lookBack = (cur > 600) ? (cur - 600) : assetsPos;
-                    info.assetSizeBytes = ExtractJsonInt(body, "size", lookBack);
-                    break;
+                    exeUrl = Utf8ToWide(dlUrl);
+                    auto slash = exeUrl.find_last_of(L'/');
+                    exeName = (slash != std::wstring::npos) ? exeUrl.substr(slash + 1) : L"DittoFluent-Setup.exe";
+                    exeSize = sz;
+                }
+                else if (lowUrl.size() >= 4 && lowUrl.substr(lowUrl.size() - 4) == ".zip" && zipUrl.empty())
+                {
+                    zipUrl = Utf8ToWide(dlUrl);
+                    auto slash = zipUrl.find_last_of(L'/');
+                    zipName = (slash != std::wstring::npos) ? zipUrl.substr(slash + 1) : L"DittoFluent-update.zip";
+                    zipSize = sz;
                 }
                 cur = nextPos;
+            }
+
+            if (!exeUrl.empty())
+            {
+                info.assetDownloadUrl = std::move(exeUrl);
+                info.assetName = std::move(exeName);
+                info.assetSizeBytes = exeSize;
+            }
+            else if (!zipUrl.empty())
+            {
+                info.assetDownloadUrl = std::move(zipUrl);
+                info.assetName = std::move(zipName);
+                info.assetSizeBytes = zipSize;
             }
         }
 
@@ -1013,19 +1039,33 @@ namespace DittoFluent::Core
                 return;
             }
 
-            // Verify valid ZIP header (PK\x03\x04) before promoting .part -> .zip
-            bool validZip = false;
+            // Verify valid PE header (MZ) for .exe installers or ZIP header (PK\x03\x04) for .zip packages
+            auto isExePath = [](const std::wstring& p) -> bool {
+                if (p.size() < 4) return false;
+                std::wstring ext = p.substr(p.size() - 4);
+                for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+                return ext == L".exe";
+            };
+            bool expectExe = isExePath(finalPath);
+            bool validHeader = false;
             {
                 std::ifstream check(partPath, std::ios::binary);
                 char sig[4]{};
                 if (check.read(sig, 4))
-                    validZip = (sig[0] == 'P' && sig[1] == 'K' && sig[2] == 3 && sig[3] == 4);
+                {
+                    if (expectExe)
+                        validHeader = (sig[0] == 'M' && sig[1] == 'Z');
+                    else
+                        validHeader = (sig[0] == 'P' && sig[1] == 'K' && sig[2] == 3 && sig[3] == 4);
+                }
             }
-            if (!validZip)
+            if (!validHeader)
             {
                 DeleteFileW(partPath.c_str());
                 ClearDownloadState();
-                EmitProgress(UpdateDownloadState::Error, L"Downloaded file failed integrity check (invalid ZIP).");
+                EmitProgress(UpdateDownloadState::Error, expectExe
+                    ? L"Downloaded file failed integrity check (invalid Windows installer)."
+                    : L"Downloaded file failed integrity check (invalid ZIP).");
                 return;
             }
 
@@ -1085,27 +1125,54 @@ namespace DittoFluent::Core
         std::wofstream ps(scriptPath, std::ios::trunc);
         if (!ps.is_open()) { outError = L"Unable to write updater script."; return false; }
 
-        std::wstring psZip = EscapePowerShellSingleQuoted(zipPath);
+        std::wstring psPkg = EscapePowerShellSingleQuoted(zipPath);
         std::wstring psDst = EscapePowerShellSingleQuoted(installDir);
         std::wstring psStage = EscapePowerShellSingleQuoted(m_updatesDir + L"\\_extract");
 
-        ps << L"$ErrorActionPreference = 'SilentlyContinue'\n"
-           << L"try { Wait-Process -Id " << pid << L" -Timeout 12 } catch {}\n"
-           << L"Start-Sleep -Milliseconds 350\n"
-           << L"$zip = '" << psZip << L"'\n"
-           << L"$dst = '" << psDst << L"'\n"
-           << L"$stage = '" << psStage << L"'\n"
-           << L"Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
-           << L"Expand-Archive -Path $zip -DestinationPath $stage -Force\n"
-           << L"for ($i = 0; $i -lt 6; $i++) {\n"
-           << L"    robocopy $stage $dst /E /NFL /NDL /NJH /NJS /NC /NS /R:2 /W:1 | Out-Null\n"
-           << L"    if ($LASTEXITCODE -lt 8) { break }\n"
-           << L"    Start-Sleep -Milliseconds 400\n"
-           << L"}\n"
-           << L"Start-Process -FilePath (Join-Path $dst 'DittoFluent.exe')\n"
-           << L"Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
-           << L"Remove-Item $zip -Force -ErrorAction SilentlyContinue\n"
-           << L"Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n";
+        bool isExeInstaller = false;
+        if (zipPath.size() >= 4)
+        {
+            std::wstring ext = zipPath.substr(zipPath.size() - 4);
+            for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
+            isExeInstaller = (ext == L".exe");
+        }
+
+        if (isExeInstaller)
+        {
+            ps << L"$ErrorActionPreference = 'SilentlyContinue'\n"
+               << L"try { Wait-Process -Id " << pid << L" -Timeout 12 } catch {}\n"
+               << L"Start-Sleep -Milliseconds 350\n"
+               << L"$pkg = '" << psPkg << L"'\n"
+               << L"$dst = '" << psDst << L"'\n"
+               << L"$args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS', '/SP-', \"/DIR=$dst\")\n"
+               << L"Start-Process -FilePath $pkg -ArgumentList $args -Wait\n"
+               << L"Start-Sleep -Milliseconds 300\n"
+               << L"if (-not (Get-Process DittoFluent -ErrorAction SilentlyContinue)) {\n"
+               << L"    Start-Process -FilePath (Join-Path $dst 'DittoFluent.exe')\n"
+               << L"}\n"
+               << L"Remove-Item $pkg -Force -ErrorAction SilentlyContinue\n"
+               << L"Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n";
+        }
+        else
+        {
+            ps << L"$ErrorActionPreference = 'SilentlyContinue'\n"
+               << L"try { Wait-Process -Id " << pid << L" -Timeout 12 } catch {}\n"
+               << L"Start-Sleep -Milliseconds 350\n"
+               << L"$zip = '" << psPkg << L"'\n"
+               << L"$dst = '" << psDst << L"'\n"
+               << L"$stage = '" << psStage << L"'\n"
+               << L"Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
+               << L"Expand-Archive -Path $zip -DestinationPath $stage -Force\n"
+               << L"for ($i = 0; $i -lt 6; $i++) {\n"
+               << L"    robocopy $stage $dst /E /NFL /NDL /NJH /NJS /NC /NS /R:2 /W:1 | Out-Null\n"
+               << L"    if ($LASTEXITCODE -lt 8) { break }\n"
+               << L"    Start-Sleep -Milliseconds 400\n"
+               << L"}\n"
+               << L"Start-Process -FilePath (Join-Path $dst 'DittoFluent.exe')\n"
+               << L"Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue\n"
+               << L"Remove-Item $zip -Force -ErrorAction SilentlyContinue\n"
+               << L"Remove-Item $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n";
+        }
         ps.close();
 
         std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + L"\"";

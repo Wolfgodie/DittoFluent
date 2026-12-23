@@ -4,6 +4,9 @@ All notable changes to **DittoFluent** are documented in this file.
 
 ## [1.2.4] — 2026-12-23
 
+### Added
+- **Official Windows Installer (`.exe`):** Releases are now packaged as a native Inno Setup 6 Windows 11 installer (`DittoFluent-Setup-v1.2.4-win-x64.exe`) with LZMA2 solid compression, zero-UAC per-user install (optional all-users install), Start Menu & optional Desktop/Startup shortcuts, clean *Apps & Features* uninstaller, and built-in `.exe` installer support in DittoFluent's in-app auto-updater (`UpdateManager`).
+
 ### Fixed
 - **Pasting While Pinned (Always on Top):**
   - Added `AppController::ResolvePasteTargetWindow()` so double-click, middle-click, multi-paste, plain-text paste, and Sequential Paste (`Ctrl+Alt+V`) **always target your live foreground external window** first (falling back to the tracked external window only when DittoFluent itself is focused), instead of pasting into a stale window handle while pinned.
