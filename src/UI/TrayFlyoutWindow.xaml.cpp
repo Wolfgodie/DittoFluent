@@ -86,6 +86,11 @@ namespace winrt::DittoFluent::implementation
         bool paused = ctrl.Settings().capturePaused;
         TrayPauseIcon().Glyph(paused ? L"\uE768" : L"\uE769");
         TrayPauseLabel().Text(paused ? L"Resume Capture" : L"Pause Capture");
+
+        bool isElev = ctrl.IsRunningElevated();
+        TrayAdminBadge().Visibility(isElev ? Visibility::Visible : Visibility::Collapsed);
+        TrayElevateButton().Visibility(isElev ? Visibility::Collapsed : Visibility::Visible);
+        AppWindow().Resize({ 260, isElev ? 326 : 362 });
     }
 
     void TrayFlyoutWindow::ShowAtCursor(POINT pt)
@@ -154,6 +159,12 @@ namespace winrt::DittoFluent::implementation
     {
         HideFlyout();
         if (auto cb = ::DittoFluent::Core::AppController::Instance().onOpenSettingsWindow) cb();
+    }
+
+    void TrayFlyoutWindow::ElevateApp_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        HideFlyout();
+        ::DittoFluent::Core::AppController::Instance().RequestRestartElevated(false);
     }
 
     void TrayFlyoutWindow::OpenAboutUpdates_Click(IInspectable const&, RoutedEventArgs const&)

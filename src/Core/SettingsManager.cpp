@@ -140,6 +140,7 @@ namespace DittoFluent::Core
             };
 
             if (key == "launchAtStartup") m_settings.launchAtStartup = asBool();
+            else if (key == "runElevated") m_settings.runElevated = asBool();
             else if (key == "startMinimized") m_settings.startMinimized = asBool();
             else if (key == "autoPasteOnSelect") m_settings.autoPasteOnSelect = asBool();
             else if (key == "hideOnDeactivate") m_settings.hideOnDeactivate = asBool();
@@ -210,6 +211,7 @@ namespace DittoFluent::Core
 
         out << "# DittoFluent Settings\n";
         writeKV("launchAtStartup", b(m_settings.launchAtStartup));
+        writeKV("runElevated", b(m_settings.runElevated));
         writeKV("startMinimized", b(m_settings.startMinimized));
         writeKV("autoPasteOnSelect", b(m_settings.autoPasteOnSelect));
         writeKV("hideOnDeactivate", b(m_settings.hideOnDeactivate));
@@ -359,33 +361,152 @@ namespace DittoFluent::Core
         return true;
     }
 
-    bool SettingsManager::ApplyStartupRegistration(bool enable) const
+    bool SettingsManager::ApplyStartupRegistration(bool enable, bool elevated) const
     {
+        auto runHiddenProcess = [](std::wstring cmdLine) -> bool {
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = SW_HIDE;
+            PROCESS_INFORMATION pi{};
+            if (!CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, FALSE,
+                CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+                return false;
+            WaitForSingleObject(pi.hProcess, 8000);
+            DWORD exitCode = 1;
+            GetExitCodeProcess(pi.hProcess, &exitCode);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+            return exitCode == 0;
+        };
+
+        auto xmlEscape = [](const std::wstring& s) -> std::wstring {
+            std::wstring out;
+            out.reserve(s.size() + 8);
+            for (wchar_t c : s)
+            {
+                if (c == L'&') out += L"&amp;";
+                else if (c == L'<') out += L"&lt;";
+                else if (c == L'>') out += L"&gt;";
+                else if (c == L'"') out += L"&quot;";
+                else out.push_back(c);
+            }
+            return out;
+        };
+
+        auto removeRegRun = []() -> bool {
+            HKEY hKey = nullptr;
+            if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS)
+                return false;
+            LSTATUS st = RegDeleteValueW(hKey, L"DittoFluent");
+            RegCloseKey(hKey);
+            return (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
+        };
+
+        auto removeScheduledTask = [&]() {
+            runHiddenProcess(L"schtasks.exe /Delete /TN \"DittoFluent\" /F");
+        };
+
+        wchar_t exePath[MAX_PATH]{};
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        std::wstring exeStr(exePath);
+        std::wstring workDir = exeStr;
+        if (auto sl = workDir.find_last_of(L"\\/"); sl != std::wstring::npos)
+            workDir = workDir.substr(0, sl);
+
+        if (!enable)
+        {
+            removeRegRun();
+            removeScheduledTask();
+            return true;
+        }
+
+        if (elevated)
+        {
+            // Register a Windows Task Scheduler logon task with RunLevel=HighestAvailable
+            // (zero UAC prompt at Windows logon, runs on battery, never times out)
+            wchar_t userBuf[256]{};
+            DWORD userLen = 256;
+            std::wstring userId;
+            if (GetUserNameW(userBuf, &userLen) && userLen > 1)
+                userId = userBuf;
+
+            std::wstring xmlPath = m_dataDir + L"\\elevated_startup_task.xml";
+            {
+                std::ofstream xf(xmlPath, std::ios::binary | std::ios::trunc);
+                if (!xf.is_open()) return false;
+                std::wostringstream xml;
+                xml << L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+                    << L"<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+                    << L"  <RegistrationInfo>\r\n"
+                    << L"    <Description>Starts DittoFluent silently in the system tray with elevated paste access.</Description>\r\n"
+                    << L"  </RegistrationInfo>\r\n"
+                    << L"  <Triggers>\r\n"
+                    << L"    <LogonTrigger>\r\n"
+                    << L"      <Enabled>true</Enabled>\r\n";
+                if (!userId.empty())
+                    xml << L"      <UserId>" << xmlEscape(userId) << L"</UserId>\r\n";
+                xml << L"    </LogonTrigger>\r\n"
+                    << L"  </Triggers>\r\n"
+                    << L"  <Principals>\r\n"
+                    << L"    <Principal id=\"Author\">\r\n"
+                    << L"      <LogonType>InteractiveToken</LogonType>\r\n"
+                    << L"      <RunLevel>HighestAvailable</RunLevel>\r\n"
+                    << L"    </Principal>\r\n"
+                    << L"  </Principals>\r\n"
+                    << L"  <Settings>\r\n"
+                    << L"    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n"
+                    << L"    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+                    << L"    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+                    << L"    <AllowHardTerminate>true</AllowHardTerminate>\r\n"
+                    << L"    <StartWhenAvailable>true</StartWhenAvailable>\r\n"
+                    << L"    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n"
+                    << L"    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n"
+                    << L"    <Enabled>true</Enabled>\r\n"
+                    << L"    <Hidden>false</Hidden>\r\n"
+                    << L"    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n"
+                    << L"    <Priority>7</Priority>\r\n"
+                    << L"  </Settings>\r\n"
+                    << L"  <Actions Context=\"Author\">\r\n"
+                    << L"    <Exec>\r\n"
+                    << L"      <Command>" << xmlEscape(exeStr) << L"</Command>\r\n"
+                    << L"      <Arguments>--minimized</Arguments>\r\n"
+                    << L"      <WorkingDirectory>" << xmlEscape(workDir) << L"</WorkingDirectory>\r\n"
+                    << L"    </Exec>\r\n"
+                    << L"  </Actions>\r\n"
+                    << L"</Task>\r\n";
+                std::wstring wxml = xml.str();
+                // Write UTF-16 LE with BOM as expected by schtasks /XML
+                const unsigned char bom[2] = { 0xFF, 0xFE };
+                xf.write(reinterpret_cast<const char*>(bom), 2);
+                xf.write(reinterpret_cast<const char*>(wxml.data()), static_cast<std::streamsize>(wxml.size() * sizeof(wchar_t)));
+            }
+
+            bool taskOk = runHiddenProcess(L"schtasks.exe /Create /TN \"DittoFluent\" /XML \"" + xmlPath + L"\" /F");
+            DeleteFileW(xmlPath.c_str());
+            if (taskOk)
+            {
+                // Avoid double-launch from standard Run key
+                removeRegRun();
+                return true;
+            }
+            return false;
+        }
+
+        // Standard (non-elevated) startup via HKCU\Run
+        removeScheduledTask();
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER,
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
             0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS)
-        {
             return false;
-        }
 
-        bool ok = false;
-        if (enable)
-        {
-            wchar_t exePath[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-            std::wstring cmd = L"\"";
-            cmd += exePath;
-            cmd += L"\" --minimized";
-            ok = RegSetValueExW(hKey, L"DittoFluent", 0, REG_SZ,
-                reinterpret_cast<const BYTE*>(cmd.c_str()),
-                static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
-        }
-        else
-        {
-            LSTATUS st = RegDeleteValueW(hKey, L"DittoFluent");
-            ok = (st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND);
-        }
+        std::wstring cmd = L"\"" + exeStr + L"\" --minimized";
+        bool ok = RegSetValueExW(hKey, L"DittoFluent", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(cmd.c_str()),
+            static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
         RegCloseKey(hKey);
         return ok;
     }

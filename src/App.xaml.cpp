@@ -15,6 +15,25 @@ namespace winrt::DittoFluent::implementation
     {
         // Guard against duplicate instances (skip mutex for standalone self-test runs)
         std::wstring initCmd = GetCommandLineW();
+        // If relaunched via --wait-pid <pid> (e.g. switching to elevated mode), wait cleanly for previous process to release mutex
+        auto wpPos = initCmd.find(L"--wait-pid ");
+        if (wpPos != std::wstring::npos)
+        {
+            try
+            {
+                DWORD oldPid = static_cast<DWORD>(std::stoul(initCmd.substr(wpPos + 11)));
+                if (oldPid != 0 && oldPid != GetCurrentProcessId())
+                {
+                    if (HANDLE hOld = OpenProcess(SYNCHRONIZE, FALSE, oldPid))
+                    {
+                        WaitForSingleObject(hOld, 6000);
+                        CloseHandle(hOld);
+                    }
+                }
+            }
+            catch (...) {}
+        }
+
         bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos) ||
                           (initCmd.find(L"--test-v12") != std::wstring::npos);
         if (!isSelfTest)
@@ -252,6 +271,12 @@ namespace winrt::DittoFluent::implementation
 
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
         ctrl.Initialize();
+
+        // When launched elevated with startup enabled, ensure zero-UAC Task Scheduler logon task is active
+        if (ctrl.IsRunningElevated() && ctrl.Settings().runElevated && ctrl.Settings().launchAtStartup)
+        {
+            ctrl.SettingsMgr().ApplyStartupRegistration(true, true);
+        }
 
         // Support automated one-shot migration of classic Ditto settings & database
         if (cmdLine.find(L"--migrate-ditto") != std::wstring::npos)

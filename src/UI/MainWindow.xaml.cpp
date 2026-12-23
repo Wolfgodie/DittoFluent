@@ -438,6 +438,8 @@ namespace winrt::DittoFluent::implementation
         ToastInfoBar().Title(title);
         ToastInfoBar().Message(message);
         ToastInfoBar().Severity(severity);
+        m_toastActionMode = showUndo ? 1 : 0;
+        ToastUndoButton().Content(box_value(L"Undo"));
         ToastUndoButton().Visibility(showUndo ? Visibility::Visible : Visibility::Collapsed);
         ToastInfoBar().IsOpen(true);
     }
@@ -450,7 +452,13 @@ namespace winrt::DittoFluent::implementation
 
     void MainWindow::ShowElevatedPasteHint()
     {
-        ShowToast(L"Copied to clipboard", L"Target app runs as Administrator — press Ctrl+V manually to paste.", InfoBarSeverity::Informational, false);
+        ToastInfoBar().Title(L"Target app runs as Administrator");
+        ToastInfoBar().Message(L"Clip copied — press Ctrl+V manually, or enable Elevated Mode to paste automatically into all Admin apps.");
+        ToastInfoBar().Severity(InfoBarSeverity::Informational);
+        m_toastActionMode = 2;
+        ToastUndoButton().Content(box_value(L"Restart as Admin"));
+        ToastUndoButton().Visibility(Visibility::Visible);
+        ToastInfoBar().IsOpen(true);
     }
 
     void MainWindow::OpenGroupFromHotkey(int64_t groupId, std::wstring const& groupName)
@@ -465,6 +473,12 @@ namespace winrt::DittoFluent::implementation
 
     void MainWindow::ToastUndoButton_Click(IInspectable const&, RoutedEventArgs const&)
     {
+        if (m_toastActionMode == 2)
+        {
+            ToastInfoBar().IsOpen(false);
+            ::DittoFluent::Core::AppController::Instance().RequestRestartElevated(true);
+            return;
+        }
         if (::DittoFluent::Core::AppController::Instance().UndoLastDelete())
         {
             ShowToast(L"Clip restored", L"Deleted clip has been restored to your history.", InfoBarSeverity::Success, false);

@@ -2,6 +2,14 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.2.2] — 2026-12-23
+
+### Added
+- **Elevated Paste Mode (Paste into Every Windows App):**
+  - Added **Elevated paste mode (Administrator)** in *Settings → General*, **Restart as Administrator** in the System Tray Flyout, and a one-click **Restart as Admin** action button on the elevated-window paste toast.
+  - Uses standard Windows UAC authorization once and automatically registers a **Task Scheduler logon task (`RunLevel = HighestAvailable`)** with no battery/timeout restrictions so DittoFluent launches elevated silently on every future Windows login with **zero UAC prompts** and pastes directly into Administrator PowerShell, Registry Editor, Task Manager, elevated IDEs, and installers.
+  - Added `ChangeWindowMessageFilterEx` UIPI allowance on the hidden tray message window and `--wait-pid` single-instance handoff so standard-privilege shortcuts cleanly wake an elevated DittoFluent instance.
+
 ## [1.2.1] — 2026-12-23
 
 ### Improved & Fixed

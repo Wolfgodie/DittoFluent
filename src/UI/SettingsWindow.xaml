@@ -128,6 +128,44 @@
                                 <ToggleSwitch x:Name="StartupSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
+
+                        <!-- Elevated Paste Mode (Administrator) -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="Elevated paste mode (Administrator)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <Border x:Name="ElevatedModeBadge"
+                                                Visibility="Collapsed"
+                                                CornerRadius="10"
+                                                Padding="7,1"
+                                                VerticalAlignment="Center"
+                                                Background="{ThemeResource AccentFillColorTertiaryBrush}">
+                                            <TextBlock Text="Active"
+                                                       FontFamily="{StaticResource FluentSmallFont}"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="ElevatedStatusText"
+                                               Text="Paste automatically into elevated Administrator apps (PowerShell, Registry Editor, Task Manager) just like Windows Clipboard. Approves UAC once and starts elevated at login without prompts."
+                                               Style="{StaticResource FluentCaptionStyle}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="RunElevatedSwitch"
+                                              Grid.Column="1"
+                                              HorizontalAlignment="Right"
+                                              VerticalAlignment="Center"
+                                              OnContent="On"
+                                              OffContent="Off"
+                                              Toggled="RunElevatedSwitch_Toggled" />
+                            </Grid>
+                        </Border>
                     </StackPanel>
 
                     <!-- SECTION 2: SHORTCUTS & MOUSE ACTIONS -->
@@ -717,7 +755,7 @@
                                                     VerticalAlignment="Center"
                                                     Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                                 <TextBlock x:Name="AboutVersionBadgeText"
-                                                           Text="v1.2.1"
+                                                           Text="v1.2.2"
                                                            FontFamily="{StaticResource FluentSmallFont}"
                                                            FontSize="11"
                                                            FontWeight="SemiBold"
@@ -747,7 +785,7 @@
                                     <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.1 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.2.2 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
 
                                     <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
                                     <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentCaptionStyle}" />

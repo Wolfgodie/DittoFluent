@@ -205,6 +205,20 @@ namespace winrt::DittoFluent::implementation
         HideOnDeactivateSwitch().IsOn(s.hideOnDeactivate);
         StartupSwitch().IsOn(s.launchAtStartup);
 
+        bool isElev = ::DittoFluent::Core::AppController::Instance().IsRunningElevated();
+        RunElevatedSwitch().IsOn(isElev || s.runElevated);
+        ElevatedModeBadge().Visibility(isElev ? Visibility::Visible : Visibility::Collapsed);
+        if (isElev)
+        {
+            ElevatedStatusText().Text(
+                L"Active — running as Administrator. DittoFluent can paste automatically into every Windows app, including Admin terminals, Task Manager & Registry Editor.");
+        }
+        else
+        {
+            ElevatedStatusText().Text(
+                L"Enable to paste automatically into Administrator apps just like Windows Clipboard. Approves UAC once and registers a zero-UAC elevated login task.");
+        }
+
         LeftClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.leftClickAction), 0, 8));
         DoubleClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.doubleClickAction), 0, 8));
         MiddleClickActionCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.middleClickAction), 0, 8));
@@ -255,7 +269,7 @@ namespace winrt::DittoFluent::implementation
         if (wantStartup != s.launchAtStartup)
         {
             s.launchAtStartup = wantStartup;
-            ctrl.SettingsMgr().ApplyStartupRegistration(wantStartup);
+            ctrl.SettingsMgr().ApplyStartupRegistration(wantStartup, s.runElevated && ctrl.IsRunningElevated());
         }
 
         s.leftClickAction = static_cast<::DittoFluent::Core::MouseClickAction>(std::clamp<int>(LeftClickActionCombo().SelectedIndex(), 0, 8));
@@ -874,6 +888,47 @@ namespace winrt::DittoFluent::implementation
     }
 
     void SettingsWindow::SettingControl_Changed(IInspectable const&, IInspectable const&) { SaveFromControls(); }
+
+    void SettingsWindow::RunElevatedSwitch_Toggled(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading || !RunElevatedSwitch()) return;
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto& s = ctrl.Settings();
+        bool wantElevated = RunElevatedSwitch().IsOn();
+
+        if (wantElevated)
+        {
+            if (ctrl.IsRunningElevated())
+            {
+                s.runElevated = true;
+                if (s.launchAtStartup) ctrl.SettingsMgr().ApplyStartupRegistration(true, true);
+                ElevatedModeBadge().Visibility(Visibility::Visible);
+                ElevatedStatusText().Text(L"Active — running as Administrator with elevated paste access across all Windows apps.");
+                ctrl.NotifySettingsChanged();
+            }
+            else
+            {
+                // Request official Windows UAC elevation and seamlessly hand off to elevated instance
+                if (!ctrl.RequestRestartElevated(true))
+                {
+                    m_loading = true;
+                    RunElevatedSwitch().IsOn(false);
+                    m_loading = false;
+                    ElevatedStatusText().Text(L"Administrator authorization was cancelled. Toggle On anytime to enable elevated paste access.");
+                }
+            }
+        }
+        else
+        {
+            s.runElevated = false;
+            if (s.launchAtStartup) ctrl.SettingsMgr().ApplyStartupRegistration(true, false);
+            else ctrl.SettingsMgr().ApplyStartupRegistration(false, false);
+            ctrl.NotifySettingsChanged();
+            ElevatedStatusText().Text(ctrl.IsRunningElevated()
+                ? L"Elevated startup disabled — standard mode will take effect on next restart."
+                : L"Standard mode active. Toggle On anytime to paste into Administrator apps.");
+        }
+    }
     void SettingsWindow::SliderSetting_Changed(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&) { SaveFromControls(); }
     void SettingsWindow::NumberSetting_Changed(NumberBox const&, NumberBoxValueChangedEventArgs const&) { SaveFromControls(); }
     void SettingsWindow::ExcludedAppsBox_TextChanged(IInspectable const&, TextChangedEventArgs const&) { SaveFromControls(); }

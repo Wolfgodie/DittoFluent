@@ -74,6 +74,11 @@ namespace DittoFluent::Core
 
         if (!m_hwnd) return false;
 
+        // Allow standard-privilege shortcuts / Explorer restarts to message this window even when running elevated (UIPI)
+        ChangeWindowMessageFilterEx(m_hwnd, m_activateExistingMsg, MSGFLT_ALLOW, nullptr);
+        if (m_taskbarCreatedMsg != 0)
+            ChangeWindowMessageFilterEx(m_hwnd, m_taskbarCreatedMsg, MSGFLT_ALLOW, nullptr);
+
         // Event-driven clipboard listener (0.0% idle CPU)
         AddClipboardFormatListener(m_hwnd);
 
@@ -248,6 +253,16 @@ namespace DittoFluent::Core
         }
         CloseHandle(hProc);
         return isElev;
+    }
+
+    bool TrayAndHotkey::RelaunchElevated(bool showWindowAfter)
+    {
+        wchar_t exePath[MAX_PATH]{};
+        if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return false;
+        std::wstring args = L"--wait-pid " + std::to_wstring(GetCurrentProcessId());
+        if (!showWindowAfter) args += L" --minimized";
+        HINSTANCE res = ShellExecuteW(nullptr, L"runas", exePath, args.c_str(), nullptr, SW_SHOWNORMAL);
+        return reinterpret_cast<INT_PTR>(res) > 32;
     }
 
     void TrayAndHotkey::ScheduleDelayedTrim(UINT delayMs)

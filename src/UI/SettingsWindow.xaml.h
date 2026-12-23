@@ -16,6 +16,7 @@ namespace winrt::DittoFluent::implementation
 
         void SettingsNav_SelectionChanged(Microsoft::UI::Xaml::Controls::NavigationView const& sender, Microsoft::UI::Xaml::Controls::NavigationViewSelectionChangedEventArgs const& args);
         void SettingControl_Changed(Windows::Foundation::IInspectable const& sender, Windows::Foundation::IInspectable const& args);
+        void RunElevatedSwitch_Toggled(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void SliderSetting_Changed(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::Primitives::RangeBaseValueChangedEventArgs const& args);
         void NumberSetting_Changed(Microsoft::UI::Xaml::Controls::NumberBox const& sender, Microsoft::UI::Xaml::Controls::NumberBoxValueChangedEventArgs const& args);
         void ExcludedAppsBox_TextChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const& args);

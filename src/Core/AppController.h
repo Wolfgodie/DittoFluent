@@ -84,6 +84,10 @@ namespace DittoFluent::Core
         bool ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError);
         bool ImportBackup(const std::wstring& filePath, int& outImported, int& outSkipped, std::wstring& outError);
 
+        // Elevated paste mode (paste into Administrator windows like Windows Clipboard)
+        bool IsRunningElevated() const;
+        bool RequestRestartElevated(bool showWindowAfter = true);
+
         // Maintenance & Stats
         PerfStats GetPerfStats() const;
         void ReclaimIdleMemory();

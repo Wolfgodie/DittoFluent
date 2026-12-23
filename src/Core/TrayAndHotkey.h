@@ -56,6 +56,7 @@ namespace DittoFluent::Core
         static UINT ActivateExistingMessage();
         static bool IsCurrentProcessElevated();
         static bool IsWindowElevated(HWND hwnd);
+        static bool RelaunchElevated(bool showWindowAfter = true);
 
     private:
         static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);

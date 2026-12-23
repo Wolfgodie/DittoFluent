@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.2.1";
+    inline constexpr const wchar_t* kAppVersion = L"1.2.2";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -219,6 +219,7 @@ namespace DittoFluent::Core
     {
         // General
         bool launchAtStartup = false;
+        bool runElevated = false;
         bool startMinimized = false;
         bool autoPasteOnSelect = true;
         bool hideOnDeactivate = true;

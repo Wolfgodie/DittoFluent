@@ -147,6 +147,7 @@ namespace winrt::DittoFluent::implementation
         bool m_dirtyWhileHidden = false;
         bool m_regexSearch = false;
         int m_dateFilterDays = 0;
+        int m_toastActionMode = 0; // 0=none, 1=undoDelete, 2=restartElevated
         bool m_splitterDragging = false;
         double m_splitterStartX = 0.0;
         int m_splitterStartWidth = 340;

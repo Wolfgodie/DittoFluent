@@ -22,7 +22,7 @@ namespace DittoFluent::Core
         std::wstring SettingsPath() const;
         std::wstring DetectClassicDittoDbPath() const;
 
-        bool ApplyStartupRegistration(bool enable) const;
+        bool ApplyStartupRegistration(bool enable, bool elevated = false) const;
         bool ImportClassicDittoSettings();
         bool IsProcessExcluded(const std::wstring& exeName) const;
         void ResetShortcutsToDefaults();

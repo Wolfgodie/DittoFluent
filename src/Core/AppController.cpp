@@ -626,6 +626,38 @@ namespace DittoFluent::Core
         return ok;
     }
 
+    bool AppController::IsRunningElevated() const
+    {
+        return TrayAndHotkey::IsCurrentProcessElevated();
+    }
+
+    bool AppController::RequestRestartElevated(bool showWindowAfter)
+    {
+        if (IsRunningElevated())
+        {
+            m_settings.Settings().runElevated = true;
+            if (m_settings.Settings().launchAtStartup)
+                m_settings.ApplyStartupRegistration(true, true);
+            m_settings.Save();
+            return true;
+        }
+
+        bool prev = m_settings.Settings().runElevated;
+        m_settings.Settings().runElevated = true;
+        m_settings.Save();
+
+        if (TrayAndHotkey::RelaunchElevated(showWindowAfter))
+        {
+            if (onRequestQuit) onRequestQuit();
+            return true;
+        }
+
+        // User cancelled UAC prompt — restore previous preference cleanly
+        m_settings.Settings().runElevated = prev;
+        m_settings.Save();
+        return false;
+    }
+
     int64_t AppController::CreateGroup(const std::wstring& name, int64_t parentId)
     {
         int64_t id = m_db.CreateGroup(name, parentId);

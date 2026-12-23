@@ -23,6 +23,19 @@
                                FontSize="13"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center" />
+                    <Border x:Name="TrayAdminBadge"
+                            Visibility="Collapsed"
+                            CornerRadius="8"
+                            Padding="5,1"
+                            VerticalAlignment="Center"
+                            Background="{ThemeResource AccentFillColorTertiaryBrush}"
+                            ToolTipService.ToolTip="Running as Administrator — can paste into all Windows apps">
+                        <TextBlock Text="Admin"
+                                   FontFamily="{StaticResource FluentSmallFont}"
+                                   FontSize="9"
+                                   FontWeight="SemiBold"
+                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    </Border>
                 </StackPanel>
                 <Border HorizontalAlignment="Right"
                         CornerRadius="10"
@@ -123,6 +136,23 @@
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" FontSize="13" />
                     <TextBlock Text="Settings" FontFamily="{StaticResource FluentTextFont}" FontSize="13" />
+                </StackPanel>
+            </Button>
+
+            <!-- Restart as Administrator (shown only when running in standard mode) -->
+            <Button x:Name="TrayElevateButton"
+                    Visibility="Collapsed"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    CornerRadius="6"
+                    Padding="10,7"
+                    Click="ElevateApp_Click"
+                    ToolTipService.ToolTip="Restart as Administrator to paste into elevated apps">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xEA18;" FontFamily="{StaticResource FluentIconFont}" FontSize="13" />
+                    <TextBlock Text="Restart as Administrator" FontFamily="{StaticResource FluentTextFont}" FontSize="13" />
                 </StackPanel>
             </Button>
 
