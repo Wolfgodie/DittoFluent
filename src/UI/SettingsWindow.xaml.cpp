@@ -10,6 +10,8 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <winrt/Microsoft.UI.Composition.h>
+#include <winrt/Microsoft.UI.Xaml.Hosting.h>
 #include <iomanip>
 #include <sstream>
 
@@ -79,7 +81,7 @@ namespace winrt::DittoFluent::implementation
         ExtendsContentIntoTitleBar(true);
         SetTitleBar(SettingsTitleBar());
 
-        AppWindow().Resize({ 920, 660 });
+        AppWindow().Resize({ 980, 700 });
         if (m_hwnd)
         {
             DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_ROUND;
@@ -959,6 +961,20 @@ namespace winrt::DittoFluent::implementation
         SectionAi().Visibility(tag == L"ai" ? Visibility::Visible : Visibility::Collapsed);
         SectionAbout().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
 
+        if (SettingsScrollViewer())
+            SettingsScrollViewer().ChangeView(nullptr, 0.0, nullptr, true);
+
+        UIElement activeSection{ nullptr };
+        if (tag == L"general") activeSection = SectionGeneral();
+        else if (tag == L"shortcuts") activeSection = SectionShortcuts();
+        else if (tag == L"appearance") activeSection = SectionAppearance();
+        else if (tag == L"performance") activeSection = SectionPerformance();
+        else if (tag == L"privacy") activeSection = SectionPrivacy();
+        else if (tag == L"data") activeSection = SectionData();
+        else if (tag == L"ai") activeSection = SectionAi();
+        else if (tag == L"about") activeSection = SectionAbout();
+        if (activeSection) AnimateSectionEntrance(activeSection);
+
         if (tag == L"performance")
         {
             RefreshMetrics();
@@ -1258,6 +1274,35 @@ namespace winrt::DittoFluent::implementation
         });
     }
 
+    void SettingsWindow::AnimateSectionEntrance(UIElement const& section)
+    {
+        if (!section) return;
+        BOOL animEnabled = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animEnabled, 0);
+        if (!animEnabled) return;
+
+        try
+        {
+            auto visual = Microsoft::UI::Xaml::Hosting::ElementCompositionPreview::GetElementVisual(section);
+            auto compositor = visual.Compositor();
+            auto easing = compositor.CreateCubicBezierEasingFunction({ 0.1f, 0.9f }, { 0.2f, 1.0f });
+
+            auto fade = compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0.0f, 0.0f);
+            fade.InsertKeyFrame(1.0f, 1.0f, easing);
+            fade.Duration(std::chrono::milliseconds(150));
+
+            auto slide = compositor.CreateVector3KeyFrameAnimation();
+            slide.InsertKeyFrame(0.0f, { 0.0f, 10.0f, 0.0f });
+            slide.InsertKeyFrame(1.0f, { 0.0f, 0.0f, 0.0f }, easing);
+            slide.Duration(std::chrono::milliseconds(170));
+
+            visual.StartAnimation(L"Opacity", fade);
+            visual.StartAnimation(L"Offset", slide);
+        }
+        catch (...) {}
+    }
+
     void SettingsWindow::PopulateOcrLanguages()
     {
         if (!OcrLanguageCombo()) return;
@@ -1266,7 +1311,7 @@ namespace winrt::DittoFluent::implementation
 
         m_ocrLangTags.push_back(L"");
         ComboBoxItem autoItem;
-        autoItem.Content(box_value(L"Auto (Windows Profile Languages)"));
+        autoItem.Content(box_value(L"Auto (System Profile)"));
         OcrLanguageCombo().Items().Append(autoItem);
 
         auto langs = ::DittoFluent::Core::OcrAndSyntax::GetInstalledOcrLanguages();

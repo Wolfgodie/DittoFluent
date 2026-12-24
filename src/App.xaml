@@ -25,9 +25,17 @@
 
             <Style x:Key="FluentTitleStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource FluentDisplayFont}" />
-                <Setter Property="FontSize" Value="20" />
+                <Setter Property="FontSize" Value="24" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+            </Style>
+
+            <Style x:Key="FluentSectionHeaderStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource FluentTextFont}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="Margin" Value="2,14,0,4" />
             </Style>
 
             <Style x:Key="FluentSubtitleStyle" TargetType="TextBlock">
@@ -35,12 +43,21 @@
                 <Setter Property="FontSize" Value="14" />
                 <Setter Property="FontWeight" Value="SemiBold" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
             <Style x:Key="FluentCaptionStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource FluentSmallFont}" />
                 <Setter Property="FontSize" Value="11" />
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+
+            <Style x:Key="FluentSettingDescriptionStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource FluentSmallFont}" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="LineHeight" Value="17" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
 
             <!-- Apple-inspired Ultra-Thin Floating Overlay ScrollBar (no arrows, transparent track, slim rounded pill thumb) -->
@@ -223,13 +240,31 @@
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
 
-            <!-- Windows 11 Settings Card Container -->
+            <!-- Windows 11 Settings Card Container (generous breathing room) -->
             <Style x:Key="FluentSettingsCardStyle" TargetType="Border">
                 <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="16,12" />
+                <Setter Property="Padding" Value="20,16" />
+            </Style>
+
+            <!-- Flush-Right Aligned Settings ToggleSwitch (eliminates WinUI 3's 154px MinWidth ghost gap) -->
+            <Style x:Key="FluentSettingsToggleStyle" TargetType="ToggleSwitch" BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="OnContent" Value="On" />
+                <Setter Property="OffContent" Value="Off" />
+            </Style>
+
+            <!-- Subtle Edge-to-Edge Hairline Divider Inside Multi-Row Settings Cards -->
+            <Style x:Key="FluentRowDividerStyle" TargetType="Border">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Margin" Value="-20,4,-20,4" />
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                <Setter Property="Opacity" Value="0.65" />
             </Style>
 
             <!-- Fluent Clip Card ListViewItem Container: Built-in 3px selection pill DISABLED so ONLY our single ultra-thin 1.5px line shows -->

@@ -7,21 +7,21 @@
 
     <Grid x:Name="SettingsRootGrid" Background="Transparent">
         <Grid.RowDefinitions>
-            <RowDefinition Height="44" />
+            <RowDefinition Height="46" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
         <!-- Custom Fluent Settings TitleBar -->
-        <Grid x:Name="SettingsTitleBar" Grid.Row="0" Padding="16,0,0,0" Background="Transparent">
+        <Grid x:Name="SettingsTitleBar" Grid.Row="0" Padding="18,0,0,0" Background="Transparent">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Border Width="20" Height="20" CornerRadius="5"
+                <Border Width="22" Height="22" CornerRadius="6"
                         Background="{ThemeResource AccentFillColorDefaultBrush}">
-                    <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" FontSize="11"
+                    <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" FontSize="12"
                               Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                 </Border>
                 <TextBlock Text="DittoFluent Settings"
                            FontFamily="{StaticResource FluentDisplayFont}"
-                           FontSize="13"
+                           FontSize="13.5"
                            FontWeight="SemiBold"
                            VerticalAlignment="Center" />
             </StackPanel>
@@ -33,69 +33,78 @@
                         IsBackButtonVisible="Collapsed"
                         IsSettingsVisible="False"
                         PaneDisplayMode="Left"
-                        OpenPaneLength="215"
+                        OpenPaneLength="224"
                         SelectionChanged="SettingsNav_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="NavGeneral" Content="General" Tag="general" IsSelected="True">
+                <NavigationViewItem x:Name="NavGeneral" Content="General" Tag="general" IsSelected="True" AutomationProperties.Name="General settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE713;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavShortcuts" Content="Shortcuts &amp; Mouse" Tag="shortcuts">
+                <NavigationViewItem x:Name="NavShortcuts" Content="Shortcuts &amp; Mouse" Tag="shortcuts" AutomationProperties.Name="Shortcuts and mouse actions">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE765;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAppearance" Content="Appearance" Tag="appearance">
+                <NavigationViewItem x:Name="NavAppearance" Content="Appearance" Tag="appearance" AutomationProperties.Name="Appearance settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE790;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavPerformance" Content="Performance" Tag="performance">
+                <NavigationViewItem x:Name="NavPerformance" Content="Performance" Tag="performance" AutomationProperties.Name="Performance and history settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE945;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavPrivacy" Content="Privacy" Tag="privacy">
+                <NavigationViewItem x:Name="NavPrivacy" Content="Privacy" Tag="privacy" AutomationProperties.Name="Privacy and per-app rules">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE72E;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavData" Content="Import &amp; Data" Tag="data">
+                <NavigationViewItem x:Name="NavData" Content="Backup &amp; Sync" Tag="data" AutomationProperties.Name="Import, backup, and multi-PC sync">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE8B5;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAi" Content="Offline AI &amp; OCR" Tag="ai">
+                <NavigationViewItem x:Name="NavAi" Content="Offline AI &amp; OCR" Tag="ai" AutomationProperties.Name="Offline AI and enhanced OCR settings">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE99A;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="NavAbout" Content="About &amp; Updates" Tag="about">
+                <NavigationViewItem x:Name="NavAbout" Content="About &amp; Updates" Tag="about" AutomationProperties.Name="About DittoFluent and software updates">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE946;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>
 
-            <ScrollViewer Padding="24,12,24,24" VerticalScrollBarVisibility="Auto">
-                <Grid MaxWidth="740" HorizontalAlignment="Left" Width="640">
+            <ScrollViewer x:Name="SettingsScrollViewer" Padding="32,20,32,36" VerticalScrollBarVisibility="Auto">
+                <Grid MaxWidth="780" HorizontalAlignment="Stretch">
 
-                    <!-- SECTION 1: GENERAL -->
-                    <StackPanel x:Name="SectionGeneral" Spacing="8">
-                        <TextBlock Text="General" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 1: GENERAL                                    -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionGeneral" Spacing="6">
+                        <TextBlock Text="General" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
+
+                        <TextBlock Text="Popup &amp; Pasting" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Popup position" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Where DittoFluent appears when triggered" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Where DittoFluent appears when opened via your hotkey" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
                                 <ComboBox x:Name="PositionModeCombo"
-                                          HorizontalAlignment="Right"
+                                          Grid.Column="1"
                                           VerticalAlignment="Center"
-                                          Width="180"
+                                          Width="220"
                                           CornerRadius="6"
+                                          AutomationProperties.Name="Popup position"
                                           SelectionChanged="SettingControl_Changed">
                                     <ComboBoxItem Content="Near cursor" />
                                     <ComboBoxItem Content="Last position" />
@@ -106,111 +115,132 @@
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Auto-paste on paste action" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Immediately send Ctrl+V into the previous window when pasting a clip" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="AutoPasteSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Auto-paste delay (ms)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Wait time before injecting Ctrl+V (increase slightly for slow apps or remote desktops)" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-                                <NumberBox x:Name="PasteDelayBox" Minimum="10" Maximum="300" SpinButtonPlacementMode="Compact" Width="120" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Hide when clicking outside" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Automatically dismiss to the system tray on focus loss" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="HideOnDeactivateSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Start with Windows" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Launch DittoFluent silently in the system tray at sign-in" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="StartupSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
-                            </Grid>
-                        </Border>
-
-                        <!-- Elevated Paste Mode (Administrator) -->
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid ColumnSpacing="12">
+                            <Grid ColumnSpacing="24">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-paste on paste action" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Immediately send Ctrl+V into the previous window when pasting a clip" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AutoPasteSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Auto-paste on paste action" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Auto-paste delay (ms)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Wait time before injecting Ctrl+V (increase slightly for slow apps or remote desktops)" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <NumberBox x:Name="PasteDelayBox" Grid.Column="1" Minimum="10" Maximum="300" SpinButtonPlacementMode="Compact" Width="130" VerticalAlignment="Center" AutomationProperties.Name="Auto-paste delay in milliseconds" ValueChanged="NumberSetting_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Hide when clicking outside" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Automatically dismiss to the system tray when clicking another window" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="HideOnDeactivateSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Hide when clicking outside" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="Startup &amp; Privileges" Style="{StaticResource FluentSectionHeaderStyle}" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Start with Windows" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Launch DittoFluent silently in the system tray when you sign in" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="StartupSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Start with Windows" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <TextBlock Text="Elevated paste mode (Administrator)" Style="{StaticResource FluentSubtitleStyle}" />
                                         <Border x:Name="ElevatedModeBadge"
                                                 Visibility="Collapsed"
                                                 CornerRadius="10"
-                                                Padding="7,1"
+                                                Padding="8,1"
                                                 VerticalAlignment="Center"
                                                 Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                             <TextBlock Text="Active"
                                                        FontFamily="{StaticResource FluentSmallFont}"
-                                                       FontSize="10"
+                                                       FontSize="10.5"
                                                        FontWeight="SemiBold"
                                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                                         </Border>
                                     </StackPanel>
                                     <TextBlock x:Name="ElevatedStatusText"
                                                Text="Paste automatically into elevated Administrator apps (PowerShell, Registry Editor, Task Manager) just like Windows Clipboard. Approves UAC once and starts elevated at login without prompts."
-                                               Style="{StaticResource FluentCaptionStyle}"
-                                               TextWrapping="Wrap" />
+                                               Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="RunElevatedSwitch"
                                               Grid.Column="1"
-                                              HorizontalAlignment="Right"
-                                              VerticalAlignment="Center"
-                                              OnContent="On"
-                                              OffContent="Off"
+                                              Style="{StaticResource FluentSettingsToggleStyle}"
+                                              AutomationProperties.Name="Elevated paste mode"
                                               Toggled="RunElevatedSwitch_Toggled" />
                             </Grid>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 2: SHORTCUTS & MOUSE ACTIONS -->
-                    <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed" Spacing="10">
-                        <Grid Margin="0,0,0,4">
-                            <TextBlock Text="Shortcuts &amp; Mouse" Style="{StaticResource FluentTitleStyle}" VerticalAlignment="Center" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 2: SHORTCUTS & MOUSE ACTIONS                  -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionShortcuts" Visibility="Collapsed" Spacing="6">
+                        <Grid ColumnSpacing="16" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Shortcuts &amp; Mouse" Style="{StaticResource FluentTitleStyle}" VerticalAlignment="Center" />
                             <Button x:Name="ResetShortcutsButton"
+                                    Grid.Column="1"
                                     Content="Reset All to Defaults"
-                                    HorizontalAlignment="Right"
                                     VerticalAlignment="Center"
                                     CornerRadius="6"
-                                    Click="ResetShortcutsButton_Click"
-                                    ToolTipService.ToolTip="Restore default mouse actions, global hotkeys, and in-app keyboard shortcuts" />
+                                    Padding="14,7"
+                                    AutomationProperties.Name="Reset all shortcuts and mouse actions to defaults"
+                                    Click="ResetShortcutsButton_Click" />
                         </Grid>
 
-                        <!-- Mouse Click Actions Card -->
+                        <TextBlock Text="Mouse Actions on Clip Cards" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
                             <StackPanel Spacing="12">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Mouse actions on clip cards" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Customize what Left Click, Double Click, and Middle Click do in the clip list" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Left click" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Default: Select clip only (view in preview side panel)" Style="{StaticResource FluentCaptionStyle}" />
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Left click" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Default: Select clip only (view in preview side panel)" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="LeftClickActionCombo" HorizontalAlignment="Right" Width="215" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="LeftClickActionCombo" Grid.Column="1" Width="220" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Left click action" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="Select clip only" />
                                         <ComboBoxItem Content="Select &amp; open preview pane" />
                                         <ComboBoxItem Content="Paste clip" />
@@ -223,12 +253,18 @@
                                     </ComboBox>
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Double click" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Default: Paste clip into active app" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Double click" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Default: Paste clip into active app" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="DoubleClickActionCombo" HorizontalAlignment="Right" Width="215" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="DoubleClickActionCombo" Grid.Column="1" Width="220" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Double click action" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="Select clip only" />
                                         <ComboBoxItem Content="Select &amp; open preview pane" />
                                         <ComboBoxItem Content="Paste clip" />
@@ -241,12 +277,18 @@
                                     </ComboBox>
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Middle click" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Default: Paste as plain unformatted text" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Middle click" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Default: Paste as plain unformatted text" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="MiddleClickActionCombo" HorizontalAlignment="Right" Width="215" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="MiddleClickActionCombo" Grid.Column="1" Width="220" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Middle click action" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="Select clip only" />
                                         <ComboBoxItem Content="Select &amp; open preview pane" />
                                         <ComboBoxItem Content="Paste clip" />
@@ -261,167 +303,148 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Global System Hotkeys Card -->
+                        <TextBlock Text="Global System Hotkeys" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Global system hotkeys" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Work anywhere in Windows — click any shortcut button and press your desired key combination" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-
-                                <Grid ColumnSpacing="10">
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Open DittoFluent" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock x:Name="OpenHotkeyStatusText" Text="Toggle clipboard popup anywhere" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Open DittoFluent" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock x:Name="OpenHotkeyStatusText" Text="Toggle clipboard popup anywhere in Windows" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Button x:Name="RecordOpenHotkeyBtn" Content="Win + `" MinWidth="150" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="open" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="open" ToolTipService.ToolTip="Disable hotkey">
-                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="RecordOpenHotkeyBtn" Content="Ctrl + `" MinWidth="156" CornerRadius="6" AutomationProperties.Name="Record open DittoFluent hotkey" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="open" />
+                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" AutomationProperties.Name="Clear open hotkey" Click="ClearHotkeyBtn_Click" Tag="open" ToolTipService.ToolTip="Disable hotkey">
+                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" />
                                         </Button>
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid ColumnSpacing="10">
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Global plain-text paste" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock x:Name="PlainHotkeyStatusText" Text="Paste clipboard as plain unformatted text anywhere" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Global plain-text paste" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock x:Name="PlainHotkeyStatusText" Text="Paste clipboard as plain unformatted text anywhere" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Button x:Name="RecordPlainHotkeyBtn" Content="Ctrl + Shift + V" MinWidth="150" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="plain" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="plain" ToolTipService.ToolTip="Disable hotkey">
-                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="RecordPlainHotkeyBtn" Content="Ctrl + Shift + V" MinWidth="156" CornerRadius="6" AutomationProperties.Name="Record plain text paste hotkey" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="plain" />
+                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" AutomationProperties.Name="Clear plain text hotkey" Click="ClearHotkeyBtn_Click" Tag="plain" ToolTipService.ToolTip="Disable hotkey">
+                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" />
                                         </Button>
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid ColumnSpacing="10">
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Sequential queue paste (FIFO)" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock x:Name="QueueHotkeyStatusText" Text="Paste the next queued clip in order" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Sequential queue paste (FIFO)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock x:Name="QueueHotkeyStatusText" Text="Paste the next queued clip in FIFO order" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Button x:Name="RecordQueueHotkeyBtn" Content="Ctrl + Alt + V" MinWidth="150" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="queue" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="queue" ToolTipService.ToolTip="Disable hotkey">
-                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Button x:Name="RecordQueueHotkeyBtn" Content="Ctrl + Alt + V" MinWidth="156" CornerRadius="6" AutomationProperties.Name="Record sequential queue paste hotkey" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="queue" />
+                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" AutomationProperties.Name="Clear queue paste hotkey" Click="ClearHotkeyBtn_Click" Tag="queue" ToolTipService.ToolTip="Disable hotkey">
+                                            <FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" />
                                         </Button>
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <!-- In-App Keyboard Shortcuts Card -->
+                        <TextBlock Text="In-App Keyboard Shortcuts" Style="{StaticResource FluentSectionHeaderStyle}" />
                         <InfoBar x:Name="ShortcutConflictInfoBar" IsOpen="False" Severity="Warning" CornerRadius="8" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="9">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="In-app keyboard shortcuts" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Click any shortcut to record a new key or modifier combo (Esc cancels · × disables). Alt+1..9 always quick-pastes top 9 clips." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Click any button and press a key combination (Esc cancels · × disables). Alt+1..9 always quick-pastes your top 9 clips." Style="{StaticResource FluentSettingDescriptionStyle}" Margin="0,0,0,4" />
 
-                                <Grid>
-                                    <TextBlock Text="Paste selected clip" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbPasteBtn" Content="Enter" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_paste" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_paste" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Paste selected clip" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbPasteBtn" Content="Enter" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_paste" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_paste" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Paste as plain text" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbPastePlainBtn" Content="Shift + Enter" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_paste_plain" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_paste_plain" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Paste as plain text" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbPastePlainBtn" Content="Shift + Enter" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_paste_plain" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_paste_plain" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Toggle preview side panel" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbPreviewBtn" Content="Space" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_preview" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_preview" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Toggle preview side panel" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbPreviewBtn" Content="Space" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_preview" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_preview" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Pin or unpin clip" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbPinBtn" Content="Ctrl + P" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_pin" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_pin" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Pin or unpin clip" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbPinBtn" Content="Ctrl + P" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_pin" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_pin" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Edit clip &amp; alias" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbEditBtn" Content="Ctrl + E" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_edit" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_edit" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Edit clip &amp; alias" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbEditBtn" Content="Ctrl + E" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_edit" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_edit" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Delete selected clip(s)" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbDeleteBtn" Content="Delete" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_delete" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_delete" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Delete selected clip(s)" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbDeleteBtn" Content="Delete" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_delete" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_delete" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Focus search bar" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbSearchBtn" Content="Ctrl + F" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_search" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_search" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Focus search bar" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbSearchBtn" Content="Ctrl + F" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_search" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_search" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Open Settings" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbSettingsBtn" Content="Ctrl + ," MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_settings" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_settings" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Open Settings" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbSettingsBtn" Content="Ctrl + ," MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_settings" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_settings" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Add selected clip(s) to queue" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbQueueBtn" Content="Ctrl + Q" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_queue" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_queue" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Add selected clip(s) to queue" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbQueueBtn" Content="Ctrl + Q" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_queue" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_queue" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Extract text from image (OCR)" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbOcrBtn" Content="Ctrl + O" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_ocr" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_ocr" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Extract text from image (OCR)" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbOcrBtn" Content="Ctrl + O" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_ocr" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_ocr" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
-
-                                <Grid>
-                                    <TextBlock Text="Create new clip group" VerticalAlignment="Center" FontSize="13" />
-                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                        <Button x:Name="RecordKbGroupBtn" Content="Ctrl + N" MinWidth="140" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_group" />
-                                        <Button Style="{StaticResource FluentMiniActionButtonStyle}" Click="ClearHotkeyBtn_Click" Tag="kb_group" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="10" /></Button>
-                                    </StackPanel>
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+                                <Grid ColumnSpacing="24"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Create new clip group" VerticalAlignment="Center" FontSize="13.5" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"><Button x:Name="RecordKbGroupBtn" Content="Ctrl + N" MinWidth="148" CornerRadius="6" Click="RecordHotkeyBtn_Click" KeyDown="HotkeyRecorder_KeyDown" Tag="kb_group" /><Button Style="{StaticResource FluentMiniActionButtonStyle}" Width="30" Height="30" Click="ClearHotkeyBtn_Click" Tag="kb_group" ToolTipService.ToolTip="Clear shortcut"><FontIcon Glyph="&#xE711;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" /></Button></StackPanel>
                                 </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 3: APPEARANCE (WINUI 3 / FLUENT DESIGN) -->
-                    <StackPanel x:Name="SectionAppearance" Visibility="Collapsed" Spacing="8">
-                        <TextBlock Text="Appearance" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 3: APPEARANCE (WINUI 3 / FLUENT DESIGN 2)     -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionAppearance" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="Appearance" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
+
+                        <TextBlock Text="Theme &amp; Surface" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="App theme" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Match Windows theme or lock to Light / Dark Fluent mode" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Match your Windows theme or lock to Light or Dark Fluent mode" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ComboBox x:Name="ThemeModeCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                <ComboBox x:Name="ThemeModeCombo" Grid.Column="1" Width="210" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="App theme" SelectionChanged="SettingControl_Changed">
                                     <ComboBoxItem Content="Use system setting" />
                                     <ComboBoxItem Content="Light" />
                                     <ComboBoxItem Content="Dark" />
@@ -430,12 +453,13 @@
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Fluent backdrop material" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Choose translucent Mica Alt, Mica, Desktop Acrylic, or Solid" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Choose translucent Mica Alt, Mica, Desktop Acrylic, or Solid Surface" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ComboBox x:Name="BackdropModeCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                <ComboBox x:Name="BackdropModeCombo" Grid.Column="1" Width="210" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Fluent backdrop material" SelectionChanged="SettingControl_Changed">
                                     <ComboBoxItem Content="Mica Alt (Fluent 2)" />
                                     <ComboBoxItem Content="Mica" />
                                     <ComboBoxItem Content="Desktop Acrylic" />
@@ -445,12 +469,26 @@
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Card density" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Adjust vertical spacing inside clip cards" Style="{StaticResource FluentCaptionStyle}" />
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Smooth Fluent open animation" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Subtle 110ms fade-in when opening DittoFluent (honors Windows Animation settings)" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ComboBox x:Name="CardDensityCombo" HorizontalAlignment="Right" Width="190" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                <ToggleSwitch x:Name="EntranceAnimSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Smooth Fluent open animation" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="Clip List &amp; Typography" Style="{StaticResource FluentSectionHeaderStyle}" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Card density" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Adjust vertical spacing inside clip cards (choose Ultra-Compact for 1-line power mode)" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="CardDensityCombo" Grid.Column="1" Width="210" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Card density" SelectionChanged="SettingControl_Changed">
                                     <ComboBoxItem Content="Compact" />
                                     <ComboBoxItem Content="Comfortable" />
                                     <ComboBoxItem Content="Cozy" />
@@ -460,104 +498,108 @@
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Clip text font size" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Adjust Segoe UI Variable Text size inside clip cards" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Adjust Segoe UI Variable Text size inside clip cards" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Slider x:Name="FontSizeSlider" Minimum="11" Maximum="17" StepFrequency="1" Width="120" ValueChanged="SliderSetting_Changed" />
-                                    <TextBlock x:Name="FontSizeValueText" Text="13px" Style="{StaticResource FluentCaptionStyle}" VerticalAlignment="Center" Width="32" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                    <Slider x:Name="FontSizeSlider" Minimum="11" Maximum="17" StepFrequency="1" Width="136" AutomationProperties.Name="Clip text font size" ValueChanged="SliderSetting_Changed" />
+                                    <TextBlock x:Name="FontSizeValueText" Text="13px" Style="{StaticResource FluentSettingDescriptionStyle}" VerticalAlignment="Center" Width="36" TextAlignment="Right" />
                                 </StackPanel>
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Preview lines per card" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Maximum lines shown before truncating in the list" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Maximum lines shown before truncating in the clip list" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <NumberBox x:Name="PreviewLinesBox" Minimum="1" Maximum="4" SpinButtonPlacementMode="Compact" Width="110" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                <NumberBox x:Name="PreviewLinesBox" Grid.Column="1" Minimum="1" Maximum="4" SpinButtonPlacementMode="Compact" Width="120" VerticalAlignment="Center" AutomationProperties.Name="Preview lines per card" ValueChanged="NumberSetting_Changed" />
                             </Grid>
                         </Border>
 
+                        <TextBlock Text="Visual Aids &amp; Organization" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Show image thumbnails" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Render WIC hardware-scaled thumbnails with bounded LRU cache" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Render WIC hardware-scaled thumbnails with bounded LRU cache" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="ShowThumbnailsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="ShowThumbnailsSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Show image thumbnails" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Show quick-paste numbers (1–9)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Display Alt+1 through Alt+9 keycap badges on top clips" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Display Alt+1 through Alt+9 keycap badges on your top clips" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="ShowQuickNumbersSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="ShowQuickNumbersSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Show quick-paste numbers" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Preview follows mouse hover" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Update the side preview drawer live as your cursor moves over clips" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Update the side preview drawer live as your cursor moves over clips" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="HoverPreviewSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="HoverPreviewSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Preview follows mouse hover" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Smooth Fluent open animation" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Subtle 110ms fade-in when opening DittoFluent (honors Windows Animation settings)" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="EntranceAnimSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Visual time-group headers" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Group clips under subtle Pinned, Today, Yesterday, This Week &amp; Older dividers" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Group clips under subtle Pinned, Today, Yesterday, This Week &amp; Older dividers" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="TimeGroupHeadersSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="TimeGroupHeadersSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Visual time-group headers" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Subtle card tint for color tags" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Add a soft accent wash to color-tagged clips so categories stand out at a glance" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Add a soft accent wash to color-tagged clips so categories stand out at a glance" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="TintColorTagCardsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="TintColorTagCardsSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Subtle card tint for color tags" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 4: PERFORMANCE & HISTORY -->
-                    <StackPanel x:Name="SectionPerformance" Visibility="Collapsed" Spacing="8">
-                        <TextBlock Text="Performance &amp; History" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 4: PERFORMANCE & HISTORY                      -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionPerformance" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="Performance &amp; History" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
+
+                        <TextBlock Text="Live Resource Monitor" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <Grid>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="Live resource monitor" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Real-time native C++ memory, database footprint, and search latency" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Native C++ telemetry" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Real-time memory working set, database footprint, and search latency" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <Button Content="Refresh" HorizontalAlignment="Right" CornerRadius="6" Click="RefreshStatsButton_Click" />
+                                    <Button Grid.Column="1" Content="Refresh" VerticalAlignment="Center" CornerRadius="6" Click="RefreshStatsButton_Click" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="10">
+                                <Grid ColumnSpacing="12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="*" />
@@ -565,261 +607,247 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
-                                    <Border Grid.Column="0" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                        <StackPanel Spacing="2">
+                                    <Border Grid.Column="0" CornerRadius="6" Padding="12,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="3">
                                             <TextBlock Text="Working Set" Style="{StaticResource FluentCaptionStyle}" />
-                                            <TextBlock x:Name="StatRamText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="StatRamText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="17" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Border>
-                                    <Border Grid.Column="1" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                        <StackPanel Spacing="2">
+                                    <Border Grid.Column="1" CornerRadius="6" Padding="12,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="3">
                                             <TextBlock Text="Database Size" Style="{StaticResource FluentCaptionStyle}" />
-                                            <TextBlock x:Name="StatDbSizeText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="StatDbSizeText" Text="-- MB" FontFamily="{StaticResource FluentDisplayFont}" FontSize="17" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Border>
-                                    <Border Grid.Column="2" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                        <StackPanel Spacing="2">
+                                    <Border Grid.Column="2" CornerRadius="6" Padding="12,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="3">
                                             <TextBlock Text="Total Clips" Style="{StaticResource FluentCaptionStyle}" />
-                                            <TextBlock x:Name="StatClipsText" Text="0" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="StatClipsText" Text="0" FontFamily="{StaticResource FluentDisplayFont}" FontSize="17" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Border>
-                                    <Border Grid.Column="3" CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                        <StackPanel Spacing="2">
+                                    <Border Grid.Column="3" CornerRadius="6" Padding="12,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                        <StackPanel Spacing="3">
                                             <TextBlock Text="Last Search" Style="{StaticResource FluentCaptionStyle}" />
-                                            <TextBlock x:Name="StatSearchText" Text="-- µs" FontFamily="{StaticResource FluentDisplayFont}" FontSize="16" FontWeight="SemiBold" />
+                                            <TextBlock x:Name="StatSearchText" Text="-- µs" FontFamily="{StaticResource FluentDisplayFont}" FontSize="17" FontWeight="SemiBold" />
                                         </StackPanel>
                                     </Border>
                                 </Grid>
 
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Trim RAM Now" CornerRadius="6" Click="TrimMemoryButton_Click"
-                                            ToolTipService.ToolTip="Clear thumbnail cache, shrink SQLite page cache, and trim OS working set" />
-                                    <Button Content="Optimize &amp; Vacuum DB" CornerRadius="6" Click="VacuumDbButton_Click"
-                                            ToolTipService.ToolTip="Compact SQLite storage and rebuild query statistics" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Trim RAM Now" CornerRadius="6" Padding="14,7" Click="TrimMemoryButton_Click" />
+                                    <Button Content="Optimize &amp; Vacuum DB" CornerRadius="6" Padding="14,7" Click="VacuumDbButton_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
+                        <TextBlock Text="Memory &amp; Retention" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Trim memory when hidden to tray" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Release decoded thumbnails and trim working set automatically on dismiss" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Release decoded thumbnails and trim OS working set automatically on dismiss" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="TrimMemorySwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="TrimMemorySwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Trim memory when hidden to tray" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Store compressed PNG instead of raw CF_DIB" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Cuts screenshot database bloat by up to 85% with lossless quality" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Cuts screenshot database bloat by up to 85% with lossless quality" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="PngOnlySwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="PngOnlySwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Store compressed PNG instead of raw DIB" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Deduplicate repeated clips" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Move existing matching clip to the top instead of storing duplicates" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Move existing matching clip to the top instead of storing duplicate copies" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="DeduplicateSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="DeduplicateSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Deduplicate repeated clips" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Maximum stored clips" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Pinned clips are never auto-deleted" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Pinned and locked clips are never auto-deleted" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <NumberBox x:Name="MaxClipsBox" Minimum="50" Maximum="25000" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                <NumberBox x:Name="MaxClipsBox" Grid.Column="1" Minimum="50" Maximum="25000" SpinButtonPlacementMode="Compact" Width="136" VerticalAlignment="Center" AutomationProperties.Name="Maximum stored clips" ValueChanged="NumberSetting_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Auto-expire unpinned clips (days)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Set to 0 to keep unpinned clips indefinitely" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Set to 0 to keep unpinned clips indefinitely" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <NumberBox x:Name="ExpireDaysBox" Minimum="0" Maximum="3650" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                <NumberBox x:Name="ExpireDaysBox" Grid.Column="1" Minimum="0" Maximum="3650" SpinButtonPlacementMode="Compact" Width="136" VerticalAlignment="Center" AutomationProperties.Name="Auto-expire unpinned clips in days" ValueChanged="NumberSetting_Changed" />
                             </Grid>
                         </Border>
 
+                        <TextBlock Text="Storage Breakdown" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <Grid>
-                                    <StackPanel Spacing="2">
-                                        <TextBlock Text="Storage breakdown — Largest clips" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Delete oversized screenshots or blobs to reclaim database space immediately" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="2">
+                                        <TextBlock Text="Largest clips" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Delete oversized screenshots or blobs to reclaim database space immediately" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <Button Content="Refresh List" HorizontalAlignment="Right" CornerRadius="6" Click="RefreshLargestButton_Click" />
+                                    <Button Grid.Column="1" Content="Refresh List" VerticalAlignment="Center" CornerRadius="6" Click="RefreshLargestButton_Click" />
                                 </Grid>
                                 <StackPanel x:Name="LargestClipsPanel" Spacing="6" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 5: PRIVACY & FILTERS -->
-                    <StackPanel x:Name="SectionPrivacy" Visibility="Collapsed" Spacing="8">
-                        <TextBlock Text="Privacy &amp; Filters" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 5: PRIVACY & PER-APP RULES                    -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionPrivacy" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="Privacy &amp; Per-App Rules" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
+
+                        <TextBlock Text="Sensitive Content Protection" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Honor password-manager privacy flags" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Automatically ignore sensitive clips marked by 1Password, Bitwarden, KeePass &amp; Windows" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Automatically ignore sensitive clips marked by 1Password, Bitwarden, KeePass &amp; Windows" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="PrivacyFormatsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="PrivacyFormatsSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Honor password-manager privacy flags" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Auto-expire OTP codes, API keys &amp; tokens" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Automatically purge 6–8 digit OTPs, JWTs, API keys &amp; secret URLs after timeout" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="Automatically purge 6–8 digit OTPs, JWTs, API keys &amp; secret URLs after timeout" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="AutoExpireSecretsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                <ToggleSwitch x:Name="AutoExpireSecretsSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Auto-expire OTP codes and tokens" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                     <TextBlock Text="Secret auto-expiry timeout (seconds)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="How long detected OTPs and tokens stay in history before deletion" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Text="How long detected OTPs and tokens stay in history before automatic deletion" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <NumberBox x:Name="SecretExpireSecondsBox" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Compact" Width="130" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                <NumberBox x:Name="SecretExpireSecondsBox" Grid.Column="1" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Compact" Width="136" VerticalAlignment="Center" AutomationProperties.Name="Secret auto-expiry timeout in seconds" ValueChanged="NumberSetting_Changed" />
                             </Grid>
                         </Border>
 
+                        <TextBlock Text="Per-App Rules &amp; Exclusions" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="8">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Excluded applications" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Semicolon-separated executable names never recorded by DittoFluent" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
+                            <StackPanel Spacing="14">
                                 <TextBox x:Name="ExcludedAppsBox"
+                                         Header="Excluded applications (never recorded)"
                                          PlaceholderText="KeePass.exe;1Password.exe;Bitwarden.exe"
                                          CornerRadius="6"
+                                         AutomationProperties.Name="Excluded applications"
                                          TextChanged="ExcludedAppsBox_TextChanged" />
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Smart per-app paste &amp; grouping rules" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Customize paste behavior and automatic group organization per Windows application" Style="{StaticResource FluentCaptionStyle}" />
-                                </StackPanel>
                                 <TextBox x:Name="PlainTextAppsBox"
                                          Header="Always paste plain text in these apps"
                                          PlaceholderText="WINWORD.EXE;OUTLOOK.EXE;notepad.exe"
                                          CornerRadius="6"
+                                         AutomationProperties.Name="Always plain text apps"
                                          TextChanged="ExcludedAppsBox_TextChanged" />
                                 <TextBox x:Name="ShiftInsertAppsBox"
                                          Header="Use Shift+Insert instead of Ctrl+V (legacy terminals)"
                                          PlaceholderText="mintty.exe;putty.exe;kitty.exe;ConEmu64.exe;bash.exe"
                                          CornerRadius="6"
+                                         AutomationProperties.Name="Shift+Insert terminal apps"
                                          TextChanged="ExcludedAppsBox_TextChanged" />
                                 <TextBox x:Name="AutoGroupRulesBox"
                                          Header="Auto-group copied clips by source app (exe=GroupName)"
                                          PlaceholderText="Code.exe=VS Code;chrome.exe=Browser"
                                          CornerRadius="6"
+                                         AutomationProperties.Name="Auto-group rules"
                                          TextChanged="ExcludedAppsBox_TextChanged" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 6: IMPORT & DATA -->
-                    <StackPanel x:Name="SectionData" Visibility="Collapsed" Spacing="8">
-                        <TextBlock Text="Import &amp; Data" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,8" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 6: BACKUP, SYNC & IMPORT                      -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionData" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="Backup &amp; Sync" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
+
+                        <TextBlock Text="Backups &amp; Recovery" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Import from classic Ditto (Ditto.db)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Safely reads your classic Ditto.db in read-only mode, imports clips, pins &amp; groups, and compresses redundant raw bitmaps into PNG." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Automatic 3-day rolling backups" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Silently creates crash-safe daily snapshots of clips.db so your history is always recoverable" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoBackupsSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Automatic 3-day rolling backups" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Restore Rolling Backup…" CornerRadius="6" Padding="14,7" Click="RestoreRollingBackup_Click" />
+                                    <Button Content="Open Backups Folder" CornerRadius="6" Padding="14,7" Click="OpenBackupsFolder_Click" />
                                 </StackPanel>
 
-                                <TextBox x:Name="DittoPathBox"
-                                         Header="Classic Ditto.db path"
-                                         CornerRadius="6"
-                                         PlaceholderText="C:\Users\...\AppData\Roaming\Ditto\Ditto.db" />
-
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="ImportDittoButton"
-                                            Content="Import from Ditto.db"
-                                            Style="{StaticResource AccentButtonStyle}"
-                                            CornerRadius="6"
-                                            Click="ImportDittoButton_Click" />
-                                    <Button Content="Open Data Folder"
-                                            CornerRadius="6"
-                                            Click="OpenDataFolderButton_Click" />
-                                </StackPanel>
-
-                                <InfoBar x:Name="ImportResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
+                                <TextBlock x:Name="PortableModeStatusText"
+                                           Text="Standard install mode · Place an empty portable.flag file beside DittoFluent.exe for self-contained USB portable mode."
+                                           Style="{StaticResource FluentSettingDescriptionStyle}" />
                             </StackPanel>
                         </Border>
 
-                        <!-- Portable & Encrypted Backup / Restore Card -->
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Backup &amp; Restore" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Export your clips, pins, groups &amp; hotkeys to a portable bundle or a Windows DPAPI-encrypted backup." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="Manual Export &amp; Restore" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Export clips, pins, groups &amp; hotkeys to a portable bundle or a Windows DPAPI-encrypted backup file." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Export Portable…" CornerRadius="6" Click="ExportPortableBackup_Click"
-                                            ToolTipService.ToolTip="Export clips and groups to a portable backup file for any PC" />
-                                    <Button Content="Export Encrypted…" CornerRadius="6" Click="ExportEncryptedBackup_Click"
-                                            ToolTipService.ToolTip="Export encrypted backup protected by your Windows user account (DPAPI)" />
-                                    <Button Content="Import Backup…" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" Click="ImportBackup_Click"
-                                            ToolTipService.ToolTip="Import a portable or encrypted DittoFluent backup (skips duplicates)" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Export Portable…" CornerRadius="6" Padding="14,7" Click="ExportPortableBackup_Click" />
+                                    <Button Content="Export Encrypted…" CornerRadius="6" Padding="14,7" Click="ExportEncryptedBackup_Click" />
+                                    <Button Content="Import Backup…" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" Padding="14,7" Click="ImportBackup_Click" />
                                 </StackPanel>
                                 <InfoBar x:Name="BackupResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
                             </StackPanel>
                         </Border>
 
-                        <!-- Automatic Rolling Daily Backups & Portable Mode Card -->
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Automatic 3-day rolling backups" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Silently creates crash-safe daily snapshots of clips.db so history is never lost" Style="{StaticResource FluentCaptionStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="AutoBackupsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
-                                </Grid>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Restore Rolling Backup…" CornerRadius="6" Click="RestoreRollingBackup_Click"
-                                            ToolTipService.ToolTip="Restore clips.db from a recent daily snapshot" />
-                                    <Button Content="Open Backups Folder" CornerRadius="6" Click="OpenBackupsFolder_Click" />
-                                </StackPanel>
-                                <TextBlock x:Name="PortableModeStatusText"
-                                           Text="Standard install mode · Place an empty portable.flag file beside DittoFluent.exe for self-contained USB portable mode."
-                                           Style="{StaticResource FluentCaptionStyle}"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
+                        <TextBlock Text="Multi-PC Encrypted Folder Sync" Style="{StaticResource FluentSectionHeaderStyle}" />
 
-                        <!-- Multi-PC Encrypted Cloud Folder Sync Card -->
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Multi-PC Encrypted Folder Sync" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Sync clips across PCs using AES-256-GCM encrypted delta files in OneDrive, Dropbox, Google Drive, or Syncthing — zero server required." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Enable encrypted folder sync" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Sync clips across PCs using AES-256-GCM encrypted delta files in OneDrive, Dropbox, Google Drive, or Syncthing — zero server required." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnableCloudSyncSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="EnableCloudSyncSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable multi-PC encrypted folder sync" Toggled="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid ColumnSpacing="8">
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -829,10 +857,12 @@
                                              Header="Cloud-synced folder path"
                                              PlaceholderText="C:\Users\...\OneDrive\DittoFluentSync"
                                              CornerRadius="6"
+                                             AutomationProperties.Name="Cloud-synced folder path"
                                              TextChanged="ExcludedAppsBox_TextChanged" />
                                     <Button Grid.Column="1"
                                             Content="Browse…"
                                             VerticalAlignment="Bottom"
+                                            Padding="14,7"
                                             CornerRadius="6"
                                             Click="BrowseSyncFolder_Click" />
                                 </Grid>
@@ -841,12 +871,14 @@
                                              Header="Sync encryption passphrase (use the same passphrase on every PC)"
                                              PlaceholderText="Enter a strong passphrase…"
                                              CornerRadius="6"
+                                             AutomationProperties.Name="Sync encryption passphrase"
                                              PasswordChanged="SyncPassphrase_Changed" />
 
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
                                     <Button x:Name="SyncNowButton"
                                             Content="Sync Now"
                                             Style="{StaticResource AccentButtonStyle}"
+                                            Padding="16,7"
                                             CornerRadius="6"
                                             Click="SyncNowButton_Click" />
                                 </StackPanel>
@@ -855,126 +887,169 @@
                             </StackPanel>
                         </Border>
 
+                        <TextBlock Text="Classic Ditto Import &amp; Maintenance" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <Grid>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Clear unpinned clipboard history" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Deletes all non-pinned clips and vacuums the database" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="Import from classic Ditto (Ditto.db)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Safely reads your classic Ditto.db in read-only mode, imports clips, pins &amp; groups, and compresses raw bitmaps into PNG." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                 </StackPanel>
-                                <Button Content="Clear History"
-                                        HorizontalAlignment="Right"
-                                        CornerRadius="6"
-                                        Click="PurgeHistoryButton_Click" />
+
+                                <TextBox x:Name="DittoPathBox"
+                                         Header="Classic Ditto.db path"
+                                         CornerRadius="6"
+                                         PlaceholderText="C:\Users\...\AppData\Roaming\Ditto\Ditto.db" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="ImportDittoButton"
+                                            Content="Import from Ditto.db"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Padding="14,7"
+                                            CornerRadius="6"
+                                            Click="ImportDittoButton_Click" />
+                                    <Button Content="Open Data Folder"
+                                            Padding="14,7"
+                                            CornerRadius="6"
+                                            Click="OpenDataFolderButton_Click" />
+                                </StackPanel>
+
+                                <InfoBar x:Name="ImportResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid ColumnSpacing="24">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="Clear unpinned clipboard history" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Deletes all non-pinned, unlocked clips and compacts the SQLite database" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Clear History" VerticalAlignment="Center" Padding="14,7" CornerRadius="6" Click="PurgeHistoryButton_Click" />
                             </Grid>
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 7: OFFLINE AI & ENHANCED OCR -->
-                    <StackPanel x:Name="SectionAi" Visibility="Collapsed" Spacing="10">
-                        <TextBlock Text="Offline AI &amp; OCR" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,4" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 7: OFFLINE AI & ENHANCED OCR                  -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionAi" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="Offline AI &amp; OCR" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
 
-                        <!-- Enhanced Native OCR Card (Always Enabled, 0 MB Extra) -->
+                        <TextBlock Text="Enhanced Native Windows OCR (0 MB extra)" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Enhanced Native Windows OCR (0 MB extra)" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="2x–3x WIC upscaling, automatic dark-mode inversion, contrast stretch, unsharp-mask sharpening, white edge padding, dual-pass fallback &amp; column/line layout preservation." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
-
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Enhanced OCR preprocessing &amp; dual-pass fallback" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Dramatically improves accuracy on small, dark-theme, or blurry screenshots" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Enhanced OCR preprocessing &amp; dual-pass fallback" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="2×–3× WIC upscaling, auto dark-mode inversion, contrast stretch, unsharp-mask sharpening, white padding &amp; column/line layout preservation." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnhancedOcrSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="EnhancedOcrSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enhanced OCR preprocessing" Toggled="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="OCR recognition language" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Choose from installed Windows OCR language packs or Auto" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="OCR recognition language" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Select an installed Windows OCR language pack or Auto" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="OcrLanguageCombo" HorizontalAlignment="Right" Width="230" CornerRadius="6" SelectionChanged="SettingControl_Changed" />
+                                    <ComboBox x:Name="OcrLanguageCombo" Grid.Column="1" Width="240" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="OCR recognition language" SelectionChanged="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Background auto-OCR indexing into search" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Automatically indexes copied screenshots into SQLite FTS5 (skips excluded apps, private formats, locked/ephemeral clips &amp; detected secrets)" Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" MaxWidth="430" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Background auto-OCR indexing into search" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Indexes copied screenshots into SQLite FTS5 so you can search image text. Skips excluded apps, private formats, locked/ephemeral clips &amp; detected secrets." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="AutoOcrIndexSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="AutoOcrIndexSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Background auto-OCR indexing" Toggled="SettingControl_Changed" />
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <!-- Optional 100% Offline Local AI Engine Card -->
+                        <TextBlock Text="Optional 100% Offline Local AI Engine" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Optional 100% Offline Local AI Engine" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Runs in an isolated child process (DittoFluentAI.exe) over a user-SID-restricted Named Pipe with zero network access. Launches on demand and auto-exits when idle so AI RAM returns to 0 MB." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Runs inside an isolated child worker (DittoFluentAI.exe) over a user-SID-restricted Named Pipe with zero network access. Launches on demand and exits when idle so AI RAM returns to 0 MB." Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Enable Offline Local AI" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Opt-in: enables local LLM writing, summaries, code explanation, OCR repair &amp; multi-clip synthesis" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Enable Offline Local AI" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Opt-in: enables local LLM writing, summaries, code explanation, OCR repair &amp; multi-clip synthesis" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnableOfflineAiSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="EnableOfflineAiSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable Offline Local AI" Toggled="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Offline Semantic Search" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Find clips by meaning using local embeddings (toggle ✦ in the search bar)" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Offline Semantic Search" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Find clips by meaning using local embeddings (toggle ✦ in the search bar)" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnableSemanticSearchSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="EnableSemanticSearchSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Offline Semantic Search" Toggled="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Prefer Vulkan GPU acceleration" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Automatically falls back to AVX2 CPU when Vulkan GPU is unavailable" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Prefer Vulkan GPU acceleration" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Automatically falls back to AVX2 CPU when a Vulkan GPU is unavailable" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="PreferGpuSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="PreferGpuSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Prefer Vulkan GPU acceleration" Toggled="SettingControl_Changed" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Idle worker auto-unload (seconds)" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="DittoFluentAI.exe exits automatically after inactivity so RAM returns to 0 MB" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Idle worker auto-unload (seconds)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="DittoFluentAI.exe exits automatically after inactivity so AI RAM returns to 0 MB" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <NumberBox x:Name="AiIdleUnloadBox" Minimum="30" Maximum="300" SpinButtonPlacementMode="Compact" Width="120" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                    <NumberBox x:Name="AiIdleUnloadBox" Grid.Column="1" Minimum="30" Maximum="300" SpinButtonPlacementMode="Compact" Width="130" VerticalAlignment="Center" AutomationProperties.Name="Idle worker auto-unload in seconds" ValueChanged="NumberSetting_Changed" />
                                 </Grid>
 
-                                <Border CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                <Border CornerRadius="6" Padding="14,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
                                     <StackPanel Spacing="4">
-                                        <TextBlock x:Name="AiStatusSummaryText" Text="Worker: Idle (0 MB AI RAM) · Model: None installed" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="AiDiskUsageText" Text="AI Storage: 0.0 MB · Privacy Guardrails: Always active (excluded apps, locked/ephemeral/burn clips &amp; secrets blocked)" Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                        <TextBlock x:Name="AiStatusSummaryText" Text="Worker: Idle (0 MB AI RAM) · Model: None installed" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="AiDiskUsageText" Text="AI Storage: 0.0 MB · Privacy Guardrails: Active (excluded apps, locked/ephemeral/burn clips &amp; secrets blocked)" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
                                 </Border>
 
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="Test Isolated Worker" CornerRadius="6" Click="TestAiWorkerBtn_Click" />
-                                    <Button Content="Unload Worker Now" CornerRadius="6" Click="UnloadAiWorkerBtn_Click" />
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button Content="Test Isolated Worker" Padding="14,7" CornerRadius="6" Click="TestAiWorkerBtn_Click" />
+                                    <Button Content="Unload Worker Now" Padding="14,7" CornerRadius="6" Click="UnloadAiWorkerBtn_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
-                        <!-- Model Tiers, Multi-Segment Downloads & Bring Your Own .gguf -->
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="10">
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="Model Tiers &amp; On-Demand Downloads" Style="{StaticResource FluentSubtitleStyle}" />
-                                    <TextBlock Text="Core installer stays lean (~17.6 MB). Download only the tier you want using multi-segment HTTP Range acceleration with pause/resume and SHA-256 verification." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
-                                </StackPanel>
+                        <TextBlock Text="Model Tiers &amp; On-Demand Downloads" Style="{StaticResource FluentSectionHeaderStyle}" />
 
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Active model tier" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
-                                        <TextBlock Text="Select which local model DittoFluent uses for offline AI actions" Style="{StaticResource FluentCaptionStyle}" />
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Core installer stays lean (~17.6 MB). Download only the tier you need using multi-segment HTTP Range acceleration with pause/resume and SHA-256 verification." Style="{StaticResource FluentSettingDescriptionStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Active model tier" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Select which local model DittoFluent uses for offline AI actions" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="AiModelTierCombo" HorizontalAlignment="Right" Width="230" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="AiModelTierCombo" Grid.Column="1" Width="240" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Active AI model tier" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="Search-Only (Embeddings)" />
                                         <ComboBoxItem Content="Fast / Balanced (1.5B Q4_K_M)" />
                                         <ComboBoxItem Content="Quality (3B Q4_K_M)" />
@@ -983,36 +1058,36 @@
                                     </ComboBox>
                                 </Grid>
 
-                                <StackPanel Spacing="6">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="DlRuntimeLlamaBtn" Content="Download llama.cpp Runtime (~45 MB)" Tag="runtime_llama" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierEmbedBtn" Content="Search Embeddings (~84 MB)" Tag="tier_embed" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="DlRuntimeLlamaBtn" Content="llama.cpp Runtime (~45 MB)" Tag="runtime_llama" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierEmbedBtn" Content="Search Embeddings (~84 MB)" Tag="tier_embed" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
                                     </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <Button x:Name="DlTierFastBtn" Content="Fast 1.5B (~1.1 GB)" Tag="tier_fast" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierQualityBtn" Content="Quality 3B (~2.0 GB)" Tag="tier_quality" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierNeuralOcrBtn" Content="Neural OCR ONNX (~18 MB)" Tag="tier_neural_ocr" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="DlTierFastBtn" Content="Fast 1.5B (~1.1 GB)" Tag="tier_fast" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierQualityBtn" Content="Quality 3B (~2.0 GB)" Tag="tier_quality" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierNeuralOcrBtn" Content="Neural OCR ONNX (~18 MB)" Tag="tier_neural_ocr" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
                                     </StackPanel>
                                 </StackPanel>
 
-                                <!-- Live Multi-Segment AI Download Progress Panel -->
                                 <Border x:Name="AiDownloadPanel"
                                         Visibility="Collapsed"
                                         CornerRadius="6"
-                                        Padding="10,8"
+                                        Padding="14,10"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                    <StackPanel Spacing="6">
-                                        <TextBlock x:Name="AiDownloadStatusText" Text="Downloading…" Style="{StaticResource FluentCaptionStyle}" />
+                                    <StackPanel Spacing="8">
+                                        <TextBlock x:Name="AiDownloadStatusText" Text="Downloading…" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                         <ProgressBar x:Name="AiDownloadProgressBar" Minimum="0" Maximum="100" Value="0" />
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button x:Name="AiPauseResumeBtn" Content="Pause" CornerRadius="6" FontSize="11" Click="AiPauseResumeDownload_Click" />
-                                            <Button Content="Cancel" CornerRadius="6" FontSize="11" Click="AiCancelDownload_Click" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="AiPauseResumeBtn" Content="Pause" CornerRadius="6" Padding="12,5" Click="AiPauseResumeDownload_Click" />
+                                            <Button Content="Cancel" CornerRadius="6" Padding="12,5" Click="AiCancelDownload_Click" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Bring Your Own .gguf -->
-                                <Grid ColumnSpacing="8">
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
@@ -1022,16 +1097,19 @@
                                              Header="Bring Your Own .gguf model path"
                                              PlaceholderText="C:\Models\my-local-model.gguf"
                                              CornerRadius="6"
+                                             AutomationProperties.Name="Custom GGUF model path"
                                              TextChanged="ExcludedAppsBox_TextChanged" />
                                     <Button Grid.Column="1"
                                             Content="Browse .gguf…"
                                             VerticalAlignment="Bottom"
+                                            Padding="14,7"
                                             CornerRadius="6"
                                             Click="BrowseGgufBtn_Click" />
                                 </Grid>
 
-                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="10">
                                     <Button Content="Delete AI Runtime &amp; Models"
+                                            Padding="14,7"
                                             CornerRadius="6"
                                             Click="DeleteAiAssetsBtn_Click"
                                             ToolTipService.ToolTip="Stops the worker, clears local embeddings, and removes all downloaded AI files" />
@@ -1042,21 +1120,22 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 8: ABOUT & UPDATES -->
-                    <StackPanel x:Name="SectionAbout" Visibility="Collapsed" Spacing="10">
-                        <TextBlock Text="About &amp; Updates" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,4" />
+                    <!-- ===================================================== -->
+                    <!-- SECTION 8: ABOUT & UPDATES                            -->
+                    <!-- ===================================================== -->
+                    <StackPanel x:Name="SectionAbout" Visibility="Collapsed" Spacing="6">
+                        <TextBlock Text="About &amp; Updates" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
 
-                        <!-- App Identity Hero Card -->
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <Grid ColumnSpacing="14">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
 
                                     <Border Grid.Column="0"
-                                            Width="52" Height="52"
+                                            Width="54" Height="54"
                                             CornerRadius="12"
                                             Background="{ThemeResource AccentFillColorDefaultBrush}"
                                             BorderBrush="{ThemeResource ControlElevationBorderBrush}"
@@ -1067,7 +1146,7 @@
                                                   Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
                                     </Border>
 
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <TextBlock Text="DittoFluent"
                                                        FontFamily="{StaticResource FluentDisplayFont}"
@@ -1078,7 +1157,7 @@
                                                     VerticalAlignment="Center"
                                                     Background="{ThemeResource AccentFillColorTertiaryBrush}">
                                                 <TextBlock x:Name="AboutVersionBadgeText"
-                                                           Text="v1.3.2"
+                                                           Text="v1.5.0"
                                                            FontFamily="{StaticResource FluentSmallFont}"
                                                            FontSize="11"
                                                            FontWeight="SemiBold"
@@ -1086,13 +1165,13 @@
                                             </Border>
                                         </StackPanel>
                                         <TextBlock Text="Native WinUI 3 · Fluent Design 2 Clipboard Manager for Windows 11"
-                                                   Style="{StaticResource FluentCaptionStyle}" />
+                                                   Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
                                 </Grid>
 
-                                <Grid RowSpacing="5" ColumnSpacing="12">
+                                <Grid RowSpacing="6" ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="116" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Grid.RowDefinitions>
@@ -1104,57 +1183,63 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
 
-                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Publisher" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Publisher" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AboutPublisherText" Grid.Row="0" Grid.Column="1" Text="Wolfgodie" Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.3.2 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Version" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AboutVersionDetailText" Grid.Row="1" Grid.Column="1" Text="1.5.0 (x64 · Native C++20 / C++/WinRT)" Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="License" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AboutLicenseText" Grid.Row="2" Grid.Column="1" Text="MIT License" Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Engine" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="Windows App SDK 1.7 · SQLite 3.55 WAL + FTS5 · WIC · WinRT OCR" Style="{StaticResource FluentCaptionStyle}" />
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Engine" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="Windows App SDK 1.7 · SQLite WAL + FTS5 · WIC · WinRT OCR" Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Install folder" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutInstallPathText" Grid.Row="4" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Install folder" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AboutInstallPathText" Grid.Row="4" Grid.Column="1" Text="—" Style="{StaticResource FluentSettingDescriptionStyle}" IsTextSelectionEnabled="True" />
 
-                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Data folder" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
-                                    <TextBlock x:Name="AboutDataPathText" Grid.Row="5" Grid.Column="1" Text="—" Style="{StaticResource FluentCaptionStyle}" TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+                                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Data folder" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="AboutDataPathText" Grid.Row="5" Grid.Column="1" Text="—" Style="{StaticResource FluentSettingDescriptionStyle}" IsTextSelectionEnabled="True" />
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Content="GitHub Repository" CornerRadius="6" Click="OpenRepoButton_Click" />
-                                    <Button Content="Releases" CornerRadius="6" Click="OpenReleasesButton_Click" />
-                                    <Button Content="Report Issue" CornerRadius="6" Click="OpenIssuesButton_Click" />
-                                    <Button Content="Open Install Folder" CornerRadius="6" Click="OpenInstallFolderButton_Click" />
+                                    <Button Content="GitHub Repository" Padding="12,7" CornerRadius="6" Click="OpenRepoButton_Click" />
+                                    <Button Content="Releases" Padding="12,7" CornerRadius="6" Click="OpenReleasesButton_Click" />
+                                    <Button Content="Report Issue" Padding="12,7" CornerRadius="6" Click="OpenIssuesButton_Click" />
+                                    <Button Content="Open Install Folder" Padding="12,7" CornerRadius="6" Click="OpenInstallFolderButton_Click" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
-                        <!-- Software Updates & Multi-Segment Downloader Card -->
+                        <TextBlock Text="Software Updates" Style="{StaticResource FluentSectionHeaderStyle}" />
+
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="12">
-                                <Grid>
-                                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Text="Software updates" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock x:Name="LastUpdateCheckText" Text="Last checked: Never" Style="{StaticResource FluentCaptionStyle}" />
+                            <StackPanel Spacing="14">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Check for updates" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock x:Name="LastUpdateCheckText" Text="Last checked: Never" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
                                     <Button x:Name="CheckUpdatesButton"
+                                            Grid.Column="1"
                                             Content="Check for Updates"
                                             Style="{StaticResource AccentButtonStyle}"
-                                            HorizontalAlignment="Right"
                                             VerticalAlignment="Center"
+                                            Padding="14,7"
                                             CornerRadius="6"
                                             Click="CheckUpdatesButton_Click" />
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Automatic check schedule" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Quietly check GitHub Releases in the background on this schedule" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Automatic check schedule" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Quietly check GitHub Releases in the background on this schedule" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="UpdateFrequencyCombo" HorizontalAlignment="Right" Width="180" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="UpdateFrequencyCombo" Grid.Column="1" Width="200" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Automatic update check schedule" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="Every day" />
                                         <ComboBoxItem Content="Every 3 days" />
                                         <ComboBoxItem Content="Every week" />
@@ -1164,12 +1249,15 @@
                                     </ComboBox>
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Multi-segment download acceleration" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Parallel HTTP Range streams for maximum update download speed" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Multi-segment download acceleration" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Parallel HTTP Range streams for maximum update download speed" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="DownloadSegmentsCombo" HorizontalAlignment="Right" Width="180" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                    <ComboBox x:Name="DownloadSegmentsCombo" Grid.Column="1" Width="200" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Multi-segment download acceleration" SelectionChanged="SettingControl_Changed">
                                         <ComboBoxItem Content="4 parallel streams" />
                                         <ComboBoxItem Content="8 parallel streams" />
                                         <ComboBoxItem Content="12 parallel streams" />
@@ -1177,88 +1265,76 @@
                                     </ComboBox>
                                 </Grid>
 
-                                <Grid>
-                                    <StackPanel Spacing="1" VerticalAlignment="Center">
-                                        <TextBlock Text="Auto-download updates in background" FontWeight="SemiBold" FontSize="13" />
-                                        <TextBlock Text="Automatically fetch &amp; verify new releases so they are ready to install immediately" Style="{StaticResource FluentCaptionStyle}" />
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Auto-download updates in background" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Automatically fetch &amp; verify new releases so they are ready to install immediately" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="AutoDownloadUpdatesSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="AutoDownloadUpdatesSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Auto-download updates in background" Toggled="SettingControl_Changed" />
                                 </Grid>
 
                                 <InfoBar x:Name="UpdateStatusInfoBar" IsOpen="False" Severity="Informational" CornerRadius="8" />
 
-                                <!-- Available Release Details -->
                                 <Border x:Name="UpdateReleasePanel"
                                         Visibility="Collapsed"
                                         CornerRadius="8"
-                                        Padding="12,10"
+                                        Padding="14,12"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                         BorderThickness="1">
                                     <StackPanel Spacing="8">
-                                        <Grid>
-                                            <StackPanel Spacing="2">
-                                                <TextBlock x:Name="UpdateReleaseTitleText" Text="Update available" FontWeight="SemiBold" FontSize="13" />
-                                                <TextBlock x:Name="UpdateReleaseMetaText" Text="" Style="{StaticResource FluentCaptionStyle}" />
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                <TextBlock x:Name="UpdateReleaseTitleText" Text="Update available" FontWeight="SemiBold" FontSize="13.5" />
+                                                <TextBlock x:Name="UpdateReleaseMetaText" Text="" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                             </StackPanel>
                                             <Button x:Name="DownloadUpdateButton"
+                                                    Grid.Column="1"
                                                     Content="Download Update"
                                                     Style="{StaticResource AccentButtonStyle}"
-                                                    HorizontalAlignment="Right"
                                                     VerticalAlignment="Center"
+                                                    Padding="14,7"
                                                     CornerRadius="6"
                                                     Click="DownloadUpdateButton_Click" />
                                         </Grid>
                                         <TextBlock x:Name="UpdateReleaseNotesText"
                                                    Text=""
-                                                   Style="{StaticResource FluentCaptionStyle}"
-                                                   TextWrapping="Wrap"
+                                                   Style="{StaticResource FluentSettingDescriptionStyle}"
                                                    MaxLines="6"
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Multi-Segment Download Progress + Pause/Resume/Cancel + Seamless Install -->
                                 <Border x:Name="UpdateDownloadPanel"
                                         Visibility="Collapsed"
                                         CornerRadius="8"
-                                        Padding="12,10"
+                                        Padding="14,12"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
                                         BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
                                         BorderThickness="1">
                                     <StackPanel Spacing="8">
-                                        <Grid>
-                                            <TextBlock x:Name="UpdateProgressStatusText" Text="Downloading update…" FontWeight="SemiBold" FontSize="13" />
-                                            <TextBlock x:Name="UpdateProgressPercentText" Text="0%" HorizontalAlignment="Right" FontWeight="SemiBold" FontSize="13" />
+                                        <Grid ColumnSpacing="16">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="UpdateProgressStatusText" Grid.Column="0" Text="Downloading update…" FontWeight="SemiBold" FontSize="13.5" />
+                                            <TextBlock x:Name="UpdateProgressPercentText" Grid.Column="1" Text="0%" FontWeight="SemiBold" FontSize="13.5" />
                                         </Grid>
-
                                         <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Value="0" />
-
-                                        <TextBlock x:Name="UpdateProgressDetailsText" Text="" Style="{StaticResource FluentCaptionStyle}" />
-
+                                        <TextBlock x:Name="UpdateProgressDetailsText" Text="" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button x:Name="PauseResumeDownloadButton"
-                                                    Content="Pause"
-                                                    CornerRadius="6"
-                                                    Click="PauseResumeDownloadButton_Click" />
-                                            <Button x:Name="CancelDownloadButton"
-                                                    Content="Cancel"
-                                                    CornerRadius="6"
-                                                    Click="CancelDownloadButton_Click" />
-                                            <Button x:Name="InstallUpdateButton"
-                                                    Visibility="Collapsed"
-                                                    Content="Install &amp; Restart Now"
-                                                    Style="{StaticResource AccentButtonStyle}"
-                                                    CornerRadius="6"
-                                                    Click="InstallUpdateButton_Click" />
+                                            <Button x:Name="PauseResumeDownloadButton" Content="Pause" Padding="12,6" CornerRadius="6" Click="PauseResumeDownloadButton_Click" />
+                                            <Button x:Name="CancelDownloadButton" Content="Cancel" Padding="12,6" CornerRadius="6" Click="CancelDownloadButton_Click" />
+                                            <Button x:Name="InstallUpdateButton" Visibility="Collapsed" Content="Install &amp; Restart Now" Style="{StaticResource AccentButtonStyle}" Padding="14,6" CornerRadius="6" Click="InstallUpdateButton_Click" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
 
                                 <TextBlock x:Name="UpdateElevationHintText"
                                            Text="Seamless install: DittoFluent will update and restart automatically without prompting for administrator privileges."
-                                           Style="{StaticResource FluentCaptionStyle}"
-                                           TextWrapping="Wrap" />
+                                           Style="{StaticResource FluentSettingDescriptionStyle}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

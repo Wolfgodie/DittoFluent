@@ -70,6 +70,7 @@ namespace winrt::DittoFluent::implementation
         void RefreshHotkeyButtons();
         void PopulateAboutSection();
         void PopulateOcrLanguages();
+        void AnimateSectionEntrance(Microsoft::UI::Xaml::UIElement const& section);
         void RefreshAiSectionUi();
         void ApplyAiDownloadProgressUi(const ::DittoFluent::Core::UpdateProgress& prog);
         void RefreshUpdateUiFromState();
