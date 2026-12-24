@@ -36,6 +36,14 @@ namespace DittoFluent::Core
 
         // Reads original dimensions from PNG header (fast 24-byte check, zero decode!) or DIB header.
         static bool PeekDimensions(const uint8_t* data, size_t size, bool isDib, int& width, int& height);
+
+        // Encodes top-down 32bpp BGRA pixel buffer to PNG bytes via WIC.
+        static bool EncodeBgraToPng(uint32_t width, uint32_t height, const uint8_t* bgraPixels, std::vector<uint8_t>& outPng);
+
+        // Native WIC Screenshot Quick-Edit operations (zero external dependencies)
+        static bool RotatePng90(const std::vector<uint8_t>& pngBytes, bool clockwise, std::vector<uint8_t>& outPng, int& outW, int& outH);
+        static bool CropPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, std::vector<uint8_t>& outPng, int& outW, int& outH);
+        static bool BlurRectPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, int blockSize, std::vector<uint8_t>& outPng);
     };
 
     // Bounded LRU thumbnail cache (stores tiny pre-scaled PNG bytes, capped by entry count & bytes)

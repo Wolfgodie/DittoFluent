@@ -27,6 +27,10 @@ namespace DittoFluent
         String TooltipSummary { get; set; };
 
         Boolean IsPinned { get; set; };
+        Boolean IsLocked { get; set; };
+        Boolean BurnAfterPaste { get; set; };
+        Boolean IsSectionHeader { get; };
+        String SectionHeaderTitle { get; };
         Boolean IsSelectedCard { get; set; };
         Boolean IsGroup { get; };
         Boolean IsImage { get; };
@@ -41,6 +45,12 @@ namespace DittoFluent
         Microsoft.UI.Xaml.Thickness CardPadding { get; };
 
         Microsoft.UI.Xaml.Visibility PinnedVisibility { get; };
+        Microsoft.UI.Xaml.Visibility LockedVisibility { get; };
+        Microsoft.UI.Xaml.Visibility BurnVisibility { get; };
+        Microsoft.UI.Xaml.Visibility SectionHeaderVisibility { get; };
+        Microsoft.UI.Xaml.Visibility ClipCardVisibility { get; };
+        Microsoft.UI.Xaml.Visibility StandardMetaVisibility { get; };
+        Microsoft.UI.Xaml.Visibility CardTintVisibility { get; };
         Microsoft.UI.Xaml.Visibility SelectedAccentVisibility { get; };
         Microsoft.UI.Xaml.Visibility ShortcutVisibility { get; };
         Microsoft.UI.Xaml.Visibility ClipHotkeyVisibility { get; };
@@ -56,6 +66,7 @@ namespace DittoFluent
 
         Windows.UI.Color SwatchColor { get; };
         Windows.UI.Color ColorTagColor { get; };
+        Windows.UI.Color CardTintColor { get; };
         Microsoft.UI.Xaml.Media.ImageSource ThumbnailSource { get; set; };
         Microsoft.UI.Xaml.Media.ImageSource AppIconSource { get; set; };
     }

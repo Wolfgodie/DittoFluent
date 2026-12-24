@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.3.2";
+    inline constexpr const wchar_t* kAppVersion = L"1.4.0";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -65,14 +65,16 @@ namespace DittoFluent::Core
         Links = 4,
         Files = 5,
         Groups = 6,
-        Snippets = 7
+        Snippets = 7,
+        Symbols = 8
     };
 
     enum class CardDensity : int
     {
         Compact = 0,
         Comfortable = 1,
-        Cozy = 2
+        Cozy = 2,
+        UltraCompact = 3
     };
 
     enum class PasteTransform : uint8_t
@@ -102,8 +104,17 @@ namespace DittoFluent::Core
     struct SearchOptions
     {
         bool regexMode = false;
-        std::wstring appFilter;     // Optional source app filter (substring, case-insensitive)
-        int dateFilterDays = 0;     // 0 = any time, 1 = today (24h), 7 = last 7 days, 30 = last 30 days
+        std::wstring appFilter;      // Optional source app filter (substring, case-insensitive)
+        std::wstring colorTagFilter; // Optional color tag filter ("blue", "green", "amber", "red", "purple")
+        int dateFilterDays = 0;      // 0 = any time, 1 = today (24h), 7 = last 7 days, 30 = last 30 days
+    };
+
+    struct CustomTransformRule
+    {
+        std::wstring name;
+        std::wstring pattern;      // Optional regex pattern (empty if chain-only)
+        std::wstring replacement;  // Regex replacement
+        std::wstring chainSteps;   // Comma-separated built-in steps: "trim,strip_blank,sort_unique,upper,lower,single_line,prefix:X,suffix:Y"
     };
 
     enum class BackdropMode : int
@@ -138,6 +149,8 @@ namespace DittoFluent::Core
         int64_t parentId = -1;
         bool isGroup = false;
         bool isPinned = false;
+        bool isLocked = false;
+        bool burnAfterPaste = false;
         bool isEphemeral = false;
         uint32_t crc = 0;
         double clipOrder = 0.0;
@@ -280,6 +293,8 @@ namespace DittoFluent::Core
         bool showPreviewPane = false;
         bool hoverUpdatesPreview = false;
         bool enableEntranceAnimation = true;
+        bool showTimeGroupHeaders = true;
+        bool tintColorTagCards = true;
         int previewPaneWidth = 340;
         int previewMaxLines = 2;
         int fontSize = 13;
@@ -308,8 +323,14 @@ namespace DittoFluent::Core
         std::wstring plainTextApps;
         std::wstring autoGroupRules;
 
-        // Data
+        // Data, Backups, Sync & Custom Transforms
         bool hasOfferedDittoImport = false;
+        bool enableAutoBackups = true;
+        bool enableCloudSync = false;
         std::wstring dittoSourceDbPath;
+        std::wstring syncFolderPath;
+        std::wstring syncPassphrase;
+        std::wstring customTransformsRaw;
+        std::wstring recentSymbols;
     };
 }

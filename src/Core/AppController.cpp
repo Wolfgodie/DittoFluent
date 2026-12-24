@@ -117,6 +117,8 @@ namespace DittoFluent::Core
                 }
                 ReloadIndex();
                 if (onClipsChanged) onClipsChanged();
+                if (m_settings.Settings().enableCloudSync)
+                    TriggerCloudSyncAsync();
             }
         };
         cb.onPeriodicMaintenance = [this]() {
@@ -127,6 +129,13 @@ namespace DittoFluent::Core
             }
             AutoOptimizeIfIdle();
             CheckUpdatesIfDue();
+            if (m_settings.Settings().enableCloudSync)
+            {
+                using namespace std::chrono;
+                int64_t now = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
+                if (now - m_lastCloudSyncEpoch.load(std::memory_order_relaxed) >= 90)
+                    TriggerCloudSyncAsync();
+            }
         };
         cb.isCapturePaused = [this]() {
             return m_settings.Settings().capturePaused;
@@ -142,6 +151,10 @@ namespace DittoFluent::Core
             m_settings.Settings().queuePasteVk);
         SyncClipHotkeys();
         m_initialized = true;
+        if (m_settings.Settings().enableAutoBackups)
+            TriggerRollingBackupAsync();
+        if (m_settings.Settings().enableCloudSync)
+            TriggerCloudSyncAsync();
         return true;
     }
 
@@ -224,8 +237,9 @@ namespace DittoFluent::Core
     {
         auto t0 = std::chrono::steady_clock::now();
 
-        // Parse inline smart operators: app:<name>, today, 7d, 30d
+        // Parse inline smart operators: app:<name>, tag:<color>, date:today/7d/30d
         std::wstring effectiveAppFilter = Database::ToLowerFast(opts.appFilter);
+        std::wstring effectiveTagFilter = Database::ToLowerFast(opts.colorTagFilter);
         int effectiveDateDays = opts.dateFilterDays;
         std::vector<std::wstring> tokens;
         std::wstring cleanQueryForFts;
@@ -240,6 +254,10 @@ namespace DittoFluent::Core
                 if (tok.rfind(L"app:", 0) == 0 && tok.size() > 4)
                 {
                     effectiveAppFilter = tok.substr(4);
+                }
+                else if (tok.rfind(L"tag:", 0) == 0 && tok.size() > 4)
+                {
+                    effectiveTagFilter = tok.substr(4);
                 }
                 else if (tok == L"date:today")
                 {
@@ -291,7 +309,8 @@ namespace DittoFluent::Core
             minCreatedEpoch = now - static_cast<int64_t>(effectiveDateDays) * 86400LL;
         }
 
-        bool isSearching = !tokens.empty() || (opts.regexMode && !searchQuery.empty()) || !effectiveAppFilter.empty() || effectiveDateDays > 0;
+        bool isSearching = !tokens.empty() || (opts.regexMode && !searchQuery.empty()) ||
+            !effectiveAppFilter.empty() || !effectiveTagFilter.empty() || effectiveDateDays > 0;
 
         std::vector<ClipMeta> result;
         {
@@ -349,6 +368,12 @@ namespace DittoFluent::Core
                 default:
                     if (item.isGroup && activeGroupId < 0) continue;
                     break;
+                }
+
+                // Color tag filter (from tag pill or inline tag:<color>)
+                if (!effectiveTagFilter.empty())
+                {
+                    if (Database::ToLowerFast(item.colorTag) != effectiveTagFilter) continue;
                 }
 
                 // Date filter
@@ -438,27 +463,134 @@ namespace DittoFluent::Core
     bool AppController::PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV)
     {
         if (!m_clipboard) return false;
+        auto meta = FindMetaById(clipId);
+        bool shouldBurn = (meta && meta->burnAfterPaste && !meta->isLocked);
         bool elevated = false;
         bool ok = m_clipboard->PasteClip(clipId, transform, ResolvePasteTargetWindow(), sendCtrlV, &elevated);
         if (elevated && onPasteElevatedHint) onPasteElevatedHint();
+        if (ok && shouldBurn)
+        {
+            if (m_db.DeleteClip(clipId, false))
+            {
+                ReloadIndex();
+                SyncClipHotkeys();
+                if (onClipsChanged) onClipsChanged();
+            }
+        }
         return ok;
     }
 
     bool AppController::PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV)
     {
+        return PasteMultipleClipsMode(clipIds, L"custom", separator, sendCtrlV);
+    }
+
+    bool AppController::PasteMultipleClipsMode(const std::vector<int64_t>& clipIds, const std::wstring& joinMode, const std::wstring& customSep, bool sendCtrlV)
+    {
         if (!m_clipboard || clipIds.empty()) return false;
-        std::wstring joined;
-        for (size_t i = 0; i < clipIds.size(); ++i)
+        std::vector<std::wstring> parts;
+        parts.reserve(clipIds.size());
+        for (int64_t id : clipIds)
         {
-            auto txt = m_db.GetClipPlainText(clipIds[i]);
-            if (txt.empty()) continue;
-            if (!joined.empty()) joined += separator;
-            joined += txt;
+            auto txt = m_db.GetClipPlainText(id);
+            if (!txt.empty()) parts.push_back(std::move(txt));
         }
+        if (parts.empty()) return false;
+
+        std::wstring joined;
+        if (joinMode == L"bullets")
+        {
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                if (i > 0) joined += L"\r\n";
+                joined += L"- " + parts[i];
+            }
+        }
+        else if (joinMode == L"json")
+        {
+            joined = L"[\r\n";
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                joined += L"  \"";
+                for (wchar_t c : parts[i])
+                {
+                    if (c == L'\\') joined += L"\\\\";
+                    else if (c == L'"') joined += L"\\\"";
+                    else if (c == L'\n') joined += L"\\n";
+                    else if (c == L'\r') joined += L"\\r";
+                    else if (c == L'\t') joined += L"\\t";
+                    else joined.push_back(c);
+                }
+                joined += (i + 1 < parts.size()) ? L"\",\r\n" : L"\"\r\n";
+            }
+            joined += L"]";
+        }
+        else
+        {
+            std::wstring sep = customSep;
+            if (joinMode == L"newline") sep = L"\r\n";
+            else if (joinMode == L"comma") sep = L", ";
+            else if (joinMode == L"space") sep = L" ";
+            else if (joinMode == L"tab") sep = L"\t";
+            else if (joinMode == L"semicolon") sep = L"; ";
+            for (size_t i = 0; i < parts.size(); ++i)
+            {
+                if (i > 0) joined += sep;
+                joined += parts[i];
+            }
+        }
+
         bool elevated = false;
         bool ok = m_clipboard->PastePlainTextString(joined, ResolvePasteTargetWindow(), sendCtrlV, &elevated);
         if (elevated && onPasteElevatedHint) onPasteElevatedHint();
         return ok;
+    }
+
+    bool AppController::PasteWithCustomTransform(int64_t clipId, const CustomTransformRule& rule, bool sendCtrlV)
+    {
+        auto raw = m_db.GetClipPlainText(clipId);
+        if (raw.empty()) return false;
+        auto transformed = SmartTools::ApplyCustomTransform(raw, rule);
+        return PastePlainTextDirectly(transformed, sendCtrlV);
+    }
+
+    bool AppController::CopyImagePngToClipboard(const std::vector<uint8_t>& pngBytes)
+    {
+        if (pngBytes.empty()) return false;
+        std::vector<uint8_t> dibBytes;
+        ImageUtils::PngToDib(pngBytes.data(), pngBytes.size(), dibBytes);
+
+        if (!OpenClipboard(nullptr)) return false;
+        EmptyClipboard();
+        UINT cfPng = RegisterClipboardFormatW(L"PNG");
+        auto putFmt = [](UINT fmt, const std::vector<uint8_t>& data) {
+            if (data.empty()) return;
+            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, data.size());
+            if (!hMem) return;
+            if (void* p = GlobalLock(hMem))
+            {
+                std::memcpy(p, data.data(), data.size());
+                GlobalUnlock(hMem);
+                if (!SetClipboardData(fmt, hMem)) GlobalFree(hMem);
+            }
+            else GlobalFree(hMem);
+        };
+        if (cfPng) putFmt(cfPng, pngBytes);
+        if (!dibBytes.empty()) putFmt(CF_DIB, dibBytes);
+        CloseClipboard();
+        return true;
+    }
+
+    bool AppController::UpdateClipImagePng(int64_t clipId, const std::vector<uint8_t>& pngBytes, int width, int height)
+    {
+        if (m_db.UpdateClipImagePng(clipId, pngBytes, width, height))
+        {
+            m_thumbnails.Clear();
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
     }
 
     bool AppController::PastePlainTextGlobal()
@@ -602,6 +734,32 @@ namespace DittoFluent::Core
         return false;
     }
 
+    bool AppController::ToggleLock(int64_t clipId)
+    {
+        auto m = FindMetaById(clipId);
+        if (!m) return false;
+        if (m_db.SetLocked(clipId, !m->isLocked))
+        {
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
+    }
+
+    bool AppController::ToggleBurnAfterPaste(int64_t clipId)
+    {
+        auto m = FindMetaById(clipId);
+        if (!m) return false;
+        if (m_db.SetBurnAfterPaste(clipId, !m->burnAfterPaste))
+        {
+            ReloadIndex();
+            if (onClipsChanged) onClipsChanged();
+            return true;
+        }
+        return false;
+    }
+
     bool AppController::SetClipColorTag(int64_t clipId, const std::wstring& colorTag)
     {
         if (m_db.SetClipColorTag(clipId, colorTag))
@@ -639,6 +797,8 @@ namespace DittoFluent::Core
     {
         // Snapshot clip before deleting so user can 1-click Undo!
         auto metaOpt = FindMetaById(clipId);
+        if (metaOpt && metaOpt->isLocked)
+            return false;
         std::wstring deletedTitle;
         if (metaOpt)
         {
@@ -860,6 +1020,8 @@ namespace DittoFluent::Core
             TextTransforms::CleanupTempImageFiles();
             m_db.EnforceLimits(m_settings.Settings().maxClips, m_settings.Settings().expireDays);
             m_db.OptimizeQuietly();
+            if (m_settings.Settings().enableAutoBackups)
+                TriggerRollingBackupAsync();
             TrayAndHotkey::TrimWorkingSet();
         }
     }
@@ -930,6 +1092,94 @@ namespace DittoFluent::Core
             m_settings.Settings().lastUpdateCheckEpoch = duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
             m_settings.Save();
             if (cb) cb(info);
+        });
+    }
+
+    std::vector<CustomTransformRule> AppController::GetCustomTransforms() const
+    {
+        return SmartTools::ParseCustomTransforms(m_settings.Settings().customTransformsRaw);
+    }
+
+    void AppController::SaveCustomTransforms(const std::vector<CustomTransformRule>& rules)
+    {
+        m_settings.Settings().customTransformsRaw = SmartTools::SerializeCustomTransforms(rules);
+        NotifySettingsChanged();
+    }
+
+    void AppController::RecordRecentSymbol(const std::wstring& symbol)
+    {
+        if (symbol.empty()) return;
+        std::vector<std::wstring> list;
+        list.push_back(symbol);
+        std::wstringstream ss(m_settings.Settings().recentSymbols);
+        std::wstring tok;
+        while (std::getline(ss, tok, L'\t'))
+        {
+            if (!tok.empty() && tok != symbol && list.size() < 24)
+                list.push_back(tok);
+        }
+        std::wstring joined;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            if (i > 0) joined += L"\t";
+            joined += list[i];
+        }
+        m_settings.Settings().recentSymbols = std::move(joined);
+        m_settings.Save();
+    }
+
+    void AppController::TriggerRollingBackupAsync()
+    {
+        if (!m_settings.Settings().enableAutoBackups) return;
+        auto dir = m_settings.BackupsDirectory();
+        PostBackgroundWork([this, dir]() {
+            m_db.EnsureRollingBackup(dir, 3);
+        });
+    }
+
+    std::vector<std::wstring> AppController::ListRollingBackups() const
+    {
+        return Database::ListRollingBackups(m_settings.BackupsDirectory());
+    }
+
+    bool AppController::RestoreFromRollingBackup(const std::wstring& backupDbPath, std::wstring& outError)
+    {
+        bool ok = m_db.RestoreFromDatabaseFile(backupDbPath, outError);
+        if (ok)
+        {
+            m_thumbnails.Clear();
+            ReloadIndex();
+            SyncClipHotkeys();
+            if (onClipsChanged) onClipsChanged();
+        }
+        return ok;
+    }
+
+    CloudSyncResult AppController::RunCloudSyncNow()
+    {
+        using namespace std::chrono;
+        m_lastCloudSyncEpoch.store(duration_cast<seconds>(system_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
+        auto res = CloudSync::SyncFolder(m_db, m_settings.Settings().syncFolderPath, m_settings.Settings().syncPassphrase);
+        if (res.ok && res.importedCount > 0)
+        {
+            ReloadIndex();
+            SyncClipHotkeys();
+            if (onClipsChanged) onClipsChanged();
+        }
+        return res;
+    }
+
+    void AppController::TriggerCloudSyncAsync(std::function<void(CloudSyncResult)> cb)
+    {
+        if (!m_settings.Settings().enableCloudSync) return;
+        if (m_settings.Settings().syncFolderPath.empty() || m_settings.Settings().syncPassphrase.empty()) return;
+        bool expected = false;
+        if (!m_cloudSyncRunning.compare_exchange_strong(expected, true)) return;
+
+        PostBackgroundWork([this, cb = std::move(cb)]() {
+            auto res = RunCloudSyncNow();
+            m_cloudSyncRunning.store(false, std::memory_order_release);
+            if (cb) cb(std::move(res));
         });
     }
 

@@ -247,6 +247,32 @@ namespace DittoFluent::Core
         sqlite3_exec(m_db, sql, nullptr, nullptr, nullptr);
     }
 
+    void Database::EnsureColumn(const char* table, const char* col, const char* definition)
+    {
+        if (!m_db || !table || !col || !definition) return;
+        std::string pragma = std::string("PRAGMA table_info(") + table + ");";
+        bool exists = false;
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(m_db, pragma.c_str(), -1, &st, nullptr) == SQLITE_OK)
+        {
+            while (sqlite3_step(st) == SQLITE_ROW)
+            {
+                const char* name = reinterpret_cast<const char*>(sqlite3_column_text(st, 1));
+                if (name && _stricmp(name, col) == 0)
+                {
+                    exists = true;
+                    break;
+                }
+            }
+            sqlite3_finalize(st);
+        }
+        if (!exists)
+        {
+            std::string sql = std::string("ALTER TABLE ") + table + " ADD COLUMN " + col + " " + definition + ";";
+            ExecSql(sql.c_str());
+        }
+    }
+
     bool Database::InitSchema()
     {
         const char* ddl = R"SQL(
@@ -257,6 +283,8 @@ namespace DittoFluent::Core
                 parent_id INTEGER NOT NULL DEFAULT -1,
                 is_group INTEGER NOT NULL DEFAULT 0,
                 is_pinned INTEGER NOT NULL DEFAULT 0,
+                is_locked INTEGER NOT NULL DEFAULT 0,
+                burn_after_paste INTEGER NOT NULL DEFAULT 0,
                 crc INTEGER NOT NULL DEFAULT 0,
                 clip_order REAL NOT NULL DEFAULT 0,
                 sticky_order REAL NOT NULL DEFAULT 0,
@@ -268,7 +296,10 @@ namespace DittoFluent::Core
                 formats_summary TEXT NOT NULL DEFAULT '',
                 source_app TEXT NOT NULL DEFAULT '',
                 is_ephemeral INTEGER NOT NULL DEFAULT 0,
-                expires_at_epoch INTEGER NOT NULL DEFAULT 0
+                expires_at_epoch INTEGER NOT NULL DEFAULT 0,
+                hotkey_mods INTEGER NOT NULL DEFAULT 0,
+                hotkey_vk INTEGER NOT NULL DEFAULT 0,
+                color_tag TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS ClipData (
@@ -296,12 +327,15 @@ namespace DittoFluent::Core
         if (sqlite3_exec(m_db, ddl, nullptr, nullptr, nullptr) != SQLITE_OK)
             return false;
 
-        // Safe schema upgrade for existing databases (ignore duplicate column error)
-        ExecSql("ALTER TABLE Clips ADD COLUMN is_ephemeral INTEGER NOT NULL DEFAULT 0;");
-        ExecSql("ALTER TABLE Clips ADD COLUMN expires_at_epoch INTEGER NOT NULL DEFAULT 0;");
-        ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_mods INTEGER NOT NULL DEFAULT 0;");
-        ExecSql("ALTER TABLE Clips ADD COLUMN hotkey_vk INTEGER NOT NULL DEFAULT 0;");
-        ExecSql("ALTER TABLE Clips ADD COLUMN color_tag TEXT NOT NULL DEFAULT '';");
+        // Forward-compatible idempotent schema migrations (safe across any v1.0 -> v1.4+ upgrade)
+        EnsureColumn("Clips", "is_ephemeral", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("Clips", "expires_at_epoch", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("Clips", "hotkey_mods", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("Clips", "hotkey_vk", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("Clips", "color_tag", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumn("Clips", "is_locked", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn("Clips", "burn_after_paste", "INTEGER NOT NULL DEFAULT 0");
+        ExecSql("PRAGMA user_version = 4;");
         // Self-heal any legacy mojibake multiplication sign in previously captured image titles
         ExecSql("UPDATE Clips SET title = REPLACE(title, '\xC3\x83\xE2\x80\x94', '\xC3\x97') WHERE title LIKE '%\xC3\x83\xE2\x80\x94%';");
         BackfillFtsIfNeeded();
@@ -518,7 +552,7 @@ namespace DittoFluent::Core
             "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, "
             "crc, clip_order, sticky_order, total_bytes, image_width, image_height, "
             "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch, "
-            "hotkey_mods, hotkey_vk, color_tag "
+            "hotkey_mods, hotkey_vk, color_tag, is_locked, burn_after_paste "
             "FROM Clips "
             "ORDER BY is_pinned DESC, sticky_order DESC, is_group DESC, clip_order DESC, id DESC;";
 
@@ -549,6 +583,8 @@ namespace DittoFluent::Core
             m.hotkeyMods = static_cast<uint32_t>(sqlite3_column_int(stmt, 18));
             m.hotkeyVk = static_cast<uint32_t>(sqlite3_column_int(stmt, 19));
             m.colorTag = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 20)));
+            m.isLocked = sqlite3_column_int(stmt, 21) != 0;
+            m.burnAfterPaste = sqlite3_column_int(stmt, 22) != 0;
 
             m.kind = ClassifyClip(m.title, m.formatsSummary, m.isGroup, m.hasColor, m.colorR, m.colorG, m.colorB);
             m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp) + L" " + m.colorTag);
@@ -723,6 +759,33 @@ namespace DittoFluent::Core
             }
         }
         return text;
+    }
+
+    std::wstring Database::GetClipHtml(int64_t clipId)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return {};
+
+        const char* sql =
+            "SELECT payload FROM ClipData "
+            "WHERE clip_id = ? AND (format_name = 'HTML Format' OR format_name = 'CF_HTML') LIMIT 1;";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return {};
+        sqlite3_bind_int64(stmt, 1, clipId);
+
+        std::wstring html;
+        if (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            const char* ptr = reinterpret_cast<const char*>(sqlite3_column_blob(stmt, 0));
+            int sz = sqlite3_column_bytes(stmt, 0);
+            if (ptr && sz > 0)
+            {
+                while (sz > 0 && ptr[sz - 1] == '\0') --sz;
+                html = Utf8ToWide(ptr, sz);
+            }
+        }
+        sqlite3_finalize(stmt);
+        return html;
     }
 
     int64_t Database::InsertClip(
@@ -928,6 +991,81 @@ namespace DittoFluent::Core
         return ok;
     }
 
+    bool Database::UpdateClipImagePng(int64_t clipId, const std::vector<uint8_t>& pngBytes, int width, int height)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || pngBytes.empty()) return false;
+
+        uint32_t crc = ComputeCrc32(pngBytes.data(), pngBytes.size());
+        std::wstring title = L"Image " + std::to_wstring(width) + L" \x00D7 " + std::to_wstring(height);
+        auto t8 = WideToUtf8(title);
+
+        ExecSql("BEGIN IMMEDIATE;");
+        sqlite3_stmt* del = nullptr;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM ClipData WHERE clip_id = ? AND (format_name = 'PNG' OR format_name = 'CF_DIB');", -1, &del, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int64(del, 1, clipId);
+            sqlite3_step(del);
+            sqlite3_finalize(del);
+        }
+
+        sqlite3_stmt* ins = nullptr;
+        bool inserted = false;
+        if (sqlite3_prepare_v2(m_db, "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?, 'PNG', ?);", -1, &ins, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int64(ins, 1, clipId);
+            sqlite3_bind_blob(ins, 2, pngBytes.data(), static_cast<int>(pngBytes.size()), SQLITE_TRANSIENT);
+            inserted = (sqlite3_step(ins) == SQLITE_DONE);
+            sqlite3_finalize(ins);
+        }
+
+        sqlite3_stmt* upd = nullptr;
+        if (inserted && sqlite3_prepare_v2(m_db,
+            "UPDATE Clips SET title = ?, image_width = ?, image_height = ?, total_bytes = ?, crc = ?, formats_summary = 'PNG' WHERE id = ?;",
+            -1, &upd, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_text(upd, 1, t8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(upd, 2, width);
+            sqlite3_bind_int(upd, 3, height);
+            sqlite3_bind_int64(upd, 4, static_cast<int64_t>(pngBytes.size()));
+            sqlite3_bind_int64(upd, 5, static_cast<int64_t>(crc));
+            sqlite3_bind_int64(upd, 6, clipId);
+            sqlite3_step(upd);
+            sqlite3_finalize(upd);
+        }
+
+        ExecSql(inserted ? "COMMIT;" : "ROLLBACK;");
+        return inserted;
+    }
+
+    bool Database::SetLocked(int64_t clipId, bool locked)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET is_locked = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_int(stmt, 1, locked ? 1 : 0);
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool Database::SetBurnAfterPaste(int64_t clipId, bool burn)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET burn_after_paste = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_int(stmt, 1, burn ? 1 : 0);
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
     bool Database::SetClipColorTag(int64_t clipId, const std::wstring& colorTag)
     {
         std::lock_guard lock(m_mutex);
@@ -1070,8 +1208,8 @@ namespace DittoFluent::Core
         const char* insSql =
             "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, crc, clip_order, "
             "sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, "
-            "is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk, color_tag) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+            "is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk, color_tag, is_locked, burn_after_paste) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
         int64_t newId = -1;
         sqlite3_stmt* ins = nullptr;
@@ -1103,6 +1241,8 @@ namespace DittoFluent::Core
             sqlite3_bind_int(ins, 18, static_cast<int>(meta.hotkeyMods));
             sqlite3_bind_int(ins, 19, static_cast<int>(meta.hotkeyVk));
             sqlite3_bind_text(ins, 20, c8.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int(ins, 21, meta.isLocked ? 1 : 0);
+            sqlite3_bind_int(ins, 22, meta.burnAfterPaste ? 1 : 0);
 
             if (sqlite3_step(ins) == SQLITE_DONE)
                 newId = sqlite3_last_insert_rowid(m_db);
@@ -1176,17 +1316,20 @@ namespace DittoFluent::Core
         return ok;
     }
 
-    bool Database::DeleteClip(int64_t clipId)
+    bool Database::DeleteClip(int64_t clipId, bool allowLocked)
     {
         std::lock_guard lock(m_mutex);
         if (!m_db) return false;
 
+        const char* sql = allowLocked
+            ? "DELETE FROM Clips WHERE id = ?;"
+            : "DELETE FROM Clips WHERE id = ? AND is_locked = 0;";
         sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK)
             return false;
 
         sqlite3_bind_int64(stmt, 1, clipId);
-        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE) && (sqlite3_changes(m_db) > 0);
         sqlite3_finalize(stmt);
         if (ok) DeleteFtsRow(clipId);
         return ok;
@@ -1196,10 +1339,134 @@ namespace DittoFluent::Core
     {
         std::lock_guard lock(m_mutex);
         if (!m_db) return 0;
-        ExecSql("DELETE FROM Clips WHERE is_pinned = 0 AND is_group = 0;");
+        ExecSql("DELETE FROM Clips WHERE is_pinned = 0 AND is_locked = 0 AND is_group = 0;");
         int n = sqlite3_changes(m_db);
         ExecSql("DELETE FROM ClipsFts WHERE rowid NOT IN (SELECT id FROM Clips);");
         return n;
+    }
+
+    std::vector<std::wstring> Database::ListRollingBackups(const std::wstring& backupsDir)
+    {
+        std::vector<std::wstring> files;
+        if (backupsDir.empty()) return files;
+        std::wstring pattern = backupsDir + L"\\clips-*.db";
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return files;
+        do
+        {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                files.push_back(backupsDir + L"\\" + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        // Lexicographical descending -> newest YYYY-MM-DD first
+        std::sort(files.begin(), files.end(), std::greater<std::wstring>());
+        return files;
+    }
+
+    bool Database::EnsureRollingBackup(const std::wstring& backupsDir, int keepDays)
+    {
+        if (backupsDir.empty()) return false;
+        CreateDirectoryW(backupsDir.c_str(), nullptr);
+
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        wchar_t dateBuf[32]{};
+        swprintf_s(dateBuf, L"clips-%04u-%02u-%02u.db", st.wYear, st.wMonth, st.wDay);
+        std::wstring targetPath = backupsDir + L"\\" + dateBuf;
+        if (GetFileAttributesW(targetPath.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return true; // Today's backup already exists
+
+        std::wstring tmpPath = targetPath + L".tmp";
+        DeleteFileW(tmpPath.c_str());
+
+        bool ok = false;
+        {
+            std::lock_guard lock(m_mutex);
+            if (!m_db) return false;
+
+            sqlite3* dstDb = nullptr;
+            if (sqlite3_open_v2(WideToUtf8(tmpPath).c_str(), &dstDb,
+                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr) == SQLITE_OK)
+            {
+                if (sqlite3_backup* bak = sqlite3_backup_init(dstDb, "main", m_db, "main"))
+                {
+                    int rc = sqlite3_backup_step(bak, -1);
+                    sqlite3_backup_finish(bak);
+                    ok = (rc == SQLITE_DONE);
+                }
+                sqlite3_close(dstDb);
+            }
+        }
+
+        if (ok)
+        {
+            if (!MoveFileExW(tmpPath.c_str(), targetPath.c_str(), MOVEFILE_REPLACE_EXISTING))
+            {
+                DeleteFileW(tmpPath.c_str());
+                return false;
+            }
+            auto all = ListRollingBackups(backupsDir);
+            int limit = (std::max)(1, keepDays);
+            for (size_t i = static_cast<size_t>(limit); i < all.size(); ++i)
+                DeleteFileW(all[i].c_str());
+        }
+        else
+        {
+            DeleteFileW(tmpPath.c_str());
+        }
+        return ok;
+    }
+
+    bool Database::RestoreFromDatabaseFile(const std::wstring& backupDbPath, std::wstring& outError)
+    {
+        if (backupDbPath.empty() || GetFileAttributesW(backupDbPath.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            outError = L"Backup file not found.";
+            return false;
+        }
+
+        sqlite3* srcDb = nullptr;
+        if (sqlite3_open_v2(WideToUtf8(backupDbPath).c_str(), &srcDb, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
+        {
+            if (srcDb) sqlite3_close(srcDb);
+            outError = L"Could not open backup database.";
+            return false;
+        }
+
+        // Verify Clips table exists before touching live database
+        bool valid = false;
+        sqlite3_stmt* chk = nullptr;
+        if (sqlite3_prepare_v2(srcDb, "SELECT name FROM sqlite_master WHERE type='table' AND name='Clips';", -1, &chk, nullptr) == SQLITE_OK)
+        {
+            valid = (sqlite3_step(chk) == SQLITE_ROW);
+            sqlite3_finalize(chk);
+        }
+        if (!valid)
+        {
+            sqlite3_close(srcDb);
+            outError = L"Selected file is not a valid DittoFluent database backup.";
+            return false;
+        }
+
+        bool ok = false;
+        {
+            std::lock_guard lock(m_mutex);
+            if (m_db)
+            {
+                if (sqlite3_backup* bak = sqlite3_backup_init(m_db, "main", srcDb, "main"))
+                {
+                    int rc = sqlite3_backup_step(bak, -1);
+                    sqlite3_backup_finish(bak);
+                    ok = (rc == SQLITE_DONE);
+                }
+                if (ok)
+                    InitSchema();
+            }
+        }
+        sqlite3_close(srcDb);
+        if (!ok) outError = L"Database restore failed.";
+        return ok;
     }
 
     int64_t Database::CreateGroup(const std::wstring& name, int64_t parentId)
@@ -1270,7 +1537,7 @@ namespace DittoFluent::Core
         {
             int64_t cutoff = NowEpoch() - static_cast<int64_t>(expireDays) * 86400;
             sqlite3_stmt* stmt = nullptr;
-            if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE is_pinned = 0 AND is_group = 0 AND created_epoch < ?;", -1, &stmt, nullptr) == SQLITE_OK)
+            if (sqlite3_prepare_v2(m_db, "DELETE FROM Clips WHERE is_pinned = 0 AND is_locked = 0 AND is_group = 0 AND created_epoch < ?;", -1, &stmt, nullptr) == SQLITE_OK)
             {
                 sqlite3_bind_int64(stmt, 1, cutoff);
                 sqlite3_step(stmt);
@@ -1283,7 +1550,7 @@ namespace DittoFluent::Core
             sqlite3_stmt* stmt = nullptr;
             const char* sql =
                 "DELETE FROM Clips WHERE id IN ("
-                "SELECT id FROM Clips WHERE is_pinned = 0 AND is_group = 0 "
+                "SELECT id FROM Clips WHERE is_pinned = 0 AND is_locked = 0 AND is_group = 0 "
                 "ORDER BY clip_order DESC, id DESC LIMIT -1 OFFSET ?);";
             if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK)
             {

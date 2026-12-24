@@ -188,10 +188,10 @@
                 </InfoBar.ActionButton>
             </InfoBar>
 
-            <!-- Instant Full-Text FTS5 Search Box (supports app:name, date:today, Regex) -->
+            <!-- Instant Full-Text FTS5 Search Box (supports app:name, tag:blue, date:today, Regex) -->
             <Grid>
                 <TextBox x:Name="SearchBox"
-                         PlaceholderText="Search clips, app:code, date:7d... (Ctrl+F)"
+                         PlaceholderText="Search clips, app:code, tag:blue, date:7d... (Ctrl+F)"
                          CornerRadius="8"
                          Padding="34,7,138,7"
                          FontFamily="{StaticResource FluentTextFont}"
@@ -270,6 +270,26 @@
                     <ToggleButton x:Name="FilterFilesBtn" Content="Files" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="5" ToolTipService.ToolTip="Show copied files and folders" />
                     <ToggleButton x:Name="FilterGroupsBtn" Content="Groups" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="6" ToolTipService.ToolTip="Browse clip groups" />
                     <ToggleButton x:Name="FilterSnippetsBtn" Content="Snippets" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="7" ToolTipService.ToolTip="Show saved snippets &amp; templates" />
+                    <ToggleButton x:Name="FilterSymbolsBtn" Content="&#x03A9; Symbols" Style="{StaticResource FluentFilterPillStyle}" Click="FilterPill_Click" Tag="8" ToolTipService.ToolTip="Symbols &amp; Emojis picker (Win+V replacement)" />
+
+                    <Border Width="1" Height="14" Margin="2,0" VerticalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <!-- Compact Color Tag Dot Filters -->
+                    <ToggleButton x:Name="TagFilterBlueBtn" Tag="blue" Click="TagFilterPill_Click" Padding="5,3" MinWidth="0" MinHeight="22" CornerRadius="11" BorderThickness="1" ToolTipService.ToolTip="Filter by Blue tag (tag:blue)">
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#0078D4" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TagFilterGreenBtn" Tag="green" Click="TagFilterPill_Click" Padding="5,3" MinWidth="0" MinHeight="22" CornerRadius="11" BorderThickness="1" ToolTipService.ToolTip="Filter by Green tag (tag:green)">
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#10B981" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TagFilterAmberBtn" Tag="amber" Click="TagFilterPill_Click" Padding="5,3" MinWidth="0" MinHeight="22" CornerRadius="11" BorderThickness="1" ToolTipService.ToolTip="Filter by Amber tag (tag:amber)">
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#F59E0B" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TagFilterRedBtn" Tag="red" Click="TagFilterPill_Click" Padding="5,3" MinWidth="0" MinHeight="22" CornerRadius="11" BorderThickness="1" ToolTipService.ToolTip="Filter by Red tag (tag:red)">
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#EF4444" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TagFilterPurpleBtn" Tag="purple" Click="TagFilterPill_Click" Padding="5,3" MinWidth="0" MinHeight="22" CornerRadius="11" BorderThickness="1" ToolTipService.ToolTip="Filter by Purple tag (tag:purple)">
+                        <Border Width="8" Height="8" CornerRadius="4" Background="#A855F7" />
+                    </ToggleButton>
                 </StackPanel>
             </ScrollViewer>
 
@@ -342,6 +362,14 @@
                                VerticalAlignment="Center"
                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                        <Button x:Name="MultiDiffButton"
+                                Visibility="Collapsed"
+                                Content="Compare"
+                                CornerRadius="6"
+                                Padding="8,3"
+                                FontSize="11"
+                                Click="MultiDiffButton_Click"
+                                ToolTipService.ToolTip="Compare the 2 selected text clips side-by-side / inline diff" />
                         <Button Content="Paste Lines"
                                 Style="{StaticResource AccentButtonStyle}"
                                 CornerRadius="6"
@@ -349,12 +377,24 @@
                                 FontSize="11"
                                 Click="MultiPasteNewline_Click"
                                 ToolTipService.ToolTip="Paste selected clips joined by newlines (Enter)" />
-                        <Button Content="CSV"
-                                CornerRadius="6"
-                                Padding="7,3"
-                                FontSize="11"
-                                Click="MultiPasteComma_Click"
-                                ToolTipService.ToolTip="Paste selected clips joined by commas" />
+                        <DropDownButton Content="Join"
+                                        CornerRadius="6"
+                                        Padding="7,3"
+                                        FontSize="11"
+                                        ToolTipService.ToolTip="Paste selected clips with a custom separator or format">
+                            <DropDownButton.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="Comma (, )" Tag="comma" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutItem Text="Space ( )" Tag="space" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutItem Text="Tab (\t)" Tag="tab" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutItem Text="Semicolon (; )" Tag="semicolon" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutItem Text="Bullet List (- item)" Tag="bullets" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutItem Text="JSON Array ([...])" Tag="json" Click="MultiJoinMode_Click" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="Custom Separator…" Tag="custom" Click="MultiJoinMode_Click" />
+                                </MenuFlyout>
+                            </DropDownButton.Flyout>
+                        </DropDownButton>
                         <Button Style="{StaticResource FluentMiniActionButtonStyle}"
                                 Click="MultiQueueAll_Click"
                                 ToolTipService.ToolTip="Add all selected clips to Sequential Paste Queue">
@@ -362,7 +402,7 @@
                         </Button>
                         <Button Style="{StaticResource FluentMiniActionButtonStyle}"
                                 Click="MultiDeleteAll_Click"
-                                ToolTipService.ToolTip="Delete all selected clips">
+                                ToolTipService.ToolTip="Delete all selected clips (locked clips are skipped)">
                             <FontIcon Glyph="&#xE74D;" FontFamily="{StaticResource FluentIconFont}" FontSize="11" />
                         </Button>
                     </StackPanel>
@@ -428,24 +468,58 @@
 
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="local:ClipItemViewModel">
-                            <Border CornerRadius="8"
-                                    Padding="{x:Bind CardPadding}"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                    BorderThickness="1"
-                                    AllowDrop="True"
-                                    DragOver="ClipCard_DragOver"
-                                    Drop="ClipCard_Drop"
-                                    PointerEntered="ClipCard_PointerEntered"
-                                    PointerExited="ClipCard_PointerExited"
-                                    ToolTipService.ToolTip="{x:Bind TooltipSummary, Mode=OneWay}">
-                                <Grid ColumnSpacing="9">
+                            <Grid>
+                                <!-- Visual Time-Group Section Header (Pinned / Today / Yesterday / This Week / Older) -->
+                                <Grid Visibility="{x:Bind SectionHeaderVisibility}"
+                                      Padding="6,6,6,2"
+                                      IsHitTestVisible="False">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />   <!-- Selected Accent Bar -->
-                                        <ColumnDefinition Width="Auto" />   <!-- Icon / Thumbnail / Color Swatch -->
-                                        <ColumnDefinition Width="*" />      <!-- Main Preview + FTS5 Snippet + Meta -->
-                                        <ColumnDefinition Width="Auto" />   <!-- Right Badges / Hover Actions -->
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{x:Bind SectionHeaderTitle}"
+                                               FontFamily="{StaticResource FluentSmallFont}"
+                                               FontSize="10"
+                                               FontWeight="SemiBold"
+                                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                    <Border Grid.Column="1"
+                                            Height="1"
+                                            Margin="8,0,2,0"
+                                            VerticalAlignment="Center"
+                                            Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            Opacity="0.55" />
+                                </Grid>
+
+                                <!-- Clip Card -->
+                                <Border Visibility="{x:Bind ClipCardVisibility}"
+                                        CornerRadius="8"
+                                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        AllowDrop="True"
+                                        DragOver="ClipCard_DragOver"
+                                        Drop="ClipCard_Drop"
+                                        PointerEntered="ClipCard_PointerEntered"
+                                        PointerExited="ClipCard_PointerExited"
+                                        ToolTipService.ToolTip="{x:Bind TooltipSummary, Mode=OneWay}">
+                                    <Grid>
+                                        <!-- Optional Subtle Color Tag Card Tint -->
+                                        <Border Visibility="{x:Bind CardTintVisibility}"
+                                                CornerRadius="7"
+                                                IsHitTestVisible="False">
+                                            <Border.Background>
+                                                <SolidColorBrush Color="{x:Bind CardTintColor}" />
+                                            </Border.Background>
+                                        </Border>
+
+                                        <Grid Padding="{x:Bind CardPadding}" ColumnSpacing="9">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />   <!-- Selected Accent Bar -->
+                                                <ColumnDefinition Width="Auto" />   <!-- Icon / Thumbnail / Color Swatch -->
+                                                <ColumnDefinition Width="*" />      <!-- Main Preview + FTS5 Snippet + Meta -->
+                                                <ColumnDefinition Width="Auto" />   <!-- Right Badges / Hover Actions -->
+                                            </Grid.ColumnDefinitions>
 
                                     <!-- Single Ultra-Thin Fluent Selection Line -->
                                     <Border Grid.Column="0"
@@ -509,7 +583,7 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
 
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <StackPanel Visibility="{x:Bind StandardMetaVisibility}" Orientation="Horizontal" Spacing="5">
                                             <!-- Custom Color Tag Dot -->
                                             <Border Visibility="{x:Bind ColorTagVisibility}"
                                                     Width="7" Height="7"
@@ -587,6 +661,18 @@
                                                     HorizontalAlignment="Right"
                                                     Spacing="4">
                                             <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
+                                                <FontIcon Visibility="{x:Bind BurnVisibility, Mode=OneWay}"
+                                                          Glyph="&#xE7E7;"
+                                                          FontFamily="{StaticResource FluentIconFont}"
+                                                          FontSize="11"
+                                                          Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                                                          ToolTipService.ToolTip="Burn after paste — auto-deletes after pasting once" />
+                                                <FontIcon Visibility="{x:Bind LockedVisibility, Mode=OneWay}"
+                                                          Glyph="&#xE72E;"
+                                                          FontFamily="{StaticResource FluentIconFont}"
+                                                          FontSize="10"
+                                                          Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                          ToolTipService.ToolTip="Locked — protected from accidental deletion" />
                                                 <FontIcon Visibility="{x:Bind PinnedVisibility, Mode=OneWay}"
                                                           Glyph="&#xE718;"
                                                           FontFamily="{StaticResource FluentIconFont}"
@@ -645,11 +731,37 @@
                                             </StackPanel>
                                         </Border>
                                     </Grid>
-                                </Grid>
-                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                            </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
+
+                <!-- Symbols & Emoji Picker Panel (Win+V replacement, zero-bloat) -->
+                <Grid x:Name="SymbolsPanel"
+                      Visibility="Collapsed"
+                      Padding="6,2,6,4"
+                      RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="SymbolCategoryBar" Orientation="Horizontal" Spacing="4">
+                            <ToggleButton x:Name="SymCatRecentBtn" Content="Recent" Tag="recent" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                            <ToggleButton x:Name="SymCatPunctBtn" Content="Punctuation" Tag="punct" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                            <ToggleButton x:Name="SymCatArrowsBtn" Content="Arrows" Tag="arrows" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                            <ToggleButton x:Name="SymCatMathBtn" Content="Math &amp; Currency" Tag="math" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                            <ToggleButton x:Name="SymCatMiscBtn" Content="Symbols" Tag="misc" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                            <ToggleButton x:Name="SymCatEmojiBtn" Content="Emoji" Tag="emoji" Style="{StaticResource FluentFilterPillStyle}" Click="SymbolCategory_Click" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="SymbolsGridHost" Spacing="4" Padding="0,2,4,4" />
+                    </ScrollViewer>
+                </Grid>
 
                 <!-- Clean Empty State -->
                 <StackPanel x:Name="EmptyStatePanel"
@@ -774,12 +886,113 @@
                                        MaxHeight="300" />
                             </Border>
 
-                            <!-- Type-Specific Smart Action Strip (OCR / Save Image / Base64 / Open Link / Markdown / Clean URL / Reveal Files) -->
+                            <!-- Smart Auto-Decoder Inspector Card (JWT / Unix Timestamp / Base64 / JSON) -->
+                            <Border x:Name="PreviewSmartCard"
+                                    Visibility="Collapsed"
+                                    CornerRadius="8"
+                                    Padding="10,8"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="PreviewSmartBadgeText"
+                                                   Grid.Column="0"
+                                                   FontFamily="{StaticResource FluentSmallFont}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                        <Button x:Name="PreviewSmartCopyBtn"
+                                                Grid.Column="1"
+                                                Content="Copy Decoded"
+                                                CornerRadius="5"
+                                                Padding="8,2"
+                                                FontSize="11"
+                                                Click="PreviewSmartCopyBtn_Click"
+                                                ToolTipService.ToolTip="Copy decoded output to clipboard" />
+                                    </Grid>
+                                    <TextBlock x:Name="PreviewSmartBodyText"
+                                               IsTextSelectionEnabled="True"
+                                               TextWrapping="Wrap"
+                                               FontFamily="{StaticResource FluentMonoFont}"
+                                               FontSize="11"
+                                               MaxHeight="180"
+                                               Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Inline QR Code Card (Send to Phone) -->
+                            <Border x:Name="PreviewQrPanel"
+                                    Visibility="Collapsed"
+                                    CornerRadius="8"
+                                    Padding="10"
+                                    Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1">
+                                <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                    <Border CornerRadius="8" Padding="6" Background="White" HorizontalAlignment="Center">
+                                        <Image x:Name="PreviewQrImage" Width="188" Height="188" Stretch="Uniform" />
+                                    </Border>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                        <TextBlock Text="Scan with your phone" Style="{StaticResource FluentCaptionStyle}" VerticalAlignment="Center" />
+                                        <Button Content="Copy QR" CornerRadius="5" Padding="8,2" FontSize="11" Click="PreviewCopyQrButton_Click" />
+                                        <Button Content="Hide" CornerRadius="5" Padding="8,2" FontSize="11" Click="PreviewQrButton_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Formatted / Raw Toggle Bar for Markdown & Rich HTML Clips -->
+                            <StackPanel x:Name="PreviewRenderModeBar"
+                                        Visibility="Collapsed"
+                                        Orientation="Horizontal"
+                                        Spacing="4">
+                                <ToggleButton x:Name="PreviewFormattedBtn"
+                                              Content="Formatted"
+                                              Style="{StaticResource FluentFilterPillStyle}"
+                                              Click="PreviewRenderMode_Click"
+                                              Tag="formatted" />
+                                <ToggleButton x:Name="PreviewRawBtn"
+                                              Content="Raw"
+                                              Style="{StaticResource FluentFilterPillStyle}"
+                                              Click="PreviewRenderMode_Click"
+                                              Tag="raw" />
+                            </StackPanel>
+
+                            <!-- 2-Clip Side-by-Side / Inline Diff View -->
+                            <StackPanel x:Name="PreviewDiffPanel"
+                                        Visibility="Collapsed"
+                                        Spacing="6">
+                                <TextBlock x:Name="PreviewDiffSummaryText"
+                                           FontFamily="{StaticResource FluentSmallFont}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                <RichTextBlock x:Name="PreviewDiffBlock"
+                                               IsTextSelectionEnabled="True"
+                                               TextWrapping="Wrap"
+                                               FontFamily="{StaticResource FluentMonoFont}"
+                                               FontSize="11" />
+                            </StackPanel>
+
+                            <!-- Type-Specific Smart Action Strip (OCR / Save Image / Base64 / QR / Open Link / Markdown / Clean URL / Reveal Files) -->
                             <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                             <StackPanel x:Name="PreviewTypeActionsPanel"
                                         Visibility="Collapsed"
                                         Orientation="Horizontal"
                                         Spacing="6">
+                                <Button x:Name="PreviewQrButton"
+                                        Visibility="Collapsed"
+                                        Content="QR Code"
+                                        CornerRadius="6"
+                                        Padding="10,4"
+                                        FontSize="12"
+                                        Click="PreviewQrButton_Click"
+                                        ToolTipService.ToolTip="Generate scannable QR code to send this clip to your phone" />
                                 <Button x:Name="PreviewOcrButton"
                                         Visibility="Collapsed"
                                         Content="OCR"
@@ -846,6 +1059,14 @@
                                         ToolTipService.ToolTip="Select first file in File Explorer" />
                             </StackPanel>
                             </ScrollViewer>
+
+                            <!-- Rich Formatted Markdown / HTML Block (native XAML RichTextBlock, zero WebView2 RAM) -->
+                            <RichTextBlock x:Name="PreviewFormattedBlock"
+                                           Visibility="Collapsed"
+                                           IsTextSelectionEnabled="True"
+                                           TextWrapping="Wrap"
+                                           FontFamily="{StaticResource FluentTextFont}"
+                                           FontSize="13" />
 
                             <!-- Syntax-Highlighted Code Block -->
                             <RichTextBlock x:Name="PreviewCodeBlock"

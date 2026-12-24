@@ -1,6 +1,9 @@
 #include "pch.h"
 #include "App.xaml.h"
 #include "Core/AppController.h"
+#include "Core/CloudSync.h"
+#include "Core/ImageUtils.h"
+#include "Core/SmartTools.h"
 #include "Core/TextTransforms.h"
 #include <chrono>
 #include <fstream>
@@ -36,7 +39,8 @@ namespace winrt::DittoFluent::implementation
 
         bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos) ||
                           (initCmd.find(L"--test-v12") != std::wstring::npos) ||
-                          (initCmd.find(L"--test-v13") != std::wstring::npos);
+                          (initCmd.find(L"--test-v13") != std::wstring::npos) ||
+                          (initCmd.find(L"--test-v14") != std::wstring::npos);
         if (!isSelfTest)
         {
             m_singleInstanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\DittoFluent_SingleInstance_v1");
@@ -96,6 +100,115 @@ namespace winrt::DittoFluent::implementation
         }
 
         std::wstring cmdLine = GetCommandLineW();
+        if (cmdLine.find(L"--test-v14") != std::wstring::npos)
+        {
+            HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            wchar_t tempDir[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tempDir);
+            std::wstring testDir = std::wstring(tempDir) + L"DittoFluent_V14Test";
+            CreateDirectoryW(testDir.c_str(), nullptr);
+            std::wofstream log(testDir + L"\\v14_test.log", std::ios::trunc);
+
+            using ST = ::DittoFluent::Core::SmartTools;
+            using CS = ::DittoFluent::Core::CloudSync;
+            using IU = ::DittoFluent::Core::ImageUtils;
+
+            // 1. Smart Decoders: JWT, Unix timestamp, JSON valid/invalid, Base64
+            auto iJwt = ST::InspectText(L"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIiwiZXhwIjo0MTAyNDQ0ODAwfQ.sig12345678");
+            bool tJwt = (iJwt.kind == ::DittoFluent::Core::SmartInspectKind::Jwt && !iJwt.isWarning && iJwt.copyPayload.find(L"Alice") != std::wstring::npos);
+            auto iTs = ST::InspectText(L"1735000000000");
+            bool tTs = (iTs.kind == ::DittoFluent::Core::SmartInspectKind::UnixTimestamp && iTs.decodedDisplay.find(L"UTC:") != std::wstring::npos);
+            auto iJsonOk = ST::InspectText(L"{\"a\":1,\"b\":[true,null]}");
+            bool tJsonOk = (iJsonOk.kind == ::DittoFluent::Core::SmartInspectKind::JsonValid && iJsonOk.badgeTitle.find(L"2 keys") != std::wstring::npos);
+            auto iJsonBad = ST::InspectText(L"{\"a\":1,}");
+            bool tJsonBad = (iJsonBad.kind == ::DittoFluent::Core::SmartInspectKind::JsonInvalid && iJsonBad.isWarning);
+            auto iB64 = ST::InspectText(L"SGVsbG8gRGl0dG9GbHVlbnQgdjEuNA==");
+            bool tB64 = (iB64.kind == ::DittoFluent::Core::SmartInspectKind::Base64 && iB64.copyPayload == L"Hello DittoFluent v1.4");
+
+            // 2. Pure C++ QR Code PNG generation + WIC Image Quick-Edit (Rotate, Crop, Blur)
+            std::vector<uint8_t> qrPng;
+            bool tQr = ST::GenerateQrPng(L"https://github.com/Wolfgodie/DittoFluent", 4, qrPng);
+            int qw = 0, qh = 0;
+            bool tQrDims = tQr && IU::PeekDimensions(qrPng.data(), qrPng.size(), false, qw, qh) && qw > 100 && qw == qh;
+
+            std::vector<uint8_t> rotPng, cropPng, blurPng;
+            int rw = 0, rh = 0, cw = 0, ch = 0;
+            bool tImgEdit = tQrDims &&
+                IU::RotatePng90(qrPng, true, rotPng, rw, rh) && rw == qh && rh == qw &&
+                IU::CropPng(rotPng, 0.1, 0.1, 0.5, 0.5, cropPng, cw, ch) && cw > 10 && ch > 10 &&
+                IU::BlurRectPng(cropPng, 0.2, 0.2, 0.6, 0.6, 8, blurPng) && !blurPng.empty();
+
+            // 3. 2-Clip Line Diff
+            auto diff = ST::ComputeLineDiff(L"line1\nline2\nline3", L"line1\nline2_mod\nline3\nline4");
+            bool tDiff = (diff.addedCount == 2 && diff.removedCount == 1 && diff.unchangedCount == 2);
+
+            // 4. Custom Regex & Chained Transforms
+            std::vector<::DittoFluent::Core::CustomTransformRule> rules = {
+                { L"CleanQuote", L"\\b\\d{4}\\b", L"XXXX", L"trim,strip_blank,prefix:> " }
+            };
+            auto rtRules = ST::ParseCustomTransforms(ST::SerializeCustomTransforms(rules));
+            bool tRuleSer = (rtRules.size() == 1 && rtRules[0].name == L"CleanQuote");
+            auto xformOut = tRuleSer ? ST::ApplyCustomTransform(L"  code 1234\n\n  ok  ", rtRules[0]) : L"";
+            bool tRuleRun = (xformOut == L"> code XXXX\n>   ok");
+
+            // 5. Markdown & CF_HTML parsing
+            bool tMdDetect = ST::LooksLikeMarkdown(L"# Hello\n- **Bold** item\n`code`");
+            auto mdBlocks = ST::ParseMarkdown(L"# Title\n- **Bold** and *italic*\n> Quote");
+            auto htmlBlocks = ST::ParseHtmlFragment(L"<!--StartFragment--><h2>Header</h2><p><b>Hi</b> &amp; <i>there</i></p><!--EndFragment-->");
+            bool tRichParse = tMdDetect && mdBlocks.size() == 3 && htmlBlocks.size() == 2;
+
+            // 6. DB Lock, Burn-After-Paste & Rolling Online Backup/Restore
+            std::wstring dbPath = testDir + L"\\v14.db";
+            std::wstring bakDir = testDir + L"\\Backups";
+            DeleteFileW(dbPath.c_str());
+            ::DittoFluent::Core::Database db;
+            bool tDb = db.Open(dbPath);
+            int64_t idLocked = db.InsertManualSnippet(L"Locked Secret", L"Keep me", L";keep", L"amber");
+            int64_t idBurn = db.InsertManualSnippet(L"One-Time Code", L"987654", L";otp", L"red");
+            db.SetLocked(idLocked, true);
+            db.SetBurnAfterPaste(idBurn, true);
+            bool blockedDel = !db.DeleteClip(idLocked, false);
+            bool tBak = db.EnsureRollingBackup(bakDir, 3);
+            auto baks = ::DittoFluent::Core::Database::ListRollingBackups(bakDir);
+            db.DeleteClip(idBurn, false);
+            std::wstring restErr;
+            bool tRestore = !baks.empty() && db.RestoreFromDatabaseFile(baks[0], restErr);
+            auto metaRestored = db.LoadAllMetadata();
+            bool tLockAndBak = tDb && blockedDel && tBak && tRestore && metaRestored.size() == 2;
+
+            // 7. Encrypted AES-256-GCM CloudSync round-trip & wrong-passphrase rejection
+            std::vector<uint8_t> pt = { 'H', 'i', ' ', 'S', 'y', 'n', 'c' };
+            std::vector<uint8_t> enc, dec, badDec;
+            bool tAes = CS::EncryptAesGcm(pt, L"MyStrongPass!14", enc) &&
+                        CS::DecryptAesGcm(enc, L"MyStrongPass!14", dec) && dec == pt &&
+                        !CS::DecryptAesGcm(enc, L"WrongPass", badDec);
+
+            std::wstring syncDir = testDir + L"\\SyncFolder";
+            CreateDirectoryW(syncDir.c_str(), nullptr);
+            auto s1 = CS::SyncFolder(db, syncDir, L"SharedPass!2026");
+            // Rename our exported file as a peer machine and import into a fresh DB2
+            std::wstring myFile = syncDir + L"\\dittofluent-sync-" + CS::GetMachineSyncId() + L".dfsync";
+            std::wstring peerFile = syncDir + L"\\dittofluent-sync-PEERPC.dfsync";
+            CopyFileW(myFile.c_str(), peerFile.c_str(), FALSE);
+            DeleteFileW(myFile.c_str());
+            std::wstring db2Path = testDir + L"\\v14_peer.db";
+            DeleteFileW(db2Path.c_str());
+            ::DittoFluent::Core::Database db2;
+            db2.Open(db2Path);
+            auto s2 = CS::SyncFolder(db2, syncDir, L"SharedPass!2026");
+            bool tSync = s1.ok && s1.exportedCount == 1 && s2.ok && s2.importedCount == 1; // burn clip excluded!
+
+            log << L"JWT=" << tJwt << L" TS=" << tTs << L" JSON_OK=" << tJsonOk << L" JSON_BAD=" << tJsonBad
+                << L" B64=" << tB64 << L" QR=" << tQrDims << L" IMG_EDIT=" << tImgEdit
+                << L" DIFF=" << tDiff << L" XFORM=" << (tRuleSer && tRuleRun) << L" RICH=" << tRichParse
+                << L" LOCK_BAK=" << tLockAndBak << L" AES=" << tAes << L" SYNC=" << tSync << L"\n";
+            log.flush();
+            db2.Close();
+            db.Close();
+            if (SUCCEEDED(hrCom)) CoUninitialize();
+            Exit();
+            return;
+        }
         if (cmdLine.find(L"--test-v13") != std::wstring::npos)
         {
             wchar_t tempDir[MAX_PATH]{};

@@ -445,10 +445,11 @@
                                     <TextBlock Text="Card density" Style="{StaticResource FluentSubtitleStyle}" />
                                     <TextBlock Text="Adjust vertical spacing inside clip cards" Style="{StaticResource FluentCaptionStyle}" />
                                 </StackPanel>
-                                <ComboBox x:Name="CardDensityCombo" HorizontalAlignment="Right" Width="170" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                <ComboBox x:Name="CardDensityCombo" HorizontalAlignment="Right" Width="190" CornerRadius="6" SelectionChanged="SettingControl_Changed">
                                     <ComboBoxItem Content="Compact" />
                                     <ComboBoxItem Content="Comfortable" />
                                     <ComboBoxItem Content="Cozy" />
+                                    <ComboBoxItem Content="Ultra-Compact (1-Line)" />
                                 </ComboBox>
                             </Grid>
                         </Border>
@@ -513,6 +514,26 @@
                                     <TextBlock Text="Subtle 110ms fade-in when opening DittoFluent (honors Windows Animation settings)" Style="{StaticResource FluentCaptionStyle}" />
                                 </StackPanel>
                                 <ToggleSwitch x:Name="EntranceAnimSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Visual time-group headers" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Group clips under subtle Pinned, Today, Yesterday, This Week &amp; Older dividers" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="TimeGroupHeadersSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <Grid>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Subtle card tint for color tags" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Add a soft accent wash to color-tagged clips so categories stand out at a glance" Style="{StaticResource FluentCaptionStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="TintColorTagCardsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
                             </Grid>
                         </Border>
                     </StackPanel>
@@ -757,6 +778,75 @@
                                             ToolTipService.ToolTip="Import a portable or encrypted DittoFluent backup (skips duplicates)" />
                                 </StackPanel>
                                 <InfoBar x:Name="BackupResultBar" IsOpen="False" Severity="Success" CornerRadius="8" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Automatic Rolling Daily Backups & Portable Mode Card -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Automatic 3-day rolling backups" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Silently creates crash-safe daily snapshots of clips.db so history is never lost" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoBackupsSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Restore Rolling Backup…" CornerRadius="6" Click="RestoreRollingBackup_Click"
+                                            ToolTipService.ToolTip="Restore clips.db from a recent daily snapshot" />
+                                    <Button Content="Open Backups Folder" CornerRadius="6" Click="OpenBackupsFolder_Click" />
+                                </StackPanel>
+                                <TextBlock x:Name="PortableModeStatusText"
+                                           Text="Standard install mode · Place an empty portable.flag file beside DittoFluent.exe for self-contained USB portable mode."
+                                           Style="{StaticResource FluentCaptionStyle}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Multi-PC Encrypted Cloud Folder Sync Card -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Multi-PC Encrypted Folder Sync" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Sync clips across PCs using AES-256-GCM encrypted delta files in OneDrive, Dropbox, Google Drive, or Syncthing — zero server required." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnableCloudSyncSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="SyncFolderPathBox"
+                                             Grid.Column="0"
+                                             Header="Cloud-synced folder path"
+                                             PlaceholderText="C:\Users\...\OneDrive\DittoFluentSync"
+                                             CornerRadius="6"
+                                             TextChanged="ExcludedAppsBox_TextChanged" />
+                                    <Button Grid.Column="1"
+                                            Content="Browse…"
+                                            VerticalAlignment="Bottom"
+                                            CornerRadius="6"
+                                            Click="BrowseSyncFolder_Click" />
+                                </Grid>
+
+                                <PasswordBox x:Name="SyncPassphraseBox"
+                                             Header="Sync encryption passphrase (use the same passphrase on every PC)"
+                                             PlaceholderText="Enter a strong passphrase…"
+                                             CornerRadius="6"
+                                             PasswordChanged="SyncPassphrase_Changed" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="SyncNowButton"
+                                            Content="Sync Now"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            CornerRadius="6"
+                                            Click="SyncNowButton_Click" />
+                                </StackPanel>
+
+                                <InfoBar x:Name="SyncStatusBar" IsOpen="False" Severity="Informational" CornerRadius="8" />
                             </StackPanel>
                         </Border>
 

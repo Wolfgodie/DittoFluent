@@ -18,8 +18,10 @@ namespace DittoFluent::Core
         const AppSettings& Settings() const noexcept { return m_settings; }
 
         std::wstring DataDirectory() const;
+        std::wstring BackupsDirectory() const;
         std::wstring DatabasePath() const;
         std::wstring SettingsPath() const;
+        bool IsPortableMode() const noexcept { return m_isPortable; }
         std::wstring DetectClassicDittoDbPath() const;
 
         bool ApplyStartupRegistration(bool enable, bool elevated = false) const;
@@ -37,5 +39,6 @@ namespace DittoFluent::Core
     private:
         AppSettings m_settings;
         std::wstring m_dataDir;
+        bool m_isPortable = false;
     };
 }

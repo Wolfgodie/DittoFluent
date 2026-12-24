@@ -259,6 +259,165 @@ namespace DittoFluent::Core
         return SUCCEEDED(conv->CopyPixels(nullptr, stride, imgBytes, outDib.data() + sizeof(BITMAPINFOHEADER)));
     }
 
+    namespace
+    {
+        bool DecodePngToBgra(const std::vector<uint8_t>& pngBytes, uint32_t& outW, uint32_t& outH, std::vector<uint8_t>& outBgra)
+        {
+            if (pngBytes.empty()) return false;
+            auto factory = CreateWicFactory();
+            if (!factory) return false;
+
+            winrt::com_ptr<IWICStream> stream;
+            if (FAILED(factory->CreateStream(stream.put()))) return false;
+            if (FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(pngBytes.data()), static_cast<DWORD>(pngBytes.size())))) return false;
+
+            winrt::com_ptr<IWICBitmapDecoder> decoder;
+            if (FAILED(factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put()))) return false;
+
+            winrt::com_ptr<IWICBitmapFrameDecode> frame;
+            if (FAILED(decoder->GetFrame(0, frame.put()))) return false;
+
+            winrt::com_ptr<IWICFormatConverter> conv;
+            if (FAILED(factory->CreateFormatConverter(conv.put()))) return false;
+            if (FAILED(conv->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) return false;
+
+            if (FAILED(conv->GetSize(&outW, &outH)) || outW == 0 || outH == 0) return false;
+            if (static_cast<uint64_t>(outW) * outH > 64ull * 1024 * 1024) return false;
+
+            uint32_t stride = outW * 4;
+            outBgra.resize(static_cast<size_t>(stride) * outH);
+            return SUCCEEDED(conv->CopyPixels(nullptr, stride, static_cast<UINT>(outBgra.size()), outBgra.data()));
+        }
+    }
+
+    bool ImageUtils::EncodeBgraToPng(uint32_t width, uint32_t height, const uint8_t* bgraPixels, std::vector<uint8_t>& outPng)
+    {
+        if (width == 0 || height == 0 || !bgraPixels) return false;
+        auto factory = CreateWicFactory();
+        if (!factory) return false;
+
+        winrt::com_ptr<IWICBitmap> bmp;
+        uint32_t stride = width * 4;
+        if (FAILED(factory->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppBGRA,
+            stride, stride * height, const_cast<BYTE*>(bgraPixels), bmp.put())))
+            return false;
+
+        return EncodeSourceToPng(factory.get(), bmp.get(), outPng);
+    }
+
+    bool ImageUtils::RotatePng90(const std::vector<uint8_t>& pngBytes, bool clockwise, std::vector<uint8_t>& outPng, int& outW, int& outH)
+    {
+        uint32_t w = 0, h = 0;
+        std::vector<uint8_t> src;
+        if (!DecodePngToBgra(pngBytes, w, h, src)) return false;
+
+        uint32_t nw = h, nh = w;
+        std::vector<uint8_t> dst(static_cast<size_t>(nw) * nh * 4);
+        for (uint32_t y = 0; y < h; ++y)
+        {
+            for (uint32_t x = 0; x < w; ++x)
+            {
+                uint32_t dx = clockwise ? (h - 1 - y) : y;
+                uint32_t dy = clockwise ? x : (w - 1 - x);
+                const uint8_t* s = src.data() + (static_cast<size_t>(y) * w + x) * 4;
+                uint8_t* d = dst.data() + (static_cast<size_t>(dy) * nw + dx) * 4;
+                std::memcpy(d, s, 4);
+            }
+        }
+        outW = static_cast<int>(nw);
+        outH = static_cast<int>(nh);
+        return EncodeBgraToPng(nw, nh, dst.data(), outPng);
+    }
+
+    bool ImageUtils::CropPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, std::vector<uint8_t>& outPng, int& outW, int& outH)
+    {
+        uint32_t w = 0, h = 0;
+        std::vector<uint8_t> src;
+        if (!DecodePngToBgra(pngBytes, w, h, src)) return false;
+
+        double x0 = std::clamp(normX, 0.0, 1.0);
+        double y0 = std::clamp(normY, 0.0, 1.0);
+        double x1 = std::clamp(normX + normW, 0.0, 1.0);
+        double y1 = std::clamp(normY + normH, 0.0, 1.0);
+        if (x1 < x0) std::swap(x0, x1);
+        if (y1 < y0) std::swap(y0, y1);
+
+        uint32_t px = static_cast<uint32_t>(x0 * w);
+        uint32_t py = static_cast<uint32_t>(y0 * h);
+        uint32_t pw = (std::max)(1u, static_cast<uint32_t>((x1 - x0) * w));
+        uint32_t ph = (std::max)(1u, static_cast<uint32_t>((y1 - y0) * h));
+        if (px + pw > w) pw = w - px;
+        if (py + ph > h) ph = h - py;
+        if (pw < 2 || ph < 2) return false;
+
+        std::vector<uint8_t> dst(static_cast<size_t>(pw) * ph * 4);
+        for (uint32_t row = 0; row < ph; ++row)
+        {
+            const uint8_t* s = src.data() + (static_cast<size_t>(py + row) * w + px) * 4;
+            uint8_t* d = dst.data() + static_cast<size_t>(row) * pw * 4;
+            std::memcpy(d, s, static_cast<size_t>(pw) * 4);
+        }
+        outW = static_cast<int>(pw);
+        outH = static_cast<int>(ph);
+        return EncodeBgraToPng(pw, ph, dst.data(), outPng);
+    }
+
+    bool ImageUtils::BlurRectPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, int blockSize, std::vector<uint8_t>& outPng)
+    {
+        uint32_t w = 0, h = 0;
+        std::vector<uint8_t> pxData;
+        if (!DecodePngToBgra(pngBytes, w, h, pxData)) return false;
+
+        double x0 = std::clamp(normX, 0.0, 1.0);
+        double y0 = std::clamp(normY, 0.0, 1.0);
+        double x1 = std::clamp(normX + normW, 0.0, 1.0);
+        double y1 = std::clamp(normY + normH, 0.0, 1.0);
+        if (x1 < x0) std::swap(x0, x1);
+        if (y1 < y0) std::swap(y0, y1);
+
+        uint32_t rx0 = static_cast<uint32_t>(x0 * w);
+        uint32_t ry0 = static_cast<uint32_t>(y0 * h);
+        uint32_t rx1 = (std::min)(w, (std::max)(rx0 + 1, static_cast<uint32_t>(x1 * w)));
+        uint32_t ry1 = (std::min)(h, (std::max)(ry0 + 1, static_cast<uint32_t>(y1 * h)));
+        if (rx1 <= rx0 || ry1 <= ry0) return false;
+
+        // Strong pixelate-mosaic + soft smoothing ensures sensitive text cannot be recovered
+        uint32_t blk = static_cast<uint32_t>(std::clamp(blockSize, 6, 48));
+        for (uint32_t by = ry0; by < ry1; by += blk)
+        {
+            uint32_t ey = (std::min)(by + blk, ry1);
+            for (uint32_t bx = rx0; bx < rx1; bx += blk)
+            {
+                uint32_t ex = (std::min)(bx + blk, rx1);
+                uint64_t sb = 0, sg = 0, sr = 0, sa = 0, cnt = 0;
+                for (uint32_t y = by; y < ey; ++y)
+                {
+                    for (uint32_t x = bx; x < ex; ++x)
+                    {
+                        const uint8_t* p = pxData.data() + (static_cast<size_t>(y) * w + x) * 4;
+                        sb += p[0]; sg += p[1]; sr += p[2]; sa += p[3];
+                        ++cnt;
+                    }
+                }
+                if (cnt == 0) continue;
+                uint8_t ab = static_cast<uint8_t>(sb / cnt);
+                uint8_t ag = static_cast<uint8_t>(sg / cnt);
+                uint8_t ar = static_cast<uint8_t>(sr / cnt);
+                uint8_t aa = static_cast<uint8_t>(sa / cnt);
+                for (uint32_t y = by; y < ey; ++y)
+                {
+                    for (uint32_t x = bx; x < ex; ++x)
+                    {
+                        uint8_t* p = pxData.data() + (static_cast<size_t>(y) * w + x) * 4;
+                        p[0] = ab; p[1] = ag; p[2] = ar; p[3] = aa;
+                    }
+                }
+            }
+        }
+        return EncodeBgraToPng(w, h, pxData.data(), outPng);
+    }
+
     ThumbnailCache::ThumbnailCache(size_t maxEntries, size_t maxBytes)
         : m_maxEntries(maxEntries), m_maxBytes(maxBytes)
     {

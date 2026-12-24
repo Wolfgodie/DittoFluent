@@ -59,15 +59,26 @@ namespace winrt::DittoFluent::implementation
         return hstring(oss.str());
     }
 
+    ClipItemViewModel::ClipItemViewModel(hstring sectionHeaderTitle)
+        : m_clipId(-1),
+          m_sectionHeaderTitle(std::move(sectionHeaderTitle)),
+          m_isSectionHeader(true)
+    {
+    }
+
     ClipItemViewModel::ClipItemViewModel(
         const ::DittoFluent::Core::ClipMeta& meta,
         int quickIndex,
         int maxLines,
         double fontSize,
-        ::DittoFluent::Core::CardDensity density)
+        ::DittoFluent::Core::CardDensity density,
+        bool tintColorTagCards)
         : m_clipId(meta.id),
           m_totalBytes(meta.totalBytes),
           m_isPinned(meta.isPinned),
+          m_isLocked(meta.isLocked),
+          m_burnAfterPaste(meta.burnAfterPaste),
+          m_isUltraCompact(density == ::DittoFluent::Core::CardDensity::UltraCompact),
           m_isGroup(meta.isGroup),
           m_isImage(meta.kind == ::DittoFluent::Core::ClipKind::Image),
           m_isCode(meta.kind == ::DittoFluent::Core::ClipKind::Code),
@@ -77,11 +88,14 @@ namespace winrt::DittoFluent::implementation
           m_hasColor(meta.hasColor),
           m_imageWidth(meta.imageWidth),
           m_imageHeight(meta.imageHeight),
-          m_maxLines(maxLines),
+          m_maxLines(density == ::DittoFluent::Core::CardDensity::UltraCompact ? 1 : maxLines),
           m_fontSize(fontSize)
     {
         switch (density)
         {
+        case ::DittoFluent::Core::CardDensity::UltraCompact:
+            m_cardPadding = { 8, 3, 8, 3 };
+            break;
         case ::DittoFluent::Core::CardDensity::Compact:
             m_cardPadding = { 8, 4, 8, 4 };
             break;
@@ -126,6 +140,12 @@ namespace winrt::DittoFluent::implementation
             else if (meta.colorTag == L"red") m_colorTagColor = Windows::UI::Color{ 255, 239, 68, 68 };
             else if (meta.colorTag == L"purple") m_colorTagColor = Windows::UI::Color{ 255, 168, 85, 247 };
             else m_hasColorTag = false;
+
+            if (m_hasColorTag && tintColorTagCards)
+            {
+                m_hasCardTint = true;
+                m_cardTintColor = Windows::UI::Color{ 24, m_colorTagColor.R, m_colorTagColor.G, m_colorTagColor.B };
+            }
         }
 
         switch (meta.kind)
@@ -225,6 +245,26 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
+    void ClipItemViewModel::IsLocked(bool value)
+    {
+        if (m_isLocked != value)
+        {
+            m_isLocked = value;
+            RaisePropertyChanged(L"IsLocked");
+            RaisePropertyChanged(L"LockedVisibility");
+        }
+    }
+
+    void ClipItemViewModel::BurnAfterPaste(bool value)
+    {
+        if (m_burnAfterPaste != value)
+        {
+            m_burnAfterPaste = value;
+            RaisePropertyChanged(L"BurnAfterPaste");
+            RaisePropertyChanged(L"BurnVisibility");
+        }
+    }
+
     void ClipItemViewModel::IsSelectedCard(bool value)
     {
         if (m_isSelectedCard != value)
@@ -269,17 +309,23 @@ namespace winrt::DittoFluent::implementation
     }
 
     Visibility ClipItemViewModel::PinnedVisibility() const noexcept { return m_isPinned ? Visibility::Visible : Visibility::Collapsed; }
-    Visibility ClipItemViewModel::SelectedAccentVisibility() const noexcept { return m_isSelectedCard ? Visibility::Visible : Visibility::Collapsed; }
-    Visibility ClipItemViewModel::ShortcutVisibility() const noexcept { return m_shortcutLabel.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::LockedVisibility() const noexcept { return m_isLocked ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::BurnVisibility() const noexcept { return m_burnAfterPaste ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::SectionHeaderVisibility() const noexcept { return m_isSectionHeader ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ClipCardVisibility() const noexcept { return m_isSectionHeader ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::StandardMetaVisibility() const noexcept { return m_isUltraCompact ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::CardTintVisibility() const noexcept { return m_hasCardTint ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::SelectedAccentVisibility() const noexcept { return (!m_isSectionHeader && m_isSelectedCard) ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ShortcutVisibility() const noexcept { return (!m_isUltraCompact && !m_shortcutLabel.empty()) ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::ClipHotkeyVisibility() const noexcept { return m_clipHotkeyLabel.empty() ? Visibility::Collapsed : Visibility::Visible; }
-    Visibility ClipItemViewModel::ImageVisibility() const noexcept { return (m_isImage && m_thumbnail != nullptr) ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ImageVisibility() const noexcept { return (!m_isUltraCompact && m_isImage && m_thumbnail != nullptr) ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::AppIconVisibility() const noexcept { return m_appIcon != nullptr ? Visibility::Visible : Visibility::Collapsed; }
-    Visibility ClipItemViewModel::ColorSwatchVisibility() const noexcept { return m_hasColor ? Visibility::Visible : Visibility::Collapsed; }
+    Visibility ClipItemViewModel::ColorSwatchVisibility() const noexcept { return (!m_isUltraCompact && m_hasColor) ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::AliasVisibility() const noexcept { return m_quickPasteAlias.empty() ? Visibility::Collapsed : Visibility::Visible; }
-    Visibility ClipItemViewModel::MatchSnippetVisibility() const noexcept { return m_matchSnippet.empty() ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::MatchSnippetVisibility() const noexcept { return (!m_isUltraCompact && !m_matchSnippet.empty()) ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::DomainBadgeVisibility() const noexcept { return m_domainBadge.empty() ? Visibility::Collapsed : Visibility::Visible; }
     Visibility ClipItemViewModel::EphemeralVisibility() const noexcept { return m_isEphemeral ? Visibility::Visible : Visibility::Collapsed; }
-    Visibility ClipItemViewModel::FormatIconVisibility() const noexcept { return (m_hasColor || (m_isImage && m_thumbnail != nullptr)) ? Visibility::Collapsed : Visibility::Visible; }
+    Visibility ClipItemViewModel::FormatIconVisibility() const noexcept { return (!m_isUltraCompact && !m_hasColor && !(m_isImage && m_thumbnail != nullptr)) ? Visibility::Visible : Visibility::Collapsed; }
     Visibility ClipItemViewModel::ColorTagVisibility() const noexcept { return m_hasColorTag ? Visibility::Visible : Visibility::Collapsed; }
 
     event_token ClipItemViewModel::PropertyChanged(Microsoft::UI::Xaml::Data::PropertyChangedEventHandler const& handler)

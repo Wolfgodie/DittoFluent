@@ -164,6 +164,8 @@
     <ClInclude Include="src\Core\ImageUtils.h" />
     <ClInclude Include="src\Core\OcrAndSyntax.h" />
     <ClInclude Include="src\Core\TextTransforms.h" />
+    <ClInclude Include="src\Core\SmartTools.h" />
+    <ClInclude Include="src\Core\CloudSync.h" />
     <ClInclude Include="src\Core\Database.h" />
     <ClInclude Include="src\Core\ClipboardMonitor.h" />
     <ClInclude Include="src\Core\TrayAndHotkey.h" />
@@ -198,6 +200,8 @@
     <ClCompile Include="src\Core\ImageUtils.cpp" />
     <ClCompile Include="src\Core\OcrAndSyntax.cpp" />
     <ClCompile Include="src\Core\TextTransforms.cpp" />
+    <ClCompile Include="src\Core\SmartTools.cpp" />
+    <ClCompile Include="src\Core\CloudSync.cpp" />
     <ClCompile Include="src\Core\Database.cpp" />
     <ClCompile Include="src\Core\ClipboardMonitor.cpp" />
     <ClCompile Include="src\Core\TrayAndHotkey.cpp" />

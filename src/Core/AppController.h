@@ -7,6 +7,8 @@
 #include "Core/ImageUtils.h"
 #include "Core/TrayAndHotkey.h"
 #include "Core/UpdateManager.h"
+#include "Core/CloudSync.h"
+#include "Core/SmartTools.h"
 
 #include <condition_variable>
 #include <deque>
@@ -61,9 +63,13 @@ namespace DittoFluent::Core
         HWND ResolvePasteTargetWindow() const;
         bool PasteClip(int64_t clipId, PasteTransform transform, bool sendCtrlV);
         bool PasteMultipleClips(const std::vector<int64_t>& clipIds, const std::wstring& separator, bool sendCtrlV);
+        bool PasteMultipleClipsMode(const std::vector<int64_t>& clipIds, const std::wstring& joinMode, const std::wstring& customSep, bool sendCtrlV);
+        bool PasteWithCustomTransform(int64_t clipId, const CustomTransformRule& rule, bool sendCtrlV);
         bool PastePlainTextGlobal();
         bool CopyPlainTextToClipboard(const std::wstring& text);
         bool PastePlainTextDirectly(const std::wstring& text, bool sendCtrlV);
+        bool CopyImagePngToClipboard(const std::vector<uint8_t>& pngBytes);
+        bool UpdateClipImagePng(int64_t clipId, const std::vector<uint8_t>& pngBytes, int width, int height);
 
         // Sequential Paste Queue (Copy Stack / FIFO)
         bool IsQueueMode() const noexcept { return m_queueMode; }
@@ -77,6 +83,8 @@ namespace DittoFluent::Core
         bool RemoveQueueItem(size_t idx);
         bool PasteNextFromQueue();
         bool TogglePin(int64_t clipId);
+        bool ToggleLock(int64_t clipId);
+        bool ToggleBurnAfterPaste(int64_t clipId);
         bool SetClipColorTag(int64_t clipId, const std::wstring& colorTag);
         bool ReorderPinnedClip(int64_t draggedId, int64_t targetId);
         int64_t CreateSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag = L"");
@@ -87,6 +95,20 @@ namespace DittoFluent::Core
         bool SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk);
         int64_t CreateGroup(const std::wstring& name, int64_t parentId = -1);
         bool MoveClipToGroup(int64_t clipId, int64_t groupId);
+
+        // Custom Transform Pipelines
+        std::vector<CustomTransformRule> GetCustomTransforms() const;
+        void SaveCustomTransforms(const std::vector<CustomTransformRule>& rules);
+
+        // Recent Symbols/Emoji history
+        void RecordRecentSymbol(const std::wstring& symbol);
+
+        // Rolling Automatic Backups & Cloud Folder Sync
+        void TriggerRollingBackupAsync();
+        std::vector<std::wstring> ListRollingBackups() const;
+        bool RestoreFromRollingBackup(const std::wstring& backupDbPath, std::wstring& outError);
+        CloudSyncResult RunCloudSyncNow();
+        void TriggerCloudSyncAsync(std::function<void(CloudSyncResult)> cb = nullptr);
 
         // Portable & DPAPI-encrypted Backup/Restore
         bool ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError);
@@ -157,5 +179,7 @@ namespace DittoFluent::Core
         std::atomic<int64_t> m_lastActivityEpoch{ 0 };
         std::atomic<int64_t> m_lastAutoTrimEpoch{ 0 };
         std::atomic<int64_t> m_lastDbOptimizeEpoch{ 0 };
+        std::atomic<int64_t> m_lastCloudSyncEpoch{ 0 };
+        std::atomic<bool> m_cloudSyncRunning{ false };
     };
 }

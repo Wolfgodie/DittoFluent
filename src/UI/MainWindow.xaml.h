@@ -3,6 +3,7 @@
 #include "MainWindow.g.h"
 #include "Models/ClipModels.h"
 #include "Models/ClipItemViewModel.h"
+#include "Core/SmartTools.h"
 #include "Core/UpdateManager.h"
 #include <unordered_map>
 
@@ -42,6 +43,8 @@ namespace winrt::DittoFluent::implementation
         void PreviewSplitter_PointerReleased(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& e);
 
         void FilterPill_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void TagFilterPill_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void SymbolCategory_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void BackToAllGroupsBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void QueueModeToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -49,8 +52,9 @@ namespace winrt::DittoFluent::implementation
         void QueueManageButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void QueueClearButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
+        void MultiDiffButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiPasteNewline_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
-        void MultiPasteComma_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void MultiJoinMode_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiQueueAll_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiDeleteAll_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
@@ -81,6 +85,10 @@ namespace winrt::DittoFluent::implementation
         void HoverQueue_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void HoverDelete_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
+        void PreviewQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewCopyQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewSmartCopyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewRenderMode_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewOcrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewSaveImageButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewCopyFileButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -111,9 +119,14 @@ namespace winrt::DittoFluent::implementation
         void PositionPopupWindow();
         void SaveCurrentGeometry();
         void PopulateList();
+        void PopulateSymbolsGrid();
         void UpdatePreviewPane(winrt::DittoFluent::ClipItemViewModel const& item);
+        void RenderFormattedBlocks(const std::vector<::DittoFluent::Core::FormattedBlock>& blocks);
+        void RenderTwoClipDiff(int64_t clipIdA, int64_t clipIdB);
         void RenderSyntaxHighlightedCode(const std::wstring& code);
         void RenderSearchHighlightedText(const std::wstring& text, const std::wstring& query);
+        winrt::fire_and_forget ShowCustomSeparatorDialogAsync(std::vector<int64_t> ids);
+        winrt::fire_and_forget ShowCustomTransformsDialogAsync();
         void UpdateDynamicShortcutToolTips();
         void UpdateSelectedCardAccent();
         void RunOcrOnClip(int64_t clipId);
@@ -181,6 +194,12 @@ namespace winrt::DittoFluent::implementation
         int m_splitterStartWidth = 340;
         uint64_t m_listGeneration = 0;
         ::DittoFluent::Core::FilterMode m_activeFilter = ::DittoFluent::Core::FilterMode::All;
+        std::wstring m_activeColorTag;
+        std::wstring m_activeSymbolCategory = L"punct";
+        bool m_previewFormattedMode = true;
+        bool m_qrVisible = false;
+        std::wstring m_lastSmartCopyPayload;
+        std::vector<uint8_t> m_lastQrPng;
         int64_t m_activeGroupId = -1;
         std::wstring m_activeGroupName;
         winrt::DittoFluent::ClipItemViewModel m_lastSelectedVm{ nullptr };

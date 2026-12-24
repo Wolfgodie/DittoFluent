@@ -36,6 +36,7 @@ namespace DittoFluent::Core
         bool GetClipPrimaryImage(int64_t clipId, std::vector<uint8_t>& outBytes, bool& outIsDib);
         bool GetClipPrimaryImagePng(int64_t clipId, std::vector<uint8_t>& outPng);
         std::wstring GetClipPlainText(int64_t clipId);
+        std::wstring GetClipHtml(int64_t clipId);
 
         // Mutations
         int64_t InsertClip(
@@ -51,16 +52,24 @@ namespace DittoFluent::Core
             int64_t expiresAtEpoch = 0);
 
         bool UpdateClipText(int64_t clipId, const std::wstring& newTitle, const std::wstring& newPlainText, const std::wstring& quickPasteText);
+        bool UpdateClipImagePng(int64_t clipId, const std::vector<uint8_t>& pngBytes, int width, int height);
         bool SetClipHotkey(int64_t clipId, uint32_t mods, uint32_t vk);
         bool SetClipColorTag(int64_t clipId, const std::wstring& colorTag);
+        bool SetLocked(int64_t clipId, bool locked);
+        bool SetBurnAfterPaste(int64_t clipId, bool burn);
         bool ReorderPinnedClip(int64_t draggedClipId, int64_t targetClipId);
         int64_t InsertManualSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag = L"");
         int64_t FindOrCreateGroupByName(const std::wstring& name);
         int64_t RestoreClip(const ClipMeta& meta, const std::vector<ClipFormatBlob>& formats);
         bool SetPinned(int64_t clipId, bool pinned);
         bool TouchLastPasted(int64_t clipId);
-        bool DeleteClip(int64_t clipId);
+        bool DeleteClip(int64_t clipId, bool allowLocked = false);
         int DeleteNonPinnedClips();
+
+        // Crash-safe rolling local DB backups (SQLite Online Backup API)
+        bool EnsureRollingBackup(const std::wstring& backupsDir, int keepDays = 3);
+        bool RestoreFromDatabaseFile(const std::wstring& backupDbPath, std::wstring& outError);
+        static std::vector<std::wstring> ListRollingBackups(const std::wstring& backupsDir);
 
         // Portable JSON & Windows DPAPI-encrypted backup/restore
         bool ExportBackup(const std::wstring& filePath, bool encryptDpapi, int& outCount, std::wstring& outError);
@@ -94,6 +103,7 @@ namespace DittoFluent::Core
 
     private:
         bool InitSchema();
+        void EnsureColumn(const char* table, const char* col, const char* definition);
         void BackfillFtsIfNeeded();
         void UpsertFtsRow(int64_t clipId, const std::wstring& title, const std::wstring& body, const std::wstring& quickPaste, const std::wstring& sourceApp);
         void DeleteFtsRow(int64_t clipId);

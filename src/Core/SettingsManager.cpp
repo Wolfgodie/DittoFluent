@@ -1,12 +1,16 @@
 #include "pch.h"
 #include "Core/SettingsManager.h"
 #include "Core/StringUtils.h"
+#include "Core/TextTransforms.h"
 
 #include <shlobj.h>
+#include <wincrypt.h>
 #include <fstream>
 #include <sstream>
 #include <algorithm>
 #include <cwctype>
+
+#pragma comment(lib, "crypt32.lib")
 
 namespace DittoFluent::Core
 {
@@ -37,17 +41,82 @@ namespace DittoFluent::Core
             std::transform(s.begin(), s.end(), s.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
             return s;
         }
+
+        std::string ProtectStringDpapi(const std::wstring& plain)
+        {
+            if (plain.empty()) return {};
+            std::string utf8 = WideToUtf8(plain);
+            DATA_BLOB inBlob{ static_cast<DWORD>(utf8.size()), reinterpret_cast<BYTE*>(utf8.data()) };
+            DATA_BLOB outBlob{};
+            if (!CryptProtectData(&inBlob, L"DittoFluentSync", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob))
+                return {};
+            std::string b64 = TextTransforms::Base64EncodeBytes(outBlob.pbData, outBlob.cbData);
+            LocalFree(outBlob.pbData);
+            return b64;
+        }
+
+        std::wstring UnprotectStringDpapi(const std::string& b64)
+        {
+            if (b64.empty()) return {};
+            auto enc = TextTransforms::Base64DecodeBytes(b64);
+            if (enc.empty()) return {};
+            DATA_BLOB inBlob{ static_cast<DWORD>(enc.size()), enc.data() };
+            DATA_BLOB outBlob{};
+            if (!CryptUnprotectData(&inBlob, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &outBlob))
+                return {};
+            std::wstring res = Utf8ToWide(reinterpret_cast<const char*>(outBlob.pbData), static_cast<int>(outBlob.cbData));
+            SecureZeroMemory(outBlob.pbData, outBlob.cbData);
+            LocalFree(outBlob.pbData);
+            return res;
+        }
+
+        std::wstring GetExeDirectory()
+        {
+            wchar_t path[MAX_PATH]{};
+            DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+            if (n == 0 || n >= MAX_PATH) return {};
+            std::wstring s(path, n);
+            auto slash = s.find_last_of(L"\\/");
+            return (slash != std::wstring::npos) ? s.substr(0, slash) : L"";
+        }
     }
 
     SettingsManager::SettingsManager()
     {
-        auto localAppData = GetKnownFolder(FOLDERID_LocalAppData);
-        m_dataDir = localAppData + L"\\DittoFluent";
-        CreateDirectoryW(m_dataDir.c_str(), nullptr);
+        // Portable mode detection: if portable.flag or portable.txt exists next to DittoFluent.exe, store Data beside exe
+        auto exeDir = GetExeDirectory();
+        if (!exeDir.empty())
+        {
+            bool hasFlag =
+                (GetFileAttributesW((exeDir + L"\\portable.flag").c_str()) != INVALID_FILE_ATTRIBUTES) ||
+                (GetFileAttributesW((exeDir + L"\\portable.txt").c_str()) != INVALID_FILE_ATTRIBUTES);
+            if (hasFlag)
+            {
+                std::wstring portableDir = exeDir + L"\\Data";
+                CreateDirectoryW(portableDir.c_str(), nullptr);
+                // Verify write access so read-only folders fall back gracefully
+                std::wstring probe = portableDir + L"\\.write_probe";
+                HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+                if (h != INVALID_HANDLE_VALUE)
+                {
+                    CloseHandle(h);
+                    m_dataDir = portableDir;
+                    m_isPortable = true;
+                }
+            }
+        }
+
+        if (m_dataDir.empty())
+        {
+            auto localAppData = GetKnownFolder(FOLDERID_LocalAppData);
+            m_dataDir = localAppData + L"\\DittoFluent";
+            CreateDirectoryW(m_dataDir.c_str(), nullptr);
+        }
         m_settings.dittoSourceDbPath = DetectClassicDittoDbPath();
     }
 
     std::wstring SettingsManager::DataDirectory() const { return m_dataDir; }
+    std::wstring SettingsManager::BackupsDirectory() const { return m_dataDir + L"\\Backups"; }
     std::wstring SettingsManager::DatabasePath() const { return m_dataDir + L"\\clips.db"; }
     std::wstring SettingsManager::SettingsPath() const { return m_dataDir + L"\\settings.ini"; }
 
@@ -155,12 +224,14 @@ namespace DittoFluent::Core
             else if (key == "autoDownloadUpdates") m_settings.autoDownloadUpdates = asBool();
             else if (key == "themeMode") m_settings.themeMode = static_cast<AppThemeMode>(std::clamp(asInt(0), 0, 2));
             else if (key == "backdropMode") m_settings.backdropMode = static_cast<BackdropMode>(std::clamp(asInt(0), 0, 3));
-            else if (key == "cardDensity") m_settings.cardDensity = static_cast<CardDensity>(std::clamp(asInt(1), 0, 2));
+            else if (key == "cardDensity") m_settings.cardDensity = static_cast<CardDensity>(std::clamp(asInt(1), 0, 3));
             else if (key == "showThumbnails") m_settings.showThumbnails = asBool();
             else if (key == "showQuickNumbers") m_settings.showQuickNumbers = asBool();
             else if (key == "showPreviewPane") m_settings.showPreviewPane = asBool();
             else if (key == "hoverUpdatesPreview") m_settings.hoverUpdatesPreview = asBool();
             else if (key == "enableEntranceAnimation") m_settings.enableEntranceAnimation = asBool();
+            else if (key == "showTimeGroupHeaders") m_settings.showTimeGroupHeaders = asBool();
+            else if (key == "tintColorTagCards") m_settings.tintColorTagCards = asBool();
             else if (key == "previewPaneWidth") m_settings.previewPaneWidth = std::clamp(asInt(340), 240, 680);
             else if (key == "previewMaxLines") m_settings.previewMaxLines = std::clamp(asInt(2), 1, 4);
             else if (key == "fontSize") m_settings.fontSize = std::clamp(asInt(13), 11, 18);
@@ -183,6 +254,12 @@ namespace DittoFluent::Core
             else if (key == "plainTextApps") m_settings.plainTextApps = Utf8ToWide(val);
             else if (key == "autoGroupRules") m_settings.autoGroupRules = Utf8ToWide(val);
             else if (key == "hasOfferedDittoImport") m_settings.hasOfferedDittoImport = asBool();
+            else if (key == "enableAutoBackups") m_settings.enableAutoBackups = asBool();
+            else if (key == "enableCloudSync") m_settings.enableCloudSync = asBool();
+            else if (key == "syncFolderPath") m_settings.syncFolderPath = Utf8ToWide(val);
+            else if (key == "syncPassphraseEnc") m_settings.syncPassphrase = UnprotectStringDpapi(val);
+            else if (key == "customTransformsRaw") m_settings.customTransformsRaw = Utf8ToWide(val);
+            else if (key == "recentSymbols") m_settings.recentSymbols = Utf8ToWide(val);
             else if (key == "dittoSourceDbPath" && !val.empty()) m_settings.dittoSourceDbPath = Utf8ToWide(val);
         }
     }
@@ -198,6 +275,7 @@ namespace DittoFluent::Core
         auto b = [](bool v) -> std::string { return v ? "1" : "0"; };
 
         out << "# DittoFluent Settings\n";
+        writeKV("settingsVersion", "2");
         writeKV("launchAtStartup", b(m_settings.launchAtStartup));
         writeKV("runElevated", b(m_settings.runElevated));
         writeKV("startMinimized", b(m_settings.startMinimized));
@@ -240,6 +318,8 @@ namespace DittoFluent::Core
         writeKV("showPreviewPane", b(m_settings.showPreviewPane));
         writeKV("hoverUpdatesPreview", b(m_settings.hoverUpdatesPreview));
         writeKV("enableEntranceAnimation", b(m_settings.enableEntranceAnimation));
+        writeKV("showTimeGroupHeaders", b(m_settings.showTimeGroupHeaders));
+        writeKV("tintColorTagCards", b(m_settings.tintColorTagCards));
         writeKV("previewPaneWidth", std::to_string(m_settings.previewPaneWidth));
         writeKV("previewMaxLines", std::to_string(m_settings.previewMaxLines));
         writeKV("fontSize", std::to_string(m_settings.fontSize));
@@ -262,6 +342,12 @@ namespace DittoFluent::Core
         writeKV("plainTextApps", WideToUtf8(m_settings.plainTextApps));
         writeKV("autoGroupRules", WideToUtf8(m_settings.autoGroupRules));
         writeKV("hasOfferedDittoImport", b(m_settings.hasOfferedDittoImport));
+        writeKV("enableAutoBackups", b(m_settings.enableAutoBackups));
+        writeKV("enableCloudSync", b(m_settings.enableCloudSync));
+        writeKV("syncFolderPath", WideToUtf8(m_settings.syncFolderPath));
+        writeKV("syncPassphraseEnc", ProtectStringDpapi(m_settings.syncPassphrase));
+        writeKV("customTransformsRaw", WideToUtf8(m_settings.customTransformsRaw));
+        writeKV("recentSymbols", WideToUtf8(m_settings.recentSymbols));
         writeKV("dittoSourceDbPath", WideToUtf8(m_settings.dittoSourceDbPath));
     }
 

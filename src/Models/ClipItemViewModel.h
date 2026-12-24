@@ -8,12 +8,14 @@ namespace winrt::DittoFluent::implementation
     struct ClipItemViewModel : ClipItemViewModelT<ClipItemViewModel>
     {
         ClipItemViewModel() = default;
+        explicit ClipItemViewModel(hstring sectionHeaderTitle);
         ClipItemViewModel(
             const ::DittoFluent::Core::ClipMeta& meta,
             int quickIndex,
             int maxLines,
             double fontSize,
-            ::DittoFluent::Core::CardDensity density = ::DittoFluent::Core::CardDensity::Comfortable);
+            ::DittoFluent::Core::CardDensity density = ::DittoFluent::Core::CardDensity::Comfortable,
+            bool tintColorTagCards = true);
 
         int64_t ClipId() const noexcept { return m_clipId; }
         int64_t TotalBytes() const noexcept { return m_totalBytes; }
@@ -40,6 +42,15 @@ namespace winrt::DittoFluent::implementation
         bool IsPinned() const noexcept { return m_isPinned; }
         void IsPinned(bool value);
 
+        bool IsLocked() const noexcept { return m_isLocked; }
+        void IsLocked(bool value);
+
+        bool BurnAfterPaste() const noexcept { return m_burnAfterPaste; }
+        void BurnAfterPaste(bool value);
+
+        bool IsSectionHeader() const noexcept { return m_isSectionHeader; }
+        hstring SectionHeaderTitle() const noexcept { return m_sectionHeaderTitle; }
+
         bool IsSelectedCard() const noexcept { return m_isSelectedCard; }
         void IsSelectedCard(bool value);
 
@@ -62,6 +73,12 @@ namespace winrt::DittoFluent::implementation
         Microsoft::UI::Xaml::Thickness CardPadding() const noexcept { return m_cardPadding; }
 
         Microsoft::UI::Xaml::Visibility PinnedVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility LockedVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility BurnVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility SectionHeaderVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility ClipCardVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility StandardMetaVisibility() const noexcept;
+        Microsoft::UI::Xaml::Visibility CardTintVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility SelectedAccentVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility ShortcutVisibility() const noexcept;
         Microsoft::UI::Xaml::Visibility ClipHotkeyVisibility() const noexcept;
@@ -77,6 +94,7 @@ namespace winrt::DittoFluent::implementation
 
         Windows::UI::Color SwatchColor() const noexcept { return m_swatchColor; }
         Windows::UI::Color ColorTagColor() const noexcept { return m_colorTagColor; }
+        Windows::UI::Color CardTintColor() const noexcept { return m_cardTintColor; }
 
         Microsoft::UI::Xaml::Media::ImageSource ThumbnailSource() const noexcept { return m_thumbnail; }
         void ThumbnailSource(Microsoft::UI::Xaml::Media::ImageSource const& value);
@@ -113,8 +131,14 @@ namespace winrt::DittoFluent::implementation
         hstring m_matchSnippet;
         hstring m_domainBadge;
         hstring m_tooltipSummary;
+        hstring m_sectionHeaderTitle;
 
         bool m_isPinned = false;
+        bool m_isLocked = false;
+        bool m_burnAfterPaste = false;
+        bool m_isSectionHeader = false;
+        bool m_isUltraCompact = false;
+        bool m_hasCardTint = false;
         bool m_isSelectedCard = false;
         bool m_isGroup = false;
         bool m_isImage = false;
@@ -132,6 +156,7 @@ namespace winrt::DittoFluent::implementation
 
         Windows::UI::Color m_swatchColor{ 255, 0, 120, 212 };
         Windows::UI::Color m_colorTagColor{ 255, 0, 120, 212 };
+        Windows::UI::Color m_cardTintColor{ 0, 0, 0, 0 };
         Microsoft::UI::Xaml::Media::ImageSource m_thumbnail{ nullptr };
         Microsoft::UI::Xaml::Media::ImageSource m_appIcon{ nullptr };
         event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> m_propertyChanged;

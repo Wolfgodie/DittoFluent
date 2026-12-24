@@ -8,6 +8,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <iomanip>
 #include <sstream>
 
@@ -235,7 +236,7 @@ namespace winrt::DittoFluent::implementation
 
         ThemeModeCombo().SelectedIndex(static_cast<int>(s.themeMode));
         BackdropModeCombo().SelectedIndex(static_cast<int>(s.backdropMode));
-        CardDensityCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.cardDensity), 0, 2));
+        CardDensityCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.cardDensity), 0, 3));
         FontSizeSlider().Value(static_cast<double>(s.fontSize));
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
         PreviewLinesBox().Value(static_cast<double>(s.previewMaxLines));
@@ -243,6 +244,8 @@ namespace winrt::DittoFluent::implementation
         ShowQuickNumbersSwitch().IsOn(s.showQuickNumbers);
         HoverPreviewSwitch().IsOn(s.hoverUpdatesPreview);
         EntranceAnimSwitch().IsOn(s.enableEntranceAnimation);
+        TimeGroupHeadersSwitch().IsOn(s.showTimeGroupHeaders);
+        TintColorTagCardsSwitch().IsOn(s.tintColorTagCards);
 
         TrimMemorySwitch().IsOn(s.trimMemoryOnHide);
         PngOnlySwitch().IsOn(s.storePngOnlyForImages);
@@ -258,6 +261,14 @@ namespace winrt::DittoFluent::implementation
         ShiftInsertAppsBox().Text(hstring(s.shiftInsertApps));
         AutoGroupRulesBox().Text(hstring(s.autoGroupRules));
         DittoPathBox().Text(hstring(s.dittoSourceDbPath));
+        AutoBackupsSwitch().IsOn(s.enableAutoBackups);
+        EnableCloudSyncSwitch().IsOn(s.enableCloudSync);
+        SyncFolderPathBox().Text(hstring(s.syncFolderPath));
+        SyncPassphraseBox().Password(hstring(s.syncPassphrase));
+        bool portable = ::DittoFluent::Core::AppController::Instance().SettingsMgr().IsPortableMode();
+        PortableModeStatusText().Text(portable
+            ? hstring(L"Portable Mode ACTIVE — storing database & settings in " + ::DittoFluent::Core::AppController::Instance().SettingsMgr().DataDirectory())
+            : L"Standard install mode · Place an empty portable.flag file beside DittoFluent.exe for self-contained USB portable mode.");
 
         UpdateFrequencyCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.updateFrequency), 0, 5));
         DownloadSegmentsCombo().SelectedIndex(SegmentsToComboIndex(s.downloadSegments));
@@ -271,7 +282,9 @@ namespace winrt::DittoFluent::implementation
         if (m_loading || !RecordOpenHotkeyBtn() || !FontSizeValueText() || !DittoPathBox() ||
             !AutoExpireSecretsSwitch() || !LeftClickActionCombo() || !UpdateFrequencyCombo() ||
             !DownloadSegmentsCombo() || !CardDensityCombo() || !AutoDownloadUpdatesSwitch() ||
-            !PasteDelayBox() || !HoverPreviewSwitch() || !AutoGroupRulesBox())
+            !PasteDelayBox() || !HoverPreviewSwitch() || !AutoGroupRulesBox() ||
+            !TimeGroupHeadersSwitch() || !TintColorTagCardsSwitch() || !AutoBackupsSwitch() ||
+            !EnableCloudSyncSwitch() || !SyncFolderPathBox() || !SyncPassphraseBox())
             return;
 
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
@@ -296,7 +309,7 @@ namespace winrt::DittoFluent::implementation
 
         s.themeMode = static_cast<::DittoFluent::Core::AppThemeMode>(std::max<int>(0, ThemeModeCombo().SelectedIndex()));
         s.backdropMode = static_cast<::DittoFluent::Core::BackdropMode>(std::max<int>(0, BackdropModeCombo().SelectedIndex()));
-        s.cardDensity = static_cast<::DittoFluent::Core::CardDensity>(std::clamp<int>(CardDensityCombo().SelectedIndex(), 0, 2));
+        s.cardDensity = static_cast<::DittoFluent::Core::CardDensity>(std::clamp<int>(CardDensityCombo().SelectedIndex(), 0, 3));
         s.fontSize = static_cast<int>(FontSizeSlider().Value());
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
 
@@ -306,6 +319,8 @@ namespace winrt::DittoFluent::implementation
         s.showQuickNumbers = ShowQuickNumbersSwitch().IsOn();
         s.hoverUpdatesPreview = HoverPreviewSwitch().IsOn();
         s.enableEntranceAnimation = EntranceAnimSwitch().IsOn();
+        s.showTimeGroupHeaders = TimeGroupHeadersSwitch().IsOn();
+        s.tintColorTagCards = TintColorTagCardsSwitch().IsOn();
 
         s.trimMemoryOnHide = TrimMemorySwitch().IsOn();
         s.storePngOnlyForImages = PngOnlySwitch().IsOn();
@@ -324,6 +339,10 @@ namespace winrt::DittoFluent::implementation
         s.shiftInsertApps = ShiftInsertAppsBox().Text().c_str();
         s.autoGroupRules = AutoGroupRulesBox().Text().c_str();
         s.dittoSourceDbPath = DittoPathBox().Text().c_str();
+        s.enableAutoBackups = AutoBackupsSwitch().IsOn();
+        s.enableCloudSync = EnableCloudSyncSwitch().IsOn();
+        s.syncFolderPath = SyncFolderPathBox().Text().c_str();
+        s.syncPassphrase = SyncPassphraseBox().Password().c_str();
 
         s.updateFrequency = static_cast<::DittoFluent::Core::UpdateCheckFrequency>(std::clamp<int>(UpdateFrequencyCombo().SelectedIndex(), 0, 5));
         s.downloadSegments = ComboIndexToSegments(DownloadSegmentsCombo().SelectedIndex());
@@ -1041,51 +1060,36 @@ namespace winrt::DittoFluent::implementation
         RefreshMetrics();
     }
 
-    void SettingsWindow::ExportPortableBackup_Click(IInspectable const&, RoutedEventArgs const&)
+    void SettingsWindow::RunExportBackup(bool encrypted)
     {
-        wchar_t fileBuf[MAX_PATH] = L"DittoFluent-backup.dfjson";
+        wchar_t fileBuf[MAX_PATH]{};
+        wcscpy_s(fileBuf, encrypted ? L"DittoFluent-encrypted.dfbak" : L"DittoFluent-backup.dfjson");
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = m_hwnd;
-        ofn.lpstrFilter = L"DittoFluent Portable Backup (*.dfjson)\0*.dfjson\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFilter = encrypted
+            ? L"DittoFluent Encrypted Backup (*.dfbak)\0*.dfbak\0All Files (*.*)\0*.*\0"
+            : L"DittoFluent Portable Backup (*.dfjson)\0*.dfjson\0All Files (*.*)\0*.*\0";
         ofn.lpstrFile = fileBuf;
         ofn.nMaxFile = MAX_PATH;
-        ofn.lpstrDefExt = L"dfjson";
+        ofn.lpstrDefExt = encrypted ? L"dfbak" : L"dfjson";
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
 
         if (!GetSaveFileNameW(&ofn)) return;
 
         int count = 0;
         std::wstring err;
-        bool ok = ::DittoFluent::Core::AppController::Instance().ExportBackup(fileBuf, false, count, err);
+        bool ok = ::DittoFluent::Core::AppController::Instance().ExportBackup(fileBuf, encrypted, count, err);
         BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
-        BackupResultBar().Title(ok ? L"Portable backup exported" : L"Export failed");
-        BackupResultBar().Message(hstring(ok ? (L"Exported " + std::to_wstring(count) + L" clips to " + std::wstring(fileBuf)) : err));
+        BackupResultBar().Title(ok ? (encrypted ? L"Encrypted backup exported" : L"Portable backup exported") : L"Export failed");
+        BackupResultBar().Message(hstring(ok
+            ? (L"Exported " + std::to_wstring(count) + (encrypted ? L" DPAPI-encrypted clips to " : L" clips to ") + std::wstring(fileBuf))
+            : err));
         BackupResultBar().IsOpen(true);
     }
 
-    void SettingsWindow::ExportEncryptedBackup_Click(IInspectable const&, RoutedEventArgs const&)
-    {
-        wchar_t fileBuf[MAX_PATH] = L"DittoFluent-encrypted.dfbak";
-        OPENFILENAMEW ofn{};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = m_hwnd;
-        ofn.lpstrFilter = L"DittoFluent Encrypted Backup (*.dfbak)\0*.dfbak\0All Files (*.*)\0*.*\0";
-        ofn.lpstrFile = fileBuf;
-        ofn.nMaxFile = MAX_PATH;
-        ofn.lpstrDefExt = L"dfbak";
-        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
-
-        if (!GetSaveFileNameW(&ofn)) return;
-
-        int count = 0;
-        std::wstring err;
-        bool ok = ::DittoFluent::Core::AppController::Instance().ExportBackup(fileBuf, true, count, err);
-        BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
-        BackupResultBar().Title(ok ? L"Encrypted backup exported" : L"Export failed");
-        BackupResultBar().Message(hstring(ok ? (L"Exported " + std::to_wstring(count) + L" DPAPI-encrypted clips to " + std::wstring(fileBuf)) : err));
-        BackupResultBar().IsOpen(true);
-    }
+    void SettingsWindow::ExportPortableBackup_Click(IInspectable const&, RoutedEventArgs const&) { RunExportBackup(false); }
+    void SettingsWindow::ExportEncryptedBackup_Click(IInspectable const&, RoutedEventArgs const&) { RunExportBackup(true); }
 
     void SettingsWindow::ImportBackup_Click(IInspectable const&, RoutedEventArgs const&)
     {
@@ -1116,5 +1120,94 @@ namespace winrt::DittoFluent::implementation
             BackupResultBar().Message(hstring(err));
         }
         BackupResultBar().IsOpen(true);
+    }
+
+    void SettingsWindow::OpenBackupsFolder_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto dir = ::DittoFluent::Core::AppController::Instance().SettingsMgr().BackupsDirectory();
+        CreateDirectoryW(dir.c_str(), nullptr);
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    void SettingsWindow::RestoreRollingBackup_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto backupsDir = ::DittoFluent::Core::AppController::Instance().SettingsMgr().BackupsDirectory();
+        CreateDirectoryW(backupsDir.c_str(), nullptr);
+
+        wchar_t fileBuf[MAX_PATH]{};
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrInitialDir = backupsDir.c_str();
+        ofn.lpstrFilter = L"DittoFluent Database Snapshot (*.db)\0*.db\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        if (!GetOpenFileNameW(&ofn)) return;
+
+        std::wstring err;
+        bool ok = ::DittoFluent::Core::AppController::Instance().RestoreFromRollingBackup(fileBuf, err);
+        BackupResultBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+        BackupResultBar().Title(ok ? L"Rolling backup restored" : L"Restore failed");
+        BackupResultBar().Message(hstring(ok ? (L"Restored clipboard history from " + std::wstring(fileBuf)) : err));
+        BackupResultBar().IsOpen(true);
+        if (ok) RefreshMetrics();
+    }
+
+    void SettingsWindow::BrowseSyncFolder_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        winrt::com_ptr<IFileOpenDialog> dlg;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dlg.put()))))
+            return;
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        dlg->SetTitle(L"Select Cloud-Synced Folder (OneDrive, Dropbox, Google Drive, etc.)");
+        if (SUCCEEDED(dlg->Show(m_hwnd)))
+        {
+            winrt::com_ptr<IShellItem> item;
+            if (SUCCEEDED(dlg->GetResult(item.put())))
+            {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+                {
+                    SyncFolderPathBox().Text(path);
+                    CoTaskMemFree(path);
+                    SaveFromControls();
+                }
+            }
+        }
+    }
+
+    void SettingsWindow::SyncPassphrase_Changed(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (m_loading) return;
+        ExcludedAppsBox_TextChanged(nullptr, nullptr);
+    }
+
+    void SettingsWindow::SyncNowButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        SaveFromControls();
+        SyncNowButton().IsEnabled(false);
+        SyncNowButton().Content(box_value(L"Syncing…"));
+        SyncStatusBar().IsOpen(false);
+
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([weakWin, dispatcher]() {
+            auto res = ::DittoFluent::Core::AppController::Instance().RunCloudSyncNow();
+            dispatcher.TryEnqueue([weakWin, res]() {
+                if (auto self = weakWin.get())
+                {
+                    self->SyncNowButton().IsEnabled(true);
+                    self->SyncNowButton().Content(box_value(L"Sync Now"));
+                    self->SyncStatusBar().Severity(res.ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+                    self->SyncStatusBar().Title(res.ok ? L"Sync complete" : L"Sync error");
+                    self->SyncStatusBar().Message(hstring(res.statusMessage));
+                    self->SyncStatusBar().IsOpen(true);
+                    if (res.ok) self->RefreshMetrics();
+                }
+            });
+        });
     }
 }
