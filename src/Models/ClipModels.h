@@ -121,7 +121,28 @@ namespace DittoFluent::Core
         ExplainCode = 6,
         FixOcrTypos = 7,
         RedactPii = 8,
-        SynthesizeMulti = 9
+        SynthesizeMulti = 9,
+        ContextualPaste = 10
+    };
+
+    enum class PasteContextKind : uint8_t
+    {
+        General = 0,
+        Email = 1,
+        Chat = 2,
+        Spreadsheet = 3,
+        Terminal = 4,
+        CodeEditor = 5,
+        Document = 6
+    };
+
+    struct PasteTargetContext
+    {
+        PasteContextKind kind = PasteContextKind::General;
+        std::wstring exeName;
+        std::wstring windowTitle;
+        std::wstring friendlyAppName = L"Active App";
+        std::wstring profileLabel = L"Clean Text";
     };
 
     struct SearchOptions
@@ -295,6 +316,7 @@ namespace DittoFluent::Core
         // Customizable In-App Keyboard Shortcuts
         KeyBinding kbPaste = { 0, VK_RETURN };                         // Enter
         KeyBinding kbPastePlain = { MOD_SHIFT, VK_RETURN };            // Shift+Enter
+        KeyBinding kbContextualPaste = { MOD_ALT, VK_RETURN };         // Alt+Enter (Offline Contextual Paste)
         KeyBinding kbTogglePreview = { 0, VK_SPACE };                  // Space
         KeyBinding kbTogglePin = { MOD_CONTROL, 'P' };                 // Ctrl+P
         KeyBinding kbEditClip = { MOD_CONTROL, 'E' };                  // Ctrl+E
@@ -366,6 +388,7 @@ namespace DittoFluent::Core
         std::wstring ocrLanguageTag; // empty = Auto (Windows user profile languages)
         bool enableOfflineAi = false;
         bool enableSemanticSearch = false;
+        bool previewBeforeSmartPaste = false;
         bool preferGpuAcceleration = true;
         AiModelTier aiModelTier = AiModelTier::Fast;
         int aiIdleUnloadSeconds = 75; // 60-90s idle worker auto-exit -> 0 MB AI RAM

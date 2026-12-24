@@ -195,6 +195,34 @@ namespace winrt::DittoFluent::implementation
             auto semRes = ai.SearchSemantic(L"financial budget forecast", 5);
             bool tSemantic = !semRes.empty() && semRes[0].first == c1;
 
+            // 5. Offline Contextual Paste context detection, output hygiene & target-app privacy guardrails
+            using LAI = ::DittoFluent::Core::LocalAiManager;
+            using PCK = ::DittoFluent::Core::PasteContextKind;
+            auto cMail = LAI::DetectTargetContext(L"chrome.exe", L"Compose - Gmail - Google Chrome");
+            auto cSheet = LAI::DetectTargetContext(L"msedge.exe", L"Q4 Budget - Google Sheets - Edge");
+            auto cExcel = LAI::DetectTargetContext(L"EXCEL.EXE", L"Book1 - Excel");
+            auto cTerm = LAI::DetectTargetContext(L"WindowsTerminal.exe", L"PowerShell");
+            auto cCode = LAI::DetectTargetContext(L"Code.exe", L"main.cpp - Visual Studio Code");
+            auto cChat = LAI::DetectTargetContext(L"Slack.exe", L"Slack - #general");
+            auto cDoc = LAI::DetectTargetContext(L"Obsidian.exe", L"Notes - Obsidian");
+            bool tCtxDetect =
+                (cMail.kind == PCK::Email && cMail.friendlyAppName == L"Gmail") &&
+                (cSheet.kind == PCK::Spreadsheet && cSheet.friendlyAppName == L"Google Sheets") &&
+                (cExcel.kind == PCK::Spreadsheet && cExcel.friendlyAppName == L"Excel") &&
+                (cTerm.kind == PCK::Terminal) &&
+                (cCode.kind == PCK::CodeEditor && cCode.friendlyAppName == L"VS Code") &&
+                (cChat.kind == PCK::Chat && cChat.friendlyAppName == L"Slack") &&
+                (cDoc.kind == PCK::Document && cDoc.friendlyAppName == L"Obsidian");
+
+            bool tCtxClean =
+                (LAI::CleanContextualOutput(PCK::Terminal, L"```bash\n$ git status\n```") == L"git status") &&
+                (LAI::CleanContextualOutput(PCK::CodeEditor, L"```json\n{\"ok\":true}\n```") == L"{\"ok\":true}");
+
+            auto cKeepass = LAI::DetectTargetContext(L"KeePassXC.exe", L"Database - KeePassXC");
+            auto rExclTarget = ai.RunContextualPaste(mOk, L"hello world", cKeepass);
+            auto rSecretCtx = ai.RunContextualPaste(mOk, L"sk-proj-abcdef1234567890abcdef123456", cMail);
+            bool tCtxGuard = rExclTarget.blockedByPrivacy && !rExclTarget.ok && rSecretCtx.blockedByPrivacy && !rSecretCtx.ok;
+
             ai.ShutdownWorker();
             auto snapAfter = ai.GetStatusSnapshot();
             bool tWorkerCleanExit = !snapAfter.workerRunning;
@@ -203,7 +231,8 @@ namespace winrt::DittoFluent::implementation
                 << L" SEC_DET=" << tSecDetect << L" REDACT=" << tRedact
                 << L" OCR_FTS=" << tOcrFts << L" GUARD=" << tGuard
                 << L" WORKER_IPC=" << tWorkerPing << L" SEMANTIC=" << tSemantic
-                << L" WORKER_EXIT=" << tWorkerCleanExit << L"\n";
+                << L" CTX_DETECT=" << tCtxDetect << L" CTX_CLEAN=" << tCtxClean
+                << L" CTX_GUARD=" << tCtxGuard << L" WORKER_EXIT=" << tWorkerCleanExit << L"\n";
             log.flush();
             db.Close();
             if (SUCCEEDED(hrCom)) CoUninitialize();

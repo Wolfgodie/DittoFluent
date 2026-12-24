@@ -106,6 +106,18 @@ namespace DittoFluent::Core
             const ClipMeta& meta,
             const std::wstring& plainText);
 
+        // Offline Contextual Paste: adapts a clip to the active target app (process + window title only)
+        static PasteTargetContext DetectTargetContext(
+            const std::wstring& exeName,
+            const std::wstring& windowTitle);
+        static PasteTargetContext DetectTargetContextForWindow(HWND targetHwnd);
+        static std::wstring CleanContextualOutput(PasteContextKind kind, const std::wstring& rawOutput);
+
+        AiActionResult RunContextualPaste(
+            const ClipMeta& meta,
+            const std::wstring& plainText,
+            const PasteTargetContext& target);
+
         AiActionResult RunMultiClipSynthesis(
             const std::vector<ClipMeta>& metas,
             const std::vector<std::wstring>& texts);

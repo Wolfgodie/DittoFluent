@@ -299,6 +299,7 @@ namespace winrt::DittoFluent::implementation
 
         EnableOfflineAiSwitch().IsOn(s.enableOfflineAi);
         EnableSemanticSearchSwitch().IsOn(s.enableSemanticSearch);
+        PreviewBeforeSmartPasteSwitch().IsOn(s.previewBeforeSmartPaste);
         PreferGpuSwitch().IsOn(s.preferGpuAcceleration);
         AiIdleUnloadBox().Value(static_cast<double>(s.aiIdleUnloadSeconds));
         int tierComboIdx = (s.aiModelTier == ::DittoFluent::Core::AiModelTier::CustomGguf) ? 3
@@ -389,6 +390,7 @@ namespace winrt::DittoFluent::implementation
             s.ocrLanguageTag = m_ocrLangTags[static_cast<size_t>(ocrIdx)];
         s.enableOfflineAi = EnableOfflineAiSwitch().IsOn();
         s.enableSemanticSearch = EnableSemanticSearchSwitch().IsOn();
+        s.previewBeforeSmartPaste = PreviewBeforeSmartPasteSwitch().IsOn();
         s.preferGpuAcceleration = PreferGpuSwitch().IsOn();
         if (!std::isnan(AiIdleUnloadBox().Value()))
             s.aiIdleUnloadSeconds = std::clamp<int>(static_cast<int>(AiIdleUnloadBox().Value()), 30, 300);

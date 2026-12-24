@@ -1056,6 +1056,17 @@
                                     </StackPanel>
                                     <ToggleSwitch x:Name="EnableSemanticSearchSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable smart meaning search" Toggled="SettingControl_Changed" />
                                 </Grid>
+
+                                <Border Style="{StaticResource FluentRowDividerStyle}" Margin="-20,2,-20,2" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Preview before Smart Paste (Alt+Enter)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Review AI-adapted text before pasting into your app (Off pastes directly)" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PreviewBeforeSmartPasteSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Preview before Smart Paste" Toggled="SettingControl_Changed" />
+                                </Grid>
                             </StackPanel>
                         </Border>
 

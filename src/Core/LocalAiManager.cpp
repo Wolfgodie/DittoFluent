@@ -76,6 +76,67 @@ namespace DittoFluent::Core
                    "<|im_end|>\n<|im_start|>user\n" + capped +
                    "<|im_end|>\n<|im_start|>assistant\n";
         }
+
+        std::string BuildContextualPastePrompt(const PasteTargetContext& target, const std::string& inputUtf8)
+        {
+            const char* sys = "Rewrite the clipboard text so it is clean, clear, and well-formatted for pasting. Preserve all facts, names, dates, and numbers. Return ONLY the adapted text with no preamble or commentary.";
+            switch (target.kind)
+            {
+            case PasteContextKind::Email:
+                sys = "Adapt the clipboard text into a polished, natural, polite email body ready to paste into an email message. Preserve every fact, date, name, and number. Do not add a Subject line unless already present, and do not add commentary. Return ONLY the email-ready text.";
+                break;
+            case PasteContextKind::Chat:
+                sys = "Adapt the clipboard text into a concise, natural, friendly chat message ready to send in a team chat app. Keep key facts intact, avoid stiff corporate phrasing or markdown headers, and return ONLY the message text.";
+                break;
+            case PasteContextKind::Spreadsheet:
+                sys = "Convert the clipboard text into clean tab-separated values (TSV) ready to paste directly into spreadsheet cells: separate columns with a single TAB character and rows with newlines. Do not wrap in markdown code fences and do not add commentary. Return ONLY the raw TSV.";
+                break;
+            case PasteContextKind::Terminal:
+                sys = "Extract or adapt the clipboard text into clean, directly runnable terminal command(s). Remove prose, explanations, markdown code fences, and shell prompt prefixes like '$' or 'PS>'. Return ONLY the runnable command(s).";
+                break;
+            case PasteContextKind::CodeEditor:
+                sys = "Strip surrounding prose or explanations and return ONLY the clean code, configuration, or formatted JSON ready to paste into a code editor. Do not wrap in markdown triple-backtick fences and do not add commentary.";
+                break;
+            case PasteContextKind::Document:
+                sys = "Format the clipboard text cleanly for a document or notes app using clear concise headings and bullet points where helpful, preserving all facts. Return ONLY the formatted content with no preamble.";
+                break;
+            default:
+                break;
+            }
+
+            std::string capped = inputUtf8.size() > 6000 ? inputUtf8.substr(0, 6000) : inputUtf8;
+            return std::string("<|im_start|>system\n") + sys +
+                   "<|im_end|>\n<|im_start|>user\nTarget app: " + WideToUtf8(target.friendlyAppName) +
+                   "\nClipboard text:\n" + capped +
+                   "<|im_end|>\n<|im_start|>assistant\n";
+        }
+
+        std::wstring ToLower(std::wstring s)
+        {
+            for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
+            return s;
+        }
+
+        std::wstring Trim(const std::wstring& s)
+        {
+            size_t b = 0, e = s.size();
+            while (b < e && iswspace(s[b])) ++b;
+            while (e > b && iswspace(s[e - 1])) --e;
+            return s.substr(b, e - b);
+        }
+
+        std::wstring PrettyExeStem(const std::wstring& exeName)
+        {
+            if (exeName.empty()) return L"Active App";
+            std::wstring s = exeName;
+            auto slash = s.find_last_of(L"\\/");
+            if (slash != std::wstring::npos) s = s.substr(slash + 1);
+            auto dot = s.rfind(L'.');
+            if (dot != std::wstring::npos) s = s.substr(0, dot);
+            if (s.empty()) return L"Active App";
+            s[0] = static_cast<wchar_t>(towupper(s[0]));
+            return s;
+        }
     }
 
     LocalAiManager::LocalAiManager(Database& db, SettingsManager& settings)
@@ -916,6 +977,308 @@ namespace DittoFluent::Core
         return res;
     }
 
+    PasteTargetContext LocalAiManager::DetectTargetContext(
+        const std::wstring& exeName,
+        const std::wstring& windowTitle)
+    {
+        PasteTargetContext ctx;
+        ctx.exeName = exeName;
+        ctx.windowTitle = windowTitle;
+
+        std::wstring exe = ToLower(exeName);
+        auto slash = exe.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) exe = exe.substr(slash + 1);
+        std::wstring title = ToLower(windowTitle);
+
+        auto has = [](const std::wstring& hay, const wchar_t* needle) {
+            return hay.find(needle) != std::wstring::npos;
+        };
+
+        // 1. Web browsers: infer context from window title only (never reads page DOM/contents)
+        bool isBrowser = (exe == L"chrome.exe" || exe == L"msedge.exe" || exe == L"firefox.exe" ||
+                          exe == L"brave.exe" || exe == L"opera.exe" || exe == L"vivaldi.exe" ||
+                          exe == L"arc.exe" || exe == L"zen.exe" || exe == L"waterfox.exe");
+        if (isBrowser)
+        {
+            if (has(title, L"gmail") || has(title, L"mail - ") || has(title, L"outlook") ||
+                has(title, L"proton mail") || has(title, L"yahoo mail") || has(title, L"fastmail") ||
+                has(title, L"roundcube"))
+            {
+                ctx.kind = PasteContextKind::Email;
+                ctx.friendlyAppName = has(title, L"gmail") ? L"Gmail" :
+                                      has(title, L"outlook") ? L"Outlook Web" :
+                                      has(title, L"proton") ? L"Proton Mail" : L"Webmail";
+                ctx.profileLabel = L"Email";
+                return ctx;
+            }
+            if (has(title, L"google sheets") || has(title, L"excel"))
+            {
+                ctx.kind = PasteContextKind::Spreadsheet;
+                ctx.friendlyAppName = has(title, L"google sheets") ? L"Google Sheets" : L"Excel Web";
+                ctx.profileLabel = L"Spreadsheet (TSV)";
+                return ctx;
+            }
+            if (has(title, L"slack") || has(title, L"discord") || has(title, L"whatsapp") ||
+                has(title, L"telegram") || has(title, L"microsoft teams") || has(title, L"messenger"))
+            {
+                ctx.kind = PasteContextKind::Chat;
+                ctx.friendlyAppName = has(title, L"slack") ? L"Slack" :
+                                      has(title, L"discord") ? L"Discord" :
+                                      has(title, L"whatsapp") ? L"WhatsApp" :
+                                      has(title, L"telegram") ? L"Telegram" :
+                                      has(title, L"teams") ? L"Teams" : L"Chat";
+                ctx.profileLabel = L"Chat Message";
+                return ctx;
+            }
+            if (has(title, L"google docs") || has(title, L"notion") || has(title, L"confluence") || has(title, L"coda"))
+            {
+                ctx.kind = PasteContextKind::Document;
+                ctx.friendlyAppName = has(title, L"google docs") ? L"Google Docs" :
+                                      has(title, L"notion") ? L"Notion" :
+                                      has(title, L"confluence") ? L"Confluence" : L"Docs";
+                ctx.profileLabel = L"Document";
+                return ctx;
+            }
+            if (has(title, L"github") || has(title, L"gitlab") || has(title, L"stack overflow") ||
+                has(title, L"codepen") || has(title, L"replit"))
+            {
+                ctx.kind = PasteContextKind::CodeEditor;
+                ctx.friendlyAppName = has(title, L"github") ? L"GitHub" :
+                                      has(title, L"gitlab") ? L"GitLab" :
+                                      has(title, L"stack overflow") ? L"Stack Overflow" : L"Web IDE";
+                ctx.profileLabel = L"Code";
+                return ctx;
+            }
+            ctx.kind = PasteContextKind::General;
+            ctx.friendlyAppName = (exe == L"chrome.exe") ? L"Chrome" :
+                                  (exe == L"msedge.exe") ? L"Edge" :
+                                  (exe == L"firefox.exe") ? L"Firefox" :
+                                  (exe == L"brave.exe") ? L"Brave" : PrettyExeStem(exe);
+            ctx.profileLabel = L"Clean Text";
+            return ctx;
+        }
+
+        // 2. Native desktop apps by process executable name
+        if (exe == L"outlook.exe" || exe == L"olk.exe" || exe == L"thunderbird.exe" ||
+            exe == L"hxmail.exe" || exe == L"mailspring.exe" || exe == L"mailclient.exe")
+        {
+            ctx.kind = PasteContextKind::Email;
+            ctx.friendlyAppName = (exe == L"thunderbird.exe") ? L"Thunderbird" :
+                                  (exe == L"hxmail.exe") ? L"Windows Mail" : L"Outlook";
+            ctx.profileLabel = L"Email";
+            return ctx;
+        }
+        if (exe == L"slack.exe" || exe == L"teams.exe" || exe == L"ms-teams.exe" ||
+            exe == L"discord.exe" || exe == L"whatsapp.exe" || exe == L"telegram.exe" ||
+            exe == L"signal.exe" || exe == L"element.exe")
+        {
+            ctx.kind = PasteContextKind::Chat;
+            ctx.friendlyAppName = (exe == L"ms-teams.exe" || exe == L"teams.exe") ? L"Teams" : PrettyExeStem(exe);
+            ctx.profileLabel = L"Chat Message";
+            return ctx;
+        }
+        if (exe == L"excel.exe" || exe == L"scalc.exe")
+        {
+            ctx.kind = PasteContextKind::Spreadsheet;
+            ctx.friendlyAppName = (exe == L"scalc.exe") ? L"LibreOffice Calc" : L"Excel";
+            ctx.profileLabel = L"Spreadsheet (TSV)";
+            return ctx;
+        }
+        if (exe == L"windowsterminal.exe" || exe == L"wt.exe" || exe == L"powershell.exe" ||
+            exe == L"pwsh.exe" || exe == L"cmd.exe" || exe == L"mintty.exe" ||
+            exe == L"alacritty.exe" || exe == L"wezterm-gui.exe" || exe == L"conemu64.exe")
+        {
+            ctx.kind = PasteContextKind::Terminal;
+            ctx.friendlyAppName = (exe == L"windowsterminal.exe" || exe == L"wt.exe") ? L"Terminal" :
+                                  (exe == L"powershell.exe" || exe == L"pwsh.exe") ? L"PowerShell" :
+                                  (exe == L"cmd.exe") ? L"Command Prompt" : PrettyExeStem(exe);
+            ctx.profileLabel = L"Command";
+            return ctx;
+        }
+        if (exe == L"code.exe" || exe == L"code - insiders.exe" || exe == L"devenv.exe" ||
+            exe == L"cursor.exe" || exe == L"windsurf.exe" || exe == L"notepad++.exe" ||
+            exe == L"sublime_text.exe" || exe == L"zed.exe" ||
+            exe == L"rider64.exe" || exe == L"idea64.exe" || exe == L"pycharm64.exe" ||
+            exe == L"clion64.exe" || exe == L"webstorm64.exe")
+        {
+            ctx.kind = PasteContextKind::CodeEditor;
+            ctx.friendlyAppName = (exe == L"code.exe" || exe == L"code - insiders.exe") ? L"VS Code" :
+                                  (exe == L"devenv.exe") ? L"Visual Studio" :
+                                  (exe == L"notepad++.exe") ? L"Notepad++" : PrettyExeStem(exe);
+            ctx.profileLabel = L"Code";
+            return ctx;
+        }
+        if (exe == L"winword.exe" || exe == L"swriter.exe" || exe == L"obsidian.exe" ||
+            exe == L"notion.exe" || exe == L"onenote.exe" || exe == L"logseq.exe" ||
+            exe == L"typora.exe" || exe == L"joplin.exe")
+        {
+            ctx.kind = PasteContextKind::Document;
+            ctx.friendlyAppName = (exe == L"winword.exe") ? L"Word" :
+                                  (exe == L"swriter.exe") ? L"LibreOffice Writer" :
+                                  (exe == L"onenote.exe") ? L"OneNote" : PrettyExeStem(exe);
+            ctx.profileLabel = L"Document";
+            return ctx;
+        }
+
+        ctx.kind = PasteContextKind::General;
+        ctx.friendlyAppName = PrettyExeStem(exe);
+        ctx.profileLabel = L"Clean Text";
+        return ctx;
+    }
+
+    PasteTargetContext LocalAiManager::DetectTargetContextForWindow(HWND targetHwnd)
+    {
+        if (!targetHwnd || !IsWindow(targetHwnd))
+            return DetectTargetContext(L"", L"");
+
+        std::wstring exeName;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(targetHwnd, &pid);
+        if (pid != 0)
+        {
+            HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (hProc)
+            {
+                wchar_t path[MAX_PATH]{};
+                DWORD sz = MAX_PATH;
+                if (QueryFullProcessImageNameW(hProc, 0, path, &sz) && sz > 0)
+                {
+                    std::wstring full(path, sz);
+                    auto slash = full.find_last_of(L"\\/");
+                    exeName = (slash != std::wstring::npos) ? full.substr(slash + 1) : full;
+                }
+                CloseHandle(hProc);
+            }
+        }
+
+        wchar_t titleBuf[256]{};
+        int tLen = GetWindowTextW(targetHwnd, titleBuf, 255);
+        std::wstring title = (tLen > 0) ? std::wstring(titleBuf, static_cast<size_t>(tLen)) : L"";
+        return DetectTargetContext(exeName, title);
+    }
+
+    std::wstring LocalAiManager::CleanContextualOutput(PasteContextKind kind, const std::wstring& rawOutput)
+    {
+        std::wstring s = Trim(rawOutput);
+        if (s.empty()) return s;
+
+        if (kind == PasteContextKind::Terminal || kind == PasteContextKind::CodeEditor || kind == PasteContextKind::Spreadsheet)
+        {
+            // Strip accidental markdown triple-backtick fences (```lang\n...\n```)
+            if (s.rfind(L"```", 0) == 0)
+            {
+                auto firstNl = s.find(L'\n');
+                if (firstNl != std::wstring::npos)
+                {
+                    s = s.substr(firstNl + 1);
+                    auto endFence = s.rfind(L"```");
+                    if (endFence != std::wstring::npos)
+                        s = s.substr(0, endFence);
+                    s = Trim(s);
+                }
+            }
+            // Strip accidental single backtick wrapper on a 1-line terminal command
+            if (kind == PasteContextKind::Terminal && s.size() >= 2 && s.front() == L'`' && s.back() == L'`' && s.find(L'\n') == std::wstring::npos)
+            {
+                s = Trim(s.substr(1, s.size() - 2));
+            }
+            if (kind == PasteContextKind::Terminal && s.find(L'\n') == std::wstring::npos)
+            {
+                if (s.rfind(L"$ ", 0) == 0) s = Trim(s.substr(2));
+                else if (s.rfind(L"PS> ", 0) == 0) s = Trim(s.substr(4));
+            }
+        }
+        return s;
+    }
+
+    AiActionResult LocalAiManager::RunContextualPaste(
+        const ClipMeta& meta,
+        const std::wstring& plainText,
+        const PasteTargetContext& target)
+    {
+        AiActionResult res;
+        if (plainText.empty())
+        {
+            res.errorMessage = L"Selected clip has no text to adapt.";
+            return res;
+        }
+
+        // Strict privacy guardrails: check BOTH the source clip AND the target app!
+        std::wstring blockReason;
+        if (!IsClipAllowedForAi(meta, plainText, AiActionKind::ContextualPaste, blockReason))
+        {
+            res.blockedByPrivacy = true;
+            res.errorMessage = blockReason;
+            return res;
+        }
+        if (!target.exeName.empty() && m_settings.IsProcessExcluded(target.exeName))
+        {
+            res.blockedByPrivacy = true;
+            res.errorMessage = L"Blocked by privacy guardrail: " + target.friendlyAppName + L" is in your excluded apps list.";
+            return res;
+        }
+
+        if (!m_settings.Settings().enableOfflineAi)
+        {
+            res.errorMessage = L"Offline AI isn't turned on yet. Open Settings → Offline AI & OCR to set it up in one click.";
+            return res;
+        }
+
+        auto modelPath = ResolveActiveChatModelPath();
+        if (modelPath.empty() || !IsAssetInstalled(L"runtime_llama"))
+        {
+            res.errorMessage = L"Offline AI model isn't downloaded yet. Click 'Set Up Offline AI' in Settings → Offline AI & OCR.";
+            return res;
+        }
+
+        std::vector<uint8_t> loadReq;
+        PackString(loadReq, WideToUtf8(modelPath));
+        PackString(loadReq, WideToUtf8(RuntimeDir()));
+        uint32_t loadFlags = m_settings.Settings().preferGpuAcceleration ? 1u : 0u;
+        uint32_t respOp = 0;
+        std::vector<uint8_t> resp;
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::LoadModel), loadReq, loadFlags, respOp, resp) ||
+            respOp != static_cast<uint32_t>(OpCode::ResponseOk))
+        {
+            size_t pos = 0;
+            std::string errUtf8;
+            UnpackString(resp, pos, errUtf8);
+            res.errorMessage = errUtf8.empty() ? L"Could not load the local AI model." : Utf8ToWide(errUtf8);
+            return res;
+        }
+        {
+            size_t pos = 0;
+            std::string bk;
+            if (UnpackString(resp, pos, bk))
+            {
+                res.backendUsed = Utf8ToWide(bk);
+                std::lock_guard lock(m_ipcMutex);
+                m_lastBackendLabel = res.backendUsed;
+            }
+        }
+
+        std::vector<uint8_t> genReq;
+        PackString(genReq, BuildContextualPastePrompt(target, WideToUtf8(plainText)));
+        resp.clear();
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::Generate), genReq, 420, respOp, resp) ||
+            respOp != static_cast<uint32_t>(OpCode::ResponseOk))
+        {
+            size_t pos = 0;
+            std::string errUtf8;
+            UnpackString(resp, pos, errUtf8);
+            res.errorMessage = errUtf8.empty() ? L"Smart Paste generation failed." : Utf8ToWide(errUtf8);
+            return res;
+        }
+
+        size_t pos = 0;
+        std::string outUtf8;
+        UnpackString(resp, pos, outUtf8);
+        res.outputText = CleanContextualOutput(target.kind, Utf8ToWide(outUtf8));
+        res.ok = !res.outputText.empty();
+        if (!res.ok) res.errorMessage = L"Local AI returned empty output.";
+        return res;
+    }
+
     AiActionResult LocalAiManager::RunMultiClipSynthesis(
         const std::vector<ClipMeta>& metas,
         const std::vector<std::wstring>& texts)
@@ -1062,6 +1425,7 @@ namespace DittoFluent::Core
         case AiActionKind::FixOcrTypos: return L"Fix OCR Typos";
         case AiActionKind::RedactPii: return L"Redact PII & Secrets";
         case AiActionKind::SynthesizeMulti: return L"Synthesize Clips";
+        case AiActionKind::ContextualPaste: return L"Smart Paste";
         default: return L"Offline AI";
         }
     }

@@ -1256,6 +1256,15 @@ namespace winrt::DittoFluent::implementation
             return false;
         };
 
+        if (MatchesKeyBinding(s.kbContextualPaste, mods, vk) && allowedWhileTyping(s.kbContextualPaste, true))
+        {
+            if (auto item = SelectedClip(); item && !item.IsSectionHeader() && !item.IsGroup() && !item.IsImage() && !item.IsFiles())
+            {
+                RunContextualPasteOnClip(item.ClipId());
+                e.Handled(true);
+                return;
+            }
+        }
         if (MatchesKeyBinding(s.kbPastePlain, mods, vk) && allowedWhileTyping(s.kbPastePlain, true))
         {
             ExecutePasteSelected(::DittoFluent::Core::PasteTransform::PlainText);
@@ -2958,6 +2967,25 @@ namespace winrt::DittoFluent::implementation
         });
     }
 
+    void MainWindow::PreviewAiFlyout_Opening(IInspectable const&, IInspectable const&)
+    {
+        if (!PreviewSmartPasteItem()) return;
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto targetCtx = ::DittoFluent::Core::LocalAiManager::DetectTargetContextForWindow(ctrl.ResolvePasteTargetWindow());
+        std::wstring label = L"Smart Paste for " + targetCtx.friendlyAppName;
+        auto kb = ctrl.Settings().kbContextualPaste;
+        if (kb.vk != 0)
+            label += L" (" + ::DittoFluent::Core::SettingsManager::FormatHotkeyDisplay(kb.mods, kb.vk) + L")";
+        PreviewSmartPasteItem().Text(hstring(label));
+    }
+
+    void MainWindow::PreviewSmartPaste_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto item = SelectedClip();
+        if (!item || item.IsGroup() || item.IsImage() || item.IsFiles()) return;
+        RunContextualPasteOnClip(item.ClipId());
+    }
+
     void MainWindow::PreviewAiAction_Click(IInspectable const& sender, RoutedEventArgs const&)
     {
         auto item = SelectedClip();
@@ -2999,6 +3027,60 @@ namespace winrt::DittoFluent::implementation
                     else
                     {
                         self->ShowAiResultDialogAsync(actionName, res.backendUsed, res.outputText);
+                    }
+                }
+            });
+        });
+    }
+
+    void MainWindow::RunContextualPasteOnClip(int64_t clipId)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto metaOpt = ctrl.FindMetaById(clipId);
+        if (!metaOpt || metaOpt->isGroup || metaOpt->kind == ::DittoFluent::Core::ClipKind::Image || metaOpt->kind == ::DittoFluent::Core::ClipKind::Files)
+            return;
+
+        HWND targetHwnd = ctrl.ResolvePasteTargetWindow();
+        auto targetCtx = ::DittoFluent::Core::LocalAiManager::DetectTargetContextForWindow(targetHwnd);
+        bool previewFirst = ctrl.Settings().previewBeforeSmartPaste;
+        auto meta = *metaOpt;
+
+        ShowToast(
+            hstring(L"Smart Paste · " + targetCtx.friendlyAppName),
+            hstring(L"Adapting clip offline for " + targetCtx.friendlyAppName + L" (" + targetCtx.profileLabel + L")…"),
+            InfoBarSeverity::Informational);
+
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ctrl.PostBackgroundWork([weakWin, clipId, meta, targetCtx, previewFirst, dispatcher]() {
+            auto& c = ::DittoFluent::Core::AppController::Instance();
+            auto plain = c.Db().GetClipPlainText(clipId);
+            auto res = c.Ai().RunContextualPaste(meta, plain, targetCtx);
+            dispatcher.TryEnqueue([weakWin, targetCtx, previewFirst, res]() {
+                if (auto self = weakWin.get())
+                {
+                    if (!res.ok)
+                    {
+                        self->ShowToast(
+                            res.blockedByPrivacy ? L"Privacy Guardrail Active" : L"Smart Paste",
+                            hstring(res.errorMessage),
+                            res.blockedByPrivacy ? InfoBarSeverity::Warning : InfoBarSeverity::Informational);
+                        return;
+                    }
+
+                    if (previewFirst)
+                    {
+                        self->ShowAiResultDialogAsync(
+                            L"Smart Paste · " + targetCtx.friendlyAppName,
+                            res.backendUsed + L" · " + targetCtx.profileLabel,
+                            res.outputText);
+                    }
+                    else
+                    {
+                        auto& ac = ::DittoFluent::Core::AppController::Instance();
+                        ac.PastePlainTextDirectly(res.outputText, ac.Settings().autoPasteOnSelect);
+                        if (!ac.Settings().keepOpenPinned)
+                            self->HidePopupWindow();
                     }
                 }
             });
@@ -3371,9 +3453,21 @@ namespace winrt::DittoFluent::implementation
             // Offline AI & Privacy Redaction Submenu (strictly explicit user click, RAM-only)
             if (!item.IsImage() && !item.IsFiles())
             {
+                auto targetCtx = ::DittoFluent::Core::LocalAiManager::DetectTargetContextForWindow(
+                    ::DittoFluent::Core::AppController::Instance().ResolvePasteTargetWindow());
+
                 MenuFlyoutSubItem aiSub;
                 aiSub.Text(L"Offline AI & Privacy");
                 aiSub.Icon(makeIcon(L"\uE99A"));
+
+                MenuFlyoutItem smartPasteItem;
+                smartPasteItem.Text(hstring(L"Smart Paste for " + targetCtx.friendlyAppName));
+                smartPasteItem.Icon(makeIcon(L"\uE945"));
+                smartPasteItem.KeyboardAcceleratorTextOverride(fmtKb(st.kbContextualPaste));
+                smartPasteItem.Click([this, clipId](auto&&, auto&&) { RunContextualPasteOnClip(clipId); });
+                aiSub.Items().Append(smartPasteItem);
+                aiSub.Items().Append(MenuFlyoutSeparator());
+
                 auto addAi = [&](wchar_t const* label, ::DittoFluent::Core::AiActionKind act) {
                     MenuFlyoutItem mi;
                     mi.Text(label);

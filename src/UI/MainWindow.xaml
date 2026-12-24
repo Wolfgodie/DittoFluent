@@ -989,7 +989,9 @@
                                                 FontSize="12"
                                                 ToolTipService.ToolTip="Run 100% offline AI or privacy redaction on this clip (strictly in RAM)">
                                     <DropDownButton.Flyout>
-                                        <MenuFlyout>
+                                        <MenuFlyout Opening="PreviewAiFlyout_Opening">
+                                            <MenuFlyoutItem x:Name="PreviewSmartPasteItem" Text="Smart Paste for Active App (Alt+Enter)" Click="PreviewSmartPaste_Click" />
+                                            <MenuFlyoutSeparator />
                                             <MenuFlyoutItem Text="Redact PII &amp; Secrets (Instant Local)" Tag="8" Click="PreviewAiAction_Click" />
                                             <MenuFlyoutSeparator />
                                             <MenuFlyoutItem Text="Fix Grammar" Tag="0" Click="PreviewAiAction_Click" />

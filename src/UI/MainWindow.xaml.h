@@ -88,6 +88,8 @@ namespace winrt::DittoFluent::implementation
         void HoverDelete_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void PreviewQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewAiFlyout_Opening(Windows::Foundation::IInspectable const& sender, Windows::Foundation::IInspectable const& e);
+        void PreviewSmartPaste_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewAiAction_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewCopyQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewSmartCopyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -131,6 +133,7 @@ namespace winrt::DittoFluent::implementation
         winrt::fire_and_forget ShowCustomSeparatorDialogAsync(std::vector<int64_t> ids);
         winrt::fire_and_forget ShowCustomTransformsDialogAsync();
         void RunAiActionOnClip(int64_t clipId, ::DittoFluent::Core::AiActionKind action);
+        void RunContextualPasteOnClip(int64_t clipId);
         void RunMultiClipSynthesis(std::vector<int64_t> clipIds);
         winrt::fire_and_forget ShowAiResultDialogAsync(std::wstring title, std::wstring backend, std::wstring outputText);
         void UpdateDynamicShortcutToolTips();

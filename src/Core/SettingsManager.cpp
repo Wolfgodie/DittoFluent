@@ -209,6 +209,7 @@ namespace DittoFluent::Core
             else if (key == "middleClickAction") m_settings.middleClickAction = static_cast<MouseClickAction>(std::clamp(asInt(3), 0, 8));
             else if (key == "kbPaste") parseKb(m_settings.kbPaste);
             else if (key == "kbPastePlain") parseKb(m_settings.kbPastePlain);
+            else if (key == "kbContextualPaste") parseKb(m_settings.kbContextualPaste);
             else if (key == "kbTogglePreview") parseKb(m_settings.kbTogglePreview);
             else if (key == "kbTogglePin") parseKb(m_settings.kbTogglePin);
             else if (key == "kbEditClip") parseKb(m_settings.kbEditClip);
@@ -265,6 +266,7 @@ namespace DittoFluent::Core
             else if (key == "ocrLanguageTag") m_settings.ocrLanguageTag = Utf8ToWide(val);
             else if (key == "enableOfflineAi") m_settings.enableOfflineAi = asBool();
             else if (key == "enableSemanticSearch") m_settings.enableSemanticSearch = asBool();
+            else if (key == "previewBeforeSmartPaste") m_settings.previewBeforeSmartPaste = asBool();
             else if (key == "preferGpuAcceleration") m_settings.preferGpuAcceleration = asBool();
             else if (key == "aiModelTier") m_settings.aiModelTier = static_cast<AiModelTier>(std::clamp(asInt(1), 0, 4));
             else if (key == "aiIdleUnloadSeconds") m_settings.aiIdleUnloadSeconds = std::clamp(asInt(75), 30, 300);
@@ -307,6 +309,7 @@ namespace DittoFluent::Core
         writeKV("middleClickAction", std::to_string(static_cast<int>(m_settings.middleClickAction)));
         writeKV("kbPaste", fmtKb(m_settings.kbPaste));
         writeKV("kbPastePlain", fmtKb(m_settings.kbPastePlain));
+        writeKV("kbContextualPaste", fmtKb(m_settings.kbContextualPaste));
         writeKV("kbTogglePreview", fmtKb(m_settings.kbTogglePreview));
         writeKV("kbTogglePin", fmtKb(m_settings.kbTogglePin));
         writeKV("kbEditClip", fmtKb(m_settings.kbEditClip));
@@ -363,6 +366,7 @@ namespace DittoFluent::Core
         writeKV("ocrLanguageTag", WideToUtf8(m_settings.ocrLanguageTag));
         writeKV("enableOfflineAi", b(m_settings.enableOfflineAi));
         writeKV("enableSemanticSearch", b(m_settings.enableSemanticSearch));
+        writeKV("previewBeforeSmartPaste", b(m_settings.previewBeforeSmartPaste));
         writeKV("preferGpuAcceleration", b(m_settings.preferGpuAcceleration));
         writeKV("aiModelTier", std::to_string(static_cast<int>(m_settings.aiModelTier)));
         writeKV("aiIdleUnloadSeconds", std::to_string(m_settings.aiIdleUnloadSeconds));
@@ -669,6 +673,7 @@ namespace DittoFluent::Core
         m_settings.middleClickAction = defaults.middleClickAction;
         m_settings.kbPaste = defaults.kbPaste;
         m_settings.kbPastePlain = defaults.kbPastePlain;
+        m_settings.kbContextualPaste = defaults.kbContextualPaste;
         m_settings.kbTogglePreview = defaults.kbTogglePreview;
         m_settings.kbTogglePin = defaults.kbTogglePin;
         m_settings.kbEditClip = defaults.kbEditClip;
