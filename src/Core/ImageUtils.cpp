@@ -418,6 +418,213 @@ namespace DittoFluent::Core
         return EncodeBgraToPng(w, h, pxData.data(), outPng);
     }
 
+    bool ImageUtils::PreprocessForOcr(
+        const std::vector<uint8_t>& rawBytes,
+        bool isDib,
+        bool highContrastBinarize,
+        std::vector<uint8_t>& outPng,
+        bool* outWasDarkInverted)
+    {
+        if (rawBytes.empty()) return false;
+        if (outWasDarkInverted) *outWasDarkInverted = false;
+
+        std::vector<uint8_t> wrapped;
+        const uint8_t* srcPtr = rawBytes.data();
+        size_t srcSize = rawBytes.size();
+        if (isDib)
+        {
+            wrapped = WrapDibAsBmp(rawBytes.data(), rawBytes.size());
+            if (wrapped.empty()) return false;
+            srcPtr = wrapped.data();
+            srcSize = wrapped.size();
+        }
+
+        auto factory = CreateWicFactory();
+        if (!factory) return false;
+
+        winrt::com_ptr<IWICStream> stream;
+        if (FAILED(factory->CreateStream(stream.put()))) return false;
+        if (FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(srcPtr), static_cast<DWORD>(srcSize)))) return false;
+
+        winrt::com_ptr<IWICBitmapDecoder> decoder;
+        if (FAILED(factory->CreateDecoderFromStream(stream.get(), nullptr, WICDecodeMetadataCacheOnDemand, decoder.put())))
+            return false;
+
+        winrt::com_ptr<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, frame.put()))) return false;
+
+        UINT origW = 0, origH = 0;
+        if (FAILED(frame->GetSize(&origW, &origH)) || origW == 0 || origH == 0) return false;
+
+        // 1. Smart 2x-3x WIC upscaling for small/low-res clips (dramatically boosts Windows OCR accuracy!)
+        UINT scaleFactor = 1;
+        UINT minDim = (std::min)(origW, origH);
+        if (minDim < 320 || origW < 640) scaleFactor = 3;
+        else if (origW < 1150 || origH < 700) scaleFactor = 2;
+
+        UINT dstW = origW * scaleFactor;
+        UINT dstH = origH * scaleFactor;
+        constexpr UINT kMaxOcrDim = 2400;
+        if (dstW > kMaxOcrDim || dstH > kMaxOcrDim)
+        {
+            double ratio = static_cast<double>(kMaxOcrDim) / static_cast<double>((std::max)(dstW, dstH));
+            dstW = (std::max)(origW, static_cast<UINT>(dstW * ratio));
+            dstH = (std::max)(origH, static_cast<UINT>(dstH * ratio));
+        }
+
+        winrt::com_ptr<IWICBitmapSource> srcBmp = frame;
+        if (dstW != origW || dstH != origH)
+        {
+            winrt::com_ptr<IWICBitmapScaler> scaler;
+            if (SUCCEEDED(factory->CreateBitmapScaler(scaler.put())) &&
+                SUCCEEDED(scaler->Initialize(frame.get(), dstW, dstH, WICBitmapInterpolationModeHighQualityCubic)))
+            {
+                srcBmp = scaler;
+            }
+        }
+
+        winrt::com_ptr<IWICFormatConverter> conv;
+        if (FAILED(factory->CreateFormatConverter(conv.put()))) return false;
+        if (FAILED(conv->Initialize(srcBmp.get(), GUID_WICPixelFormat32bppBGRA,
+            WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
+            return false;
+
+        UINT w = 0, h = 0;
+        conv->GetSize(&w, &h);
+        if (w == 0 || h == 0 || static_cast<uint64_t>(w) * h > 16ull * 1024 * 1024) return false;
+
+        std::vector<uint8_t> bgra(static_cast<size_t>(w) * h * 4);
+        if (FAILED(conv->CopyPixels(nullptr, w * 4, static_cast<UINT>(bgra.size()), bgra.data())))
+            return false;
+
+        // 2. Convert to luminance buffer (compositing alpha over white) & compute histogram
+        const size_t nPix = static_cast<size_t>(w) * h;
+        std::vector<uint8_t> gray(nPix);
+        uint32_t hist[256]{};
+        uint64_t sumLum = 0;
+        for (size_t i = 0; i < nPix; ++i)
+        {
+            const uint8_t* p = bgra.data() + i * 4;
+            uint32_t a = p[3];
+            uint32_t b = (p[0] * a + 255u * (255u - a)) / 255u;
+            uint32_t g = (p[1] * a + 255u * (255u - a)) / 255u;
+            uint32_t r = (p[2] * a + 255u * (255u - a)) / 255u;
+            uint8_t lum = static_cast<uint8_t>((r * 77u + g * 150u + b * 29u) >> 8);
+            gray[i] = lum;
+            hist[lum]++;
+            sumLum += lum;
+        }
+
+        // 3. Automatic dark-mode inversion (dark terminals, dark-theme UI screenshots -> dark ink on white paper)
+        bool isDarkBg = (nPix > 0 && (sumLum / nPix) < 112);
+        if (isDarkBg)
+        {
+            if (outWasDarkInverted) *outWasDarkInverted = true;
+            std::memset(hist, 0, sizeof(hist));
+            for (size_t i = 0; i < nPix; ++i)
+            {
+                gray[i] = static_cast<uint8_t>(255u - gray[i]);
+                hist[gray[i]]++;
+            }
+        }
+
+        // 4. Percentile auto-contrast stretch (2%..98% -> 0..255)
+        size_t loTarget = nPix / 50;
+        size_t hiTarget = nPix - loTarget;
+        uint32_t acc = 0;
+        uint8_t loVal = 0, hiVal = 255;
+        for (int v = 0; v < 256; ++v)
+        {
+            acc += hist[v];
+            if (acc >= loTarget) { loVal = static_cast<uint8_t>(v); break; }
+        }
+        acc = 0;
+        for (int v = 0; v < 256; ++v)
+        {
+            acc += hist[v];
+            if (acc >= hiTarget) { hiVal = static_cast<uint8_t>(v); break; }
+        }
+        if (hiVal > loVal + 12)
+        {
+            const int range = hiVal - loVal;
+            for (size_t i = 0; i < nPix; ++i)
+            {
+                int v = (static_cast<int>(gray[i]) - loVal) * 255 / range;
+                gray[i] = static_cast<uint8_t>(std::clamp(v, 0, 255));
+            }
+        }
+
+        // 5. Fast 3x3 unsharp-mask sharpening (boosts blurry/anti-aliased text edges)
+        std::vector<uint8_t> sharp = gray;
+        if (w >= 3 && h >= 3)
+        {
+            for (UINT y = 1; y + 1 < h; ++y)
+            {
+                const uint8_t* r0 = gray.data() + static_cast<size_t>(y - 1) * w;
+                const uint8_t* r1 = gray.data() + static_cast<size_t>(y) * w;
+                const uint8_t* r2 = gray.data() + static_cast<size_t>(y + 1) * w;
+                uint8_t* dstRow = sharp.data() + static_cast<size_t>(y) * w;
+                for (UINT x = 1; x + 1 < w; ++x)
+                {
+                    int blur = (r0[x - 1] + r0[x] + r0[x + 1] +
+                                r1[x - 1] + r1[x] + r1[x + 1] +
+                                r2[x - 1] + r2[x] + r2[x + 1]) / 9;
+                    int c = r1[x];
+                    // Unsharp mask: c + 0.85 * (c - blur)
+                    int val = c + ((c - blur) * 17) / 20;
+                    dstRow[x] = static_cast<uint8_t>(std::clamp(val, 0, 255));
+                }
+            }
+        }
+
+        // 6. Optional Otsu-like high-contrast binarization for Pass-2 fallback on low-quality/colored banners
+        if (highContrastBinarize)
+        {
+            // Compute Otsu threshold over sharpened luminance
+            uint32_t h2[256]{};
+            double totalSum = 0.0;
+            for (uint8_t v : sharp) { h2[v]++; totalSum += v; }
+            double sumB = 0.0;
+            double wB = 0.0;
+            double maxVar = -1.0;
+            uint8_t thresh = 140;
+            for (int t = 0; t < 256; ++t)
+            {
+                wB += h2[t];
+                if (wB == 0.0) continue;
+                double wF = static_cast<double>(nPix) - wB;
+                if (wF == 0.0) break;
+                sumB += static_cast<double>(t) * h2[t];
+                double mB = sumB / wB;
+                double mF = (totalSum - sumB) / wF;
+                double varBetween = wB * wF * (mB - mF) * (mB - mF);
+                if (varBetween > maxVar) { maxVar = varBetween; thresh = static_cast<uint8_t>(t); }
+            }
+            for (uint8_t& v : sharp) v = (v >= thresh) ? 255 : 0;
+        }
+
+        // 7. Add 24px solid white edge padding so text hugging screenshot borders is never clipped
+        constexpr UINT kPad = 24;
+        UINT outW = w + kPad * 2;
+        UINT outH = h + kPad * 2;
+        std::vector<uint8_t> padded(static_cast<size_t>(outW) * outH * 4, 255);
+        for (UINT y = 0; y < h; ++y)
+        {
+            const uint8_t* srcRow = sharp.data() + static_cast<size_t>(y) * w;
+            uint8_t* dstRow = padded.data() + (static_cast<size_t>(y + kPad) * outW + kPad) * 4;
+            for (UINT x = 0; x < w; ++x)
+            {
+                uint8_t v = srcRow[x];
+                dstRow[x * 4 + 0] = v;
+                dstRow[x * 4 + 1] = v;
+                dstRow[x * 4 + 2] = v;
+                dstRow[x * 4 + 3] = 255;
+            }
+        }
+
+        return EncodeBgraToPng(outW, outH, padded.data(), outPng);
+    }
+
     ThumbnailCache::ThumbnailCache(size_t maxEntries, size_t maxBytes)
         : m_maxEntries(maxEntries), m_maxBytes(maxBytes)
     {

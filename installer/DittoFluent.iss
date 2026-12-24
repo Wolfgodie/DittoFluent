@@ -64,7 +64,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Launch {#AppName} automatically when Windows starts"; GroupDescription: "Startup:"
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.lib,*.exp,*.ipdb,*.iobj,resources.*.pri,Assets\installer*.*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,*.lib,*.exp,*.ipdb,*.iobj,resources.*.pri,Assets\installer*.*,DittoFluentAI.exe,*.gguf,*.onnx,llama.dll,ggml*.dll,onnxruntime.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "Fluent Design 2 Clipboard Manager for Windows 11"
@@ -85,6 +85,7 @@ begin
   // End elevated scheduled task first (if running in Elevated Mode), then stop any remaining instance
   Exec('schtasks.exe', '/End /TN "DittoFluent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(250);
+  Exec('taskkill.exe', '/F /IM DittoFluentAI.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM DittoFluent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(150);
   Result := True;
@@ -96,6 +97,7 @@ var
 begin
   Exec('schtasks.exe', '/End /TN "DittoFluent"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(200);
+  Exec('taskkill.exe', '/F /IM DittoFluentAI.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec('taskkill.exe', '/F /IM DittoFluent.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
 end;

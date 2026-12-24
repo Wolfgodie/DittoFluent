@@ -310,6 +310,14 @@ namespace DittoFluent::Core
                 FOREIGN KEY(clip_id) REFERENCES Clips(id) ON DELETE CASCADE
             );
 
+            CREATE TABLE IF NOT EXISTS ClipEmbeddings (
+                clip_id INTEGER PRIMARY KEY,
+                model_id TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                vector BLOB NOT NULL,
+                FOREIGN KEY(clip_id) REFERENCES Clips(id) ON DELETE CASCADE
+            );
+
             CREATE VIRTUAL TABLE IF NOT EXISTS ClipsFts USING fts5(
                 title,
                 body,
@@ -335,7 +343,8 @@ namespace DittoFluent::Core
         EnsureColumn("Clips", "color_tag", "TEXT NOT NULL DEFAULT ''");
         EnsureColumn("Clips", "is_locked", "INTEGER NOT NULL DEFAULT 0");
         EnsureColumn("Clips", "burn_after_paste", "INTEGER NOT NULL DEFAULT 0");
-        ExecSql("PRAGMA user_version = 4;");
+        EnsureColumn("Clips", "ocr_text", "TEXT NOT NULL DEFAULT ''");
+        ExecSql("PRAGMA user_version = 5;");
         // Self-heal any legacy mojibake multiplication sign in previously captured image titles
         ExecSql("UPDATE Clips SET title = REPLACE(title, '\xC3\x83\xE2\x80\x94', '\xC3\x97') WHERE title LIKE '%\xC3\x83\xE2\x80\x94%';");
         BackfillFtsIfNeeded();
@@ -552,7 +561,7 @@ namespace DittoFluent::Core
             "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, "
             "crc, clip_order, sticky_order, total_bytes, image_width, image_height, "
             "title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch, "
-            "hotkey_mods, hotkey_vk, color_tag, is_locked, burn_after_paste "
+            "hotkey_mods, hotkey_vk, color_tag, is_locked, burn_after_paste, ocr_text "
             "FROM Clips "
             "ORDER BY is_pinned DESC, sticky_order DESC, is_group DESC, clip_order DESC, id DESC;";
 
@@ -585,9 +594,10 @@ namespace DittoFluent::Core
             m.colorTag = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 20)));
             m.isLocked = sqlite3_column_int(stmt, 21) != 0;
             m.burnAfterPaste = sqlite3_column_int(stmt, 22) != 0;
+            m.ocrText = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 23)));
 
             m.kind = ClassifyClip(m.title, m.formatsSummary, m.isGroup, m.hasColor, m.colorR, m.colorG, m.colorB);
-            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp) + L" " + m.colorTag);
+            m.searchLower = ToLowerFast(m.title + L" " + m.quickPasteText + L" " + m.sourceApp + L" " + TextTransforms::FriendlyAppName(m.sourceApp) + L" " + m.colorTag + L" " + m.ocrText);
             items.push_back(std::move(m));
         }
 
@@ -1064,6 +1074,89 @@ namespace DittoFluent::Core
         bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
         sqlite3_finalize(stmt);
         return ok;
+    }
+
+    bool Database::SetClipOcrText(int64_t clipId, const std::wstring& ocrText)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+
+        std::wstring capped = ocrText.size() > 8192 ? ocrText.substr(0, 8192) : ocrText;
+        auto ocr8 = WideToUtf8(capped);
+
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "UPDATE Clips SET ocr_text = ? WHERE id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_text(stmt, 1, ocr8.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, clipId);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        if (!ok) return false;
+
+        // Fetch title, quick_paste, source_app to index OCR text straight into SQLite FTS5
+        sqlite3_stmt* sel = nullptr;
+        if (sqlite3_prepare_v2(m_db, "SELECT title, quick_paste, source_app FROM Clips WHERE id = ?;", -1, &sel, nullptr) == SQLITE_OK)
+        {
+            sqlite3_bind_int64(sel, 1, clipId);
+            if (sqlite3_step(sel) == SQLITE_ROW)
+            {
+                std::wstring title = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 0)));
+                std::wstring qp = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 1)));
+                std::wstring app = Utf8ToWide(reinterpret_cast<const char*>(sqlite3_column_text(sel, 2)));
+                UpsertFtsRow(clipId, title, capped, qp, app);
+            }
+            sqlite3_finalize(sel);
+        }
+        return true;
+    }
+
+    bool Database::UpsertClipEmbedding(int64_t clipId, const std::string& modelId, const std::vector<float>& vec)
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db || vec.empty() || modelId.empty()) return false;
+        sqlite3_stmt* stmt = nullptr;
+        const char* sql = "INSERT OR REPLACE INTO ClipEmbeddings (clip_id, model_id, dim, vector) VALUES (?, ?, ?, ?);";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
+        sqlite3_bind_int64(stmt, 1, clipId);
+        sqlite3_bind_text(stmt, 2, modelId.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(stmt, 3, static_cast<int>(vec.size()));
+        sqlite3_bind_blob(stmt, 4, vec.data(), static_cast<int>(vec.size() * sizeof(float)), SQLITE_TRANSIENT);
+        bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    std::vector<std::pair<int64_t, std::vector<float>>> Database::LoadEmbeddingsForModel(const std::string& modelId)
+    {
+        std::lock_guard lock(m_mutex);
+        std::vector<std::pair<int64_t, std::vector<float>>> out;
+        if (!m_db || modelId.empty()) return out;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(m_db, "SELECT clip_id, dim, vector FROM ClipEmbeddings WHERE model_id = ?;", -1, &stmt, nullptr) != SQLITE_OK)
+            return out;
+        sqlite3_bind_text(stmt, 1, modelId.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            int64_t id = sqlite3_column_int64(stmt, 0);
+            int dim = sqlite3_column_int(stmt, 1);
+            const void* blob = sqlite3_column_blob(stmt, 2);
+            int bytes = sqlite3_column_bytes(stmt, 2);
+            if (blob && dim > 0 && bytes == dim * static_cast<int>(sizeof(float)))
+            {
+                std::vector<float> v(static_cast<size_t>(dim));
+                std::memcpy(v.data(), blob, static_cast<size_t>(bytes));
+                out.emplace_back(id, std::move(v));
+            }
+        }
+        sqlite3_finalize(stmt);
+        return out;
+    }
+
+    void Database::ClearAllEmbeddings()
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return;
+        ExecSql("DELETE FROM ClipEmbeddings;");
     }
 
     bool Database::SetClipColorTag(int64_t clipId, const std::wstring& colorTag)

@@ -66,6 +66,11 @@
                         <FontIcon Glyph="&#xE8B5;" FontFamily="{StaticResource FluentIconFont}" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAi" Content="Offline AI &amp; OCR" Tag="ai">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE99A;" FontFamily="{StaticResource FluentIconFont}" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavAbout" Content="About &amp; Updates" Tag="about">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE946;" FontFamily="{StaticResource FluentIconFont}" />
@@ -864,7 +869,180 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- SECTION 7: ABOUT & UPDATES -->
+                    <!-- SECTION 7: OFFLINE AI & ENHANCED OCR -->
+                    <StackPanel x:Name="SectionAi" Visibility="Collapsed" Spacing="10">
+                        <TextBlock Text="Offline AI &amp; OCR" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,4" />
+
+                        <!-- Enhanced Native OCR Card (Always Enabled, 0 MB Extra) -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Enhanced Native Windows OCR (0 MB extra)" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="2x–3x WIC upscaling, automatic dark-mode inversion, contrast stretch, unsharp-mask sharpening, white edge padding, dual-pass fallback &amp; column/line layout preservation." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Enhanced OCR preprocessing &amp; dual-pass fallback" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Dramatically improves accuracy on small, dark-theme, or blurry screenshots" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnhancedOcrSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="OCR recognition language" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Choose from installed Windows OCR language packs or Auto" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="OcrLanguageCombo" HorizontalAlignment="Right" Width="230" CornerRadius="6" SelectionChanged="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Background auto-OCR indexing into search" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Automatically indexes copied screenshots into SQLite FTS5 (skips excluded apps, private formats, locked/ephemeral clips &amp; detected secrets)" Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" MaxWidth="430" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoOcrIndexSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Optional 100% Offline Local AI Engine Card -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Optional 100% Offline Local AI Engine" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Runs in an isolated child process (DittoFluentAI.exe) over a user-SID-restricted Named Pipe with zero network access. Launches on demand and auto-exits when idle so AI RAM returns to 0 MB." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Enable Offline Local AI" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Opt-in: enables local LLM writing, summaries, code explanation, OCR repair &amp; multi-clip synthesis" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnableOfflineAiSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Offline Semantic Search" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Find clips by meaning using local embeddings (toggle ✦ in the search bar)" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnableSemanticSearchSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Prefer Vulkan GPU acceleration" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Automatically falls back to AVX2 CPU when Vulkan GPU is unavailable" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PreferGpuSwitch" HorizontalAlignment="Right" OnContent="On" OffContent="Off" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Idle worker auto-unload (seconds)" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="DittoFluentAI.exe exits automatically after inactivity so RAM returns to 0 MB" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="AiIdleUnloadBox" Minimum="30" Maximum="300" SpinButtonPlacementMode="Compact" Width="120" HorizontalAlignment="Right" ValueChanged="NumberSetting_Changed" />
+                                </Grid>
+
+                                <Border CornerRadius="6" Padding="10,8" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock x:Name="AiStatusSummaryText" Text="Worker: Idle (0 MB AI RAM) · Model: None installed" Style="{StaticResource FluentCaptionStyle}" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="AiDiskUsageText" Text="AI Storage: 0.0 MB · Privacy Guardrails: Always active (excluded apps, locked/ephemeral/burn clips &amp; secrets blocked)" Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Test Isolated Worker" CornerRadius="6" Click="TestAiWorkerBtn_Click" />
+                                    <Button Content="Unload Worker Now" CornerRadius="6" Click="UnloadAiWorkerBtn_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Model Tiers, Multi-Segment Downloads & Bring Your Own .gguf -->
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Model Tiers &amp; On-Demand Downloads" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Core installer stays lean (~17.6 MB). Download only the tier you want using multi-segment HTTP Range acceleration with pause/resume and SHA-256 verification." Style="{StaticResource FluentCaptionStyle}" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <Grid>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Active model tier" Style="{StaticResource FluentSubtitleStyle}" FontSize="13" />
+                                        <TextBlock Text="Select which local model DittoFluent uses for offline AI actions" Style="{StaticResource FluentCaptionStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="AiModelTierCombo" HorizontalAlignment="Right" Width="230" CornerRadius="6" SelectionChanged="SettingControl_Changed">
+                                        <ComboBoxItem Content="Search-Only (Embeddings)" />
+                                        <ComboBoxItem Content="Fast / Balanced (1.5B Q4_K_M)" />
+                                        <ComboBoxItem Content="Quality (3B Q4_K_M)" />
+                                        <ComboBoxItem Content="High-Accuracy Neural OCR" />
+                                        <ComboBoxItem Content="Bring Your Own .gguf" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <StackPanel Spacing="6">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button x:Name="DlRuntimeLlamaBtn" Content="Download llama.cpp Runtime (~45 MB)" Tag="runtime_llama" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierEmbedBtn" Content="Search Embeddings (~84 MB)" Tag="tier_embed" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button x:Name="DlTierFastBtn" Content="Fast 1.5B (~1.1 GB)" Tag="tier_fast" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierQualityBtn" Content="Quality 3B (~2.0 GB)" Tag="tier_quality" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                        <Button x:Name="DlTierNeuralOcrBtn" Content="Neural OCR ONNX (~18 MB)" Tag="tier_neural_ocr" CornerRadius="6" FontSize="12" Click="AiDownloadAsset_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <!-- Live Multi-Segment AI Download Progress Panel -->
+                                <Border x:Name="AiDownloadPanel"
+                                        Visibility="Collapsed"
+                                        CornerRadius="6"
+                                        Padding="10,8"
+                                        Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock x:Name="AiDownloadStatusText" Text="Downloading…" Style="{StaticResource FluentCaptionStyle}" />
+                                        <ProgressBar x:Name="AiDownloadProgressBar" Minimum="0" Maximum="100" Value="0" />
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Button x:Name="AiPauseResumeBtn" Content="Pause" CornerRadius="6" FontSize="11" Click="AiPauseResumeDownload_Click" />
+                                            <Button Content="Cancel" CornerRadius="6" FontSize="11" Click="AiCancelDownload_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Bring Your Own .gguf -->
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CustomGgufPathBox"
+                                             Grid.Column="0"
+                                             Header="Bring Your Own .gguf model path"
+                                             PlaceholderText="C:\Models\my-local-model.gguf"
+                                             CornerRadius="6"
+                                             TextChanged="ExcludedAppsBox_TextChanged" />
+                                    <Button Grid.Column="1"
+                                            Content="Browse .gguf…"
+                                            VerticalAlignment="Bottom"
+                                            CornerRadius="6"
+                                            Click="BrowseGgufBtn_Click" />
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Delete AI Runtime &amp; Models"
+                                            CornerRadius="6"
+                                            Click="DeleteAiAssetsBtn_Click"
+                                            ToolTipService.ToolTip="Stops the worker, clears local embeddings, and removes all downloaded AI files" />
+                                </StackPanel>
+
+                                <InfoBar x:Name="AiFeedbackBar" IsOpen="False" Severity="Informational" CornerRadius="8" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 8: ABOUT & UPDATES -->
                     <StackPanel x:Name="SectionAbout" Visibility="Collapsed" Spacing="10">
                         <TextBlock Text="About &amp; Updates" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,4" />
 

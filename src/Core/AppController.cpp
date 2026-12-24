@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Core/AppController.h"
+#include "Core/OcrAndSyntax.h"
 #include "Core/TextTransforms.h"
 
 #include <chrono>
@@ -62,6 +63,7 @@ namespace DittoFluent::Core
 
         m_clipboard = std::make_unique<ClipboardMonitor>(m_db, m_settings);
         m_updater = std::make_unique<UpdateManager>(m_settings.DataDirectory());
+        m_ai = std::make_unique<LocalAiManager>(m_db, m_settings);
 
         ReloadIndex();
 
@@ -117,6 +119,21 @@ namespace DittoFluent::Core
                 }
                 ReloadIndex();
                 if (onClipsChanged) onClipsChanged();
+                if (newId > 0)
+                {
+                    if (m_settings.Settings().enableAutoOcrIndex)
+                        QueueBackgroundAutoOcrIfEligible(newId);
+                    if (m_settings.Settings().enableOfflineAi && m_settings.Settings().enableSemanticSearch)
+                    {
+                        PostBackgroundWork([this, newId]() {
+                            if (auto m = FindMetaById(newId); m && !m->isGroup && m->kind != ClipKind::Image)
+                            {
+                                auto txt = m_db.GetClipPlainText(newId);
+                                if (!txt.empty() && m_ai) m_ai->IndexClipEmbeddingIfAllowed(*m, txt);
+                            }
+                        });
+                    }
+                }
                 if (m_settings.Settings().enableCloudSync)
                     TriggerCloudSyncAsync();
             }
@@ -165,6 +182,8 @@ namespace DittoFluent::Core
         m_settings.Save();
         m_tray.Shutdown();
         // Preserve paused downloads cleanly across app restarts (only stop worker threads, don't delete .part)
+        if (m_ai)
+            m_ai->ShutdownWorker();
         if (m_updater)
         {
             auto st = m_updater->GetProgress().state;
@@ -294,7 +313,14 @@ namespace DittoFluent::Core
         }
 
         std::unordered_map<int64_t, std::wstring> ftsSnippets;
-        if (!cleanQueryForFts.empty())
+        std::unordered_map<int64_t, float> semanticScores;
+        if (opts.semanticMode && !searchQuery.empty() && m_ai)
+        {
+            auto semHits = m_ai->SearchSemantic(searchQuery, 120);
+            for (const auto& [id, score] : semHits)
+                semanticScores[id] = score;
+        }
+        else if (!cleanQueryForFts.empty())
         {
             auto ftsHits = m_db.SearchFullTextFts(cleanQueryForFts, 250);
             for (auto& [id, snip] : ftsHits)
@@ -397,6 +423,18 @@ namespace DittoFluent::Core
                     continue;
                 }
 
+                // Offline Semantic Search mode
+                if (opts.semanticMode && !searchQuery.empty())
+                {
+                    auto semIt = semanticScores.find(item.id);
+                    if (semIt == semanticScores.end()) continue;
+                    ClipMeta copy = item;
+                    int pct = static_cast<int>(std::clamp(semIt->second * 100.0f, 1.0f, 99.0f));
+                    copy.matchSnippet = L"Semantic match · " + std::to_wstring(pct) + L"%";
+                    result.push_back(std::move(copy));
+                    continue;
+                }
+
                 // Sub-millisecond multi-token substring match OR full-body FTS5 match
                 if (!tokens.empty())
                 {
@@ -421,6 +459,15 @@ namespace DittoFluent::Core
 
                 result.push_back(item);
             }
+        }
+
+        if (opts.semanticMode && !semanticScores.empty() && result.size() > 1)
+        {
+            std::stable_sort(result.begin(), result.end(), [&](const ClipMeta& a, const ClipMeta& b) {
+                float sa = semanticScores.count(a.id) ? semanticScores[a.id] : 0.0f;
+                float sb = semanticScores.count(b.id) ? semanticScores[b.id] : 0.0f;
+                return sa > sb;
+            });
         }
 
         auto t1 = std::chrono::steady_clock::now();
@@ -1104,6 +1151,48 @@ namespace DittoFluent::Core
     {
         m_settings.Settings().customTransformsRaw = SmartTools::SerializeCustomTransforms(rules);
         NotifySettingsChanged();
+    }
+
+    std::wstring AppController::ExtractClipOcrText(int64_t clipId)
+    {
+        std::vector<uint8_t> raw;
+        bool isDib = false;
+        if (!m_db.GetClipPrimaryImage(clipId, raw, isDib) || raw.empty())
+            return {};
+        const auto& s = m_settings.Settings();
+        auto text = OcrAndSyntax::ExtractTextFromImageBytes(raw, isDib, s.ocrLanguageTag, s.enableEnhancedOcr);
+        if (!text.empty())
+        {
+            if (auto m = FindMetaById(clipId); m && m_ai && m_ai->IsClipAllowedForAutoOcr(*m) &&
+                !OcrAndSyntax::ContainsSensitiveSecret(text))
+            {
+                m_db.SetClipOcrText(clipId, text);
+            }
+        }
+        return text;
+    }
+
+    void AppController::QueueBackgroundAutoOcrIfEligible(int64_t clipId)
+    {
+        auto meta = FindMetaById(clipId);
+        if (!meta || meta->kind != ClipKind::Image || !m_ai || !m_ai->IsClipAllowedForAutoOcr(*meta))
+            return;
+
+        PostBackgroundWork([this, clipId]() {
+            std::vector<uint8_t> raw;
+            bool isDib = false;
+            if (!m_db.GetClipPrimaryImage(clipId, raw, isDib) || raw.empty()) return;
+            const auto& s = m_settings.Settings();
+            auto ocrText = OcrAndSyntax::ExtractTextFromImageBytes(raw, isDib, s.ocrLanguageTag, s.enableEnhancedOcr);
+            if (ocrText.empty()) return;
+            // Strict privacy guardrail: never index screenshots containing detected secrets/OTPs/JWTs!
+            if (OcrAndSyntax::ContainsSensitiveSecret(ocrText)) return;
+            if (m_db.SetClipOcrText(clipId, ocrText))
+            {
+                ReloadIndex();
+                if (onClipsChanged) onClipsChanged();
+            }
+        });
     }
 
     void AppController::RecordRecentSymbol(const std::wstring& symbol)

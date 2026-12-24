@@ -44,6 +44,15 @@ namespace DittoFluent::Core
         static bool RotatePng90(const std::vector<uint8_t>& pngBytes, bool clockwise, std::vector<uint8_t>& outPng, int& outW, int& outH);
         static bool CropPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, std::vector<uint8_t>& outPng, int& outW, int& outH);
         static bool BlurRectPng(const std::vector<uint8_t>& pngBytes, double normX, double normY, double normW, double normH, int blockSize, std::vector<uint8_t>& outPng);
+
+        // Enhanced OCR Preprocessing: 2x-3x upscale, auto dark-mode inversion, contrast stretch,
+        // unsharp-mask sharpening, optional high-contrast binarize pass, and 24px white edge padding.
+        static bool PreprocessForOcr(
+            const std::vector<uint8_t>& rawBytes,
+            bool isDib,
+            bool highContrastBinarize,
+            std::vector<uint8_t>& outPng,
+            bool* outWasDarkInverted = nullptr);
     };
 
     // Bounded LRU thumbnail cache (stores tiny pre-scaled PNG bytes, capped by entry count & bytes)

@@ -37,6 +37,15 @@ namespace winrt::DittoFluent::implementation
         void SyncPassphrase_Changed(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void SyncNowButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
 
+        // Offline AI & Enhanced OCR handlers
+        void TestAiWorkerBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void UnloadAiWorkerBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void AiDownloadAsset_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void AiPauseResumeDownload_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void AiCancelDownload_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void BrowseGgufBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+        void DeleteAiAssetsBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
+
         void RecordHotkeyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void ClearHotkeyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void HotkeyRecorder_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& args);
@@ -60,6 +69,9 @@ namespace winrt::DittoFluent::implementation
         void PopulateLargestClips();
         void RefreshHotkeyButtons();
         void PopulateAboutSection();
+        void PopulateOcrLanguages();
+        void RefreshAiSectionUi();
+        void ApplyAiDownloadProgressUi(const ::DittoFluent::Core::UpdateProgress& prog);
         void RefreshUpdateUiFromState();
         void ApplyUpdateProgressUi(const ::DittoFluent::Core::UpdateProgress& prog);
         void ApplyReleaseInfoUi(const ::DittoFluent::Core::UpdateReleaseInfo& info);
@@ -70,6 +82,7 @@ namespace winrt::DittoFluent::implementation
         Microsoft::UI::Dispatching::DispatcherQueueTimer m_textSaveTimer{ nullptr };
         std::wstring m_recordingTarget;
         std::wstring m_installDir;
+        std::vector<std::wstring> m_ocrLangTags;
     };
 }
 

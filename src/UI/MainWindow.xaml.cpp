@@ -806,6 +806,14 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::RegexSearchToggleButton_Click(IInspectable const&, RoutedEventArgs const&)
     {
         m_regexSearch = RegexSearchToggleButton().IsChecked().GetBoolean();
+        if (m_regexSearch) { m_semanticSearch = false; SemanticSearchToggleButton().IsChecked(false); }
+        PopulateList();
+    }
+
+    void MainWindow::SemanticSearchToggleButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        m_semanticSearch = SemanticSearchToggleButton().IsChecked().GetBoolean();
+        if (m_semanticSearch) { m_regexSearch = false; RegexSearchToggleButton().IsChecked(false); }
         PopulateList();
     }
 
@@ -891,6 +899,7 @@ namespace winrt::DittoFluent::implementation
         double searchMicros = 0.0;
         ::DittoFluent::Core::SearchOptions opts;
         opts.regexMode = m_regexSearch;
+        opts.semanticMode = m_semanticSearch;
         opts.dateFilterDays = m_dateFilterDays;
         opts.colorTagFilter = m_activeColorTag;
         auto clips = ctrl.QueryClips(query, m_activeFilter, m_activeGroupId, searchMicros, opts);
@@ -1495,6 +1504,13 @@ namespace winrt::DittoFluent::implementation
         if (ids.size() != 2) return;
         if (!m_previewOpen) SetPreviewPaneOpen(true);
         RenderTwoClipDiff(ids[0], ids[1]);
+    }
+
+    void MainWindow::MultiSynthesizeButton_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto ids = GetSelectedClipIds();
+        if (ids.size() < 2) return;
+        RunMultiClipSynthesis(std::move(ids));
     }
 
     void MainWindow::MultiPasteNewline_Click(IInspectable const&, RoutedEventArgs const&)
@@ -2687,6 +2703,7 @@ namespace winrt::DittoFluent::implementation
         PreviewCopyFileButton().Visibility(Visibility::Collapsed);
         PreviewCopyBase64Button().Visibility(Visibility::Collapsed);
         PreviewQrButton().Visibility(Visibility::Collapsed);
+        PreviewAiButton().Visibility(Visibility::Collapsed);
         PreviewOpenLinkButton().Visibility(Visibility::Collapsed);
         PreviewCopyMarkdownLinkButton().Visibility(Visibility::Collapsed);
         PreviewCleanUrlButton().Visibility(Visibility::Collapsed);
@@ -2819,10 +2836,13 @@ namespace winrt::DittoFluent::implementation
                 stat << chars << L" chars · " << words << L" words · " << lines << (lines == 1 ? L" line" : L" lines");
                 detailsLine = stat.str();
 
+                // Always expose Offline AI & One-Click PII Redaction for text clips
+                PreviewTypeActionsPanel().Visibility(Visibility::Visible);
+                PreviewAiButton().Visibility(Visibility::Visible);
+
                 // Offer 1-click QR Code for any URL or short text (<= 270 UTF-8 bytes)
                 if (full.size() <= 270)
                 {
-                    PreviewTypeActionsPanel().Visibility(Visibility::Visible);
                     PreviewQrButton().Visibility(Visibility::Visible);
                 }
 
@@ -2917,20 +2937,12 @@ namespace winrt::DittoFluent::implementation
     {
         auto dispatcher = DispatcherQueue();
         auto weakWin = get_weak();
-        ShowToast(L"Running Windows 11 OCR…", L"Extracting text from screenshot", InfoBarSeverity::Informational);
+        ShowToast(L"Running Enhanced Windows OCR…", L"Upscaling, enhancing contrast & extracting text", InfoBarSeverity::Informational);
 
         ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([weakWin, clipId, dispatcher]() {
-            std::vector<uint8_t> raw;
-            bool isDib = false;
-            std::wstring extracted;
-            if (::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImage(clipId, raw, isDib))
-            {
-                extracted = ::DittoFluent::Core::OcrAndSyntax::ExtractTextFromImageBytes(raw, isDib);
-            }
+            auto extracted = ::DittoFluent::Core::AppController::Instance().ExtractClipOcrText(clipId);
             if (!extracted.empty())
-            {
                 ::DittoFluent::Core::AppController::Instance().CopyPlainTextToClipboard(extracted);
-            }
             dispatcher.TryEnqueue([weakWin, extracted]() {
                 if (auto self = weakWin.get())
                 {
@@ -2938,7 +2950,7 @@ namespace winrt::DittoFluent::implementation
                     {
                         self->ShowToast(
                             L"OCR text copied to clipboard",
-                            hstring(std::to_wstring(extracted.size()) + L" characters extracted."),
+                            hstring(std::to_wstring(extracted.size()) + L" characters extracted (layout preserved)."),
                             InfoBarSeverity::Success);
                     }
                     else
@@ -2948,6 +2960,143 @@ namespace winrt::DittoFluent::implementation
                 }
             });
         });
+    }
+
+    void MainWindow::PreviewAiAction_Click(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        auto item = SelectedClip();
+        if (!item || item.IsGroup() || item.IsImage()) return;
+        if (auto mi = sender.try_as<MenuFlyoutItem>())
+        {
+            int idx = std::stoi(unbox_value_or<hstring>(mi.Tag(), L"8").c_str());
+            RunAiActionOnClip(item.ClipId(), static_cast<::DittoFluent::Core::AiActionKind>(idx));
+        }
+    }
+
+    void MainWindow::RunAiActionOnClip(int64_t clipId, ::DittoFluent::Core::AiActionKind action)
+    {
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto metaOpt = ctrl.FindMetaById(clipId);
+        if (!metaOpt) return;
+        auto actionName = ::DittoFluent::Core::LocalAiManager::FormatActionName(action);
+
+        if (action != ::DittoFluent::Core::AiActionKind::RedactPii)
+            ShowToast(hstring(L"Offline AI · " + actionName), L"Running locally in isolated worker (in RAM only)…", InfoBarSeverity::Informational);
+
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        auto meta = *metaOpt;
+        ctrl.PostBackgroundWork([weakWin, clipId, meta, action, actionName, dispatcher]() {
+            auto& c = ::DittoFluent::Core::AppController::Instance();
+            auto plain = c.Db().GetClipPlainText(clipId);
+            auto res = c.Ai().RunAiAction(action, meta, plain);
+            dispatcher.TryEnqueue([weakWin, actionName, res]() {
+                if (auto self = weakWin.get())
+                {
+                    if (!res.ok)
+                    {
+                        self->ShowToast(
+                            res.blockedByPrivacy ? L"Privacy Guardrail Active" : L"Offline AI",
+                            hstring(res.errorMessage),
+                            res.blockedByPrivacy ? InfoBarSeverity::Warning : InfoBarSeverity::Error);
+                    }
+                    else
+                    {
+                        self->ShowAiResultDialogAsync(actionName, res.backendUsed, res.outputText);
+                    }
+                }
+            });
+        });
+    }
+
+    void MainWindow::RunMultiClipSynthesis(std::vector<int64_t> clipIds)
+    {
+        ShowToast(L"Offline AI · Synthesize Clips", L"Combining selected clips locally in RAM…", InfoBarSeverity::Informational);
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([weakWin, clipIds = std::move(clipIds), dispatcher]() {
+            auto& c = ::DittoFluent::Core::AppController::Instance();
+            std::vector<::DittoFluent::Core::ClipMeta> metas;
+            std::vector<std::wstring> texts;
+            for (int64_t id : clipIds)
+            {
+                if (auto m = c.FindMetaById(id))
+                {
+                    auto t = c.Db().GetClipPlainText(id);
+                    if (!t.empty()) { metas.push_back(*m); texts.push_back(std::move(t)); }
+                }
+            }
+            auto res = c.Ai().RunMultiClipSynthesis(metas, texts);
+            dispatcher.TryEnqueue([weakWin, res]() {
+                if (auto self = weakWin.get())
+                {
+                    if (!res.ok)
+                    {
+                        self->ShowToast(
+                            res.blockedByPrivacy ? L"Privacy Guardrail Active" : L"Offline AI Synthesis",
+                            hstring(res.errorMessage),
+                            res.blockedByPrivacy ? InfoBarSeverity::Warning : InfoBarSeverity::Error);
+                    }
+                    else
+                    {
+                        self->ShowAiResultDialogAsync(L"Multi-Clip Synthesis", res.backendUsed, res.outputText);
+                    }
+                }
+            });
+        });
+    }
+
+    winrt::fire_and_forget MainWindow::ShowAiResultDialogAsync(std::wstring title, std::wstring backend, std::wstring outputText)
+    {
+        if (m_dialogOpen) co_return;
+        auto xamlRoot = RootGrid().XamlRoot();
+        if (!xamlRoot) co_return;
+
+        StackPanel panel;
+        panel.Spacing(8);
+        panel.MinWidth(440);
+
+        TextBlock metaLbl;
+        metaLbl.Text(hstring(L"100% Offline · " + backend + L" · Kept strictly in RAM"));
+        metaLbl.FontSize(11);
+        metaLbl.Opacity(0.75);
+
+        TextBox outBox;
+        outBox.AcceptsReturn(true);
+        outBox.TextWrapping(TextWrapping::Wrap);
+        outBox.MinHeight(180);
+        outBox.MaxHeight(340);
+        outBox.Text(hstring(outputText));
+
+        panel.Children().Append(metaLbl);
+        panel.Children().Append(outBox);
+
+        ContentDialog dlg;
+        dlg.XamlRoot(xamlRoot);
+        dlg.Title(box_value(hstring(L"Offline AI · " + title)));
+        dlg.Content(panel);
+        dlg.PrimaryButtonText(L"Paste");
+        dlg.SecondaryButtonText(L"Copy");
+        dlg.CloseButtonText(L"Close");
+        dlg.DefaultButton(ContentDialogButton::Primary);
+
+        m_dialogOpen = true;
+        auto res = ContentDialogResult::None;
+        try { res = co_await dlg.ShowAsync(); } catch (...) {}
+        m_dialogOpen = false;
+
+        std::wstring finalTxt(outBox.Text().c_str());
+        if (res == ContentDialogResult::Primary && !finalTxt.empty())
+        {
+            auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+            ctrl.PastePlainTextDirectly(finalTxt, ctrl.Settings().autoPasteOnSelect);
+            if (!ctrl.Settings().keepOpenPinned) HidePopupWindow();
+        }
+        else if (res == ContentDialogResult::Secondary && !finalTxt.empty())
+        {
+            ::DittoFluent::Core::AppController::Instance().CopyPlainTextToClipboard(finalTxt);
+            ShowToast(L"Copied to clipboard", L"Offline AI result copied cleanly.", InfoBarSeverity::Success);
+        }
     }
 
     void MainWindow::SaveImageClipAsPng(int64_t clipId)
@@ -3222,6 +3371,31 @@ namespace winrt::DittoFluent::implementation
             manageCustom.Click([this](auto&&, auto&&) { ShowCustomTransformsDialogAsync(); });
             transformSub.Items().Append(manageCustom);
             menu.Items().Append(transformSub);
+
+            // Offline AI & Privacy Redaction Submenu (strictly explicit user click, RAM-only)
+            if (!item.IsImage() && !item.IsFiles())
+            {
+                MenuFlyoutSubItem aiSub;
+                aiSub.Text(L"Offline AI & Privacy");
+                aiSub.Icon(makeIcon(L"\uE99A"));
+                auto addAi = [&](wchar_t const* label, ::DittoFluent::Core::AiActionKind act) {
+                    MenuFlyoutItem mi;
+                    mi.Text(label);
+                    mi.Click([this, clipId, act](auto&&, auto&&) { RunAiActionOnClip(clipId, act); });
+                    aiSub.Items().Append(mi);
+                };
+                addAi(L"Redact PII & Secrets (Instant Local)", ::DittoFluent::Core::AiActionKind::RedactPii);
+                aiSub.Items().Append(MenuFlyoutSeparator());
+                addAi(L"Fix Grammar", ::DittoFluent::Core::AiActionKind::FixGrammar);
+                addAi(L"Make Concise", ::DittoFluent::Core::AiActionKind::MakeConcise);
+                addAi(L"Formal Rewrite", ::DittoFluent::Core::AiActionKind::RewriteFormal);
+                addAi(L"Casual Rewrite", ::DittoFluent::Core::AiActionKind::RewriteCasual);
+                addAi(L"Summarize / TL;DR", ::DittoFluent::Core::AiActionKind::Summarize);
+                addAi(L"Smart Format (Table / JSON / Bullets)", ::DittoFluent::Core::AiActionKind::SmartFormat);
+                addAi(L"Explain Code / Error", ::DittoFluent::Core::AiActionKind::ExplainCode);
+                addAi(L"Fix OCR Typos", ::DittoFluent::Core::AiActionKind::FixOcrTypos);
+                menu.Items().Append(aiSub);
+            }
 
             // Type-specific smart actions right in context menu!
             if (item.IsImage())

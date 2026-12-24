@@ -260,6 +260,15 @@ namespace DittoFluent::Core
             else if (key == "syncPassphraseEnc") m_settings.syncPassphrase = UnprotectStringDpapi(val);
             else if (key == "customTransformsRaw") m_settings.customTransformsRaw = Utf8ToWide(val);
             else if (key == "recentSymbols") m_settings.recentSymbols = Utf8ToWide(val);
+            else if (key == "enableEnhancedOcr") m_settings.enableEnhancedOcr = asBool();
+            else if (key == "enableAutoOcrIndex") m_settings.enableAutoOcrIndex = asBool();
+            else if (key == "ocrLanguageTag") m_settings.ocrLanguageTag = Utf8ToWide(val);
+            else if (key == "enableOfflineAi") m_settings.enableOfflineAi = asBool();
+            else if (key == "enableSemanticSearch") m_settings.enableSemanticSearch = asBool();
+            else if (key == "preferGpuAcceleration") m_settings.preferGpuAcceleration = asBool();
+            else if (key == "aiModelTier") m_settings.aiModelTier = static_cast<AiModelTier>(std::clamp(asInt(1), 0, 4));
+            else if (key == "aiIdleUnloadSeconds") m_settings.aiIdleUnloadSeconds = std::clamp(asInt(75), 30, 300);
+            else if (key == "customGgufPath") m_settings.customGgufPath = Utf8ToWide(val);
             else if (key == "dittoSourceDbPath" && !val.empty()) m_settings.dittoSourceDbPath = Utf8ToWide(val);
         }
     }
@@ -275,7 +284,7 @@ namespace DittoFluent::Core
         auto b = [](bool v) -> std::string { return v ? "1" : "0"; };
 
         out << "# DittoFluent Settings\n";
-        writeKV("settingsVersion", "2");
+        writeKV("settingsVersion", "3");
         writeKV("launchAtStartup", b(m_settings.launchAtStartup));
         writeKV("runElevated", b(m_settings.runElevated));
         writeKV("startMinimized", b(m_settings.startMinimized));
@@ -348,6 +357,15 @@ namespace DittoFluent::Core
         writeKV("syncPassphraseEnc", ProtectStringDpapi(m_settings.syncPassphrase));
         writeKV("customTransformsRaw", WideToUtf8(m_settings.customTransformsRaw));
         writeKV("recentSymbols", WideToUtf8(m_settings.recentSymbols));
+        writeKV("enableEnhancedOcr", b(m_settings.enableEnhancedOcr));
+        writeKV("enableAutoOcrIndex", b(m_settings.enableAutoOcrIndex));
+        writeKV("ocrLanguageTag", WideToUtf8(m_settings.ocrLanguageTag));
+        writeKV("enableOfflineAi", b(m_settings.enableOfflineAi));
+        writeKV("enableSemanticSearch", b(m_settings.enableSemanticSearch));
+        writeKV("preferGpuAcceleration", b(m_settings.preferGpuAcceleration));
+        writeKV("aiModelTier", std::to_string(static_cast<int>(m_settings.aiModelTier)));
+        writeKV("aiIdleUnloadSeconds", std::to_string(m_settings.aiIdleUnloadSeconds));
+        writeKV("customGgufPath", WideToUtf8(m_settings.customGgufPath));
         writeKV("dittoSourceDbPath", WideToUtf8(m_settings.dittoSourceDbPath));
     }
 

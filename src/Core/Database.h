@@ -57,6 +57,12 @@ namespace DittoFluent::Core
         bool SetClipColorTag(int64_t clipId, const std::wstring& colorTag);
         bool SetLocked(int64_t clipId, bool locked);
         bool SetBurnAfterPaste(int64_t clipId, bool burn);
+        bool SetClipOcrText(int64_t clipId, const std::wstring& ocrText);
+
+        // Local Offline Semantic Search embeddings storage
+        bool UpsertClipEmbedding(int64_t clipId, const std::string& modelId, const std::vector<float>& vec);
+        std::vector<std::pair<int64_t, std::vector<float>>> LoadEmbeddingsForModel(const std::string& modelId);
+        void ClearAllEmbeddings();
         bool ReorderPinnedClip(int64_t draggedClipId, int64_t targetClipId);
         int64_t InsertManualSnippet(const std::wstring& title, const std::wstring& body, const std::wstring& alias, const std::wstring& colorTag = L"");
         int64_t FindOrCreateGroupByName(const std::wstring& name);

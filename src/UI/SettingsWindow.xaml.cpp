@@ -3,6 +3,7 @@
 #include "SettingsWindow.g.cpp"
 
 #include "Core/AppController.h"
+#include "Core/OcrAndSyntax.h"
 #include "Models/ClipItemViewModel.h"
 
 #include <commdlg.h>
@@ -107,6 +108,13 @@ namespace winrt::DittoFluent::implementation
                         self->ApplyUpdateProgressUi(prog);
                 });
             };
+        ::DittoFluent::Core::AppController::Instance().Ai().onDownloadProgress =
+            [weakWin, dispatcher](const ::DittoFluent::Core::UpdateProgress& prog) {
+                dispatcher.TryEnqueue([weakWin, prog]() {
+                    if (auto self = weakWin.get())
+                        self->ApplyAiDownloadProgressUi(prog);
+                });
+            };
 
         Closed([this](auto&&, auto&&) {
             if (m_textSaveTimer && m_textSaveTimer.IsRunning())
@@ -115,10 +123,13 @@ namespace winrt::DittoFluent::implementation
                 SaveFromControls();
             }
             ::DittoFluent::Core::AppController::Instance().Updater().onProgressChanged = nullptr;
+            ::DittoFluent::Core::AppController::Instance().Ai().onDownloadProgress = nullptr;
         });
 
+        PopulateOcrLanguages();
         LoadFromSettings();
         PopulateAboutSection();
+        RefreshAiSectionUi();
         ApplyAppearance();
         RefreshMetrics();
         RefreshUpdateUiFromState();
@@ -133,6 +144,7 @@ namespace winrt::DittoFluent::implementation
         else if (tag == L"performance") SettingsNav().SelectedItem(NavPerformance());
         else if (tag == L"privacy") SettingsNav().SelectedItem(NavPrivacy());
         else if (tag == L"data") SettingsNav().SelectedItem(NavData());
+        else if (tag == L"ai") SettingsNav().SelectedItem(NavAi());
         else if (tag == L"about") SettingsNav().SelectedItem(NavAbout());
     }
 
@@ -274,6 +286,22 @@ namespace winrt::DittoFluent::implementation
         DownloadSegmentsCombo().SelectedIndex(SegmentsToComboIndex(s.downloadSegments));
         AutoDownloadUpdatesSwitch().IsOn(s.autoDownloadUpdates);
 
+        // Enhanced OCR & Offline AI controls
+        EnhancedOcrSwitch().IsOn(s.enableEnhancedOcr);
+        AutoOcrIndexSwitch().IsOn(s.enableAutoOcrIndex);
+        int langSelIdx = 0;
+        for (size_t i = 0; i < m_ocrLangTags.size(); ++i)
+            if (m_ocrLangTags[i] == s.ocrLanguageTag) { langSelIdx = static_cast<int>(i); break; }
+        if (OcrLanguageCombo().Items().Size() > 0)
+            OcrLanguageCombo().SelectedIndex(langSelIdx);
+
+        EnableOfflineAiSwitch().IsOn(s.enableOfflineAi);
+        EnableSemanticSearchSwitch().IsOn(s.enableSemanticSearch);
+        PreferGpuSwitch().IsOn(s.preferGpuAcceleration);
+        AiIdleUnloadBox().Value(static_cast<double>(s.aiIdleUnloadSeconds));
+        AiModelTierCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.aiModelTier), 0, 4));
+        CustomGgufPathBox().Text(hstring(s.customGgufPath));
+
         m_loading = false;
     }
 
@@ -284,7 +312,8 @@ namespace winrt::DittoFluent::implementation
             !DownloadSegmentsCombo() || !CardDensityCombo() || !AutoDownloadUpdatesSwitch() ||
             !PasteDelayBox() || !HoverPreviewSwitch() || !AutoGroupRulesBox() ||
             !TimeGroupHeadersSwitch() || !TintColorTagCardsSwitch() || !AutoBackupsSwitch() ||
-            !EnableCloudSyncSwitch() || !SyncFolderPathBox() || !SyncPassphraseBox())
+            !EnableCloudSyncSwitch() || !SyncFolderPathBox() || !SyncPassphraseBox() ||
+            !EnhancedOcrSwitch() || !OcrLanguageCombo() || !EnableOfflineAiSwitch() || !AiModelTierCombo())
             return;
 
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
@@ -347,6 +376,19 @@ namespace winrt::DittoFluent::implementation
         s.updateFrequency = static_cast<::DittoFluent::Core::UpdateCheckFrequency>(std::clamp<int>(UpdateFrequencyCombo().SelectedIndex(), 0, 5));
         s.downloadSegments = ComboIndexToSegments(DownloadSegmentsCombo().SelectedIndex());
         s.autoDownloadUpdates = AutoDownloadUpdatesSwitch().IsOn();
+
+        s.enableEnhancedOcr = EnhancedOcrSwitch().IsOn();
+        s.enableAutoOcrIndex = AutoOcrIndexSwitch().IsOn();
+        int ocrIdx = OcrLanguageCombo().SelectedIndex();
+        if (ocrIdx >= 0 && static_cast<size_t>(ocrIdx) < m_ocrLangTags.size())
+            s.ocrLanguageTag = m_ocrLangTags[static_cast<size_t>(ocrIdx)];
+        s.enableOfflineAi = EnableOfflineAiSwitch().IsOn();
+        s.enableSemanticSearch = EnableSemanticSearchSwitch().IsOn();
+        s.preferGpuAcceleration = PreferGpuSwitch().IsOn();
+        if (!std::isnan(AiIdleUnloadBox().Value()))
+            s.aiIdleUnloadSeconds = std::clamp<int>(static_cast<int>(AiIdleUnloadBox().Value()), 30, 300);
+        s.aiModelTier = static_cast<::DittoFluent::Core::AiModelTier>(std::clamp<int>(AiModelTierCombo().SelectedIndex(), 0, 4));
+        s.customGgufPath = CustomGgufPathBox().Text().c_str();
 
         ctrl.NotifySettingsChanged();
     }
@@ -914,12 +956,17 @@ namespace winrt::DittoFluent::implementation
         SectionPerformance().Visibility(tag == L"performance" ? Visibility::Visible : Visibility::Collapsed);
         SectionPrivacy().Visibility(tag == L"privacy" ? Visibility::Visible : Visibility::Collapsed);
         SectionData().Visibility(tag == L"data" ? Visibility::Visible : Visibility::Collapsed);
+        SectionAi().Visibility(tag == L"ai" ? Visibility::Visible : Visibility::Collapsed);
         SectionAbout().Visibility(tag == L"about" ? Visibility::Visible : Visibility::Collapsed);
 
         if (tag == L"performance")
         {
             RefreshMetrics();
             PopulateLargestClips();
+        }
+        else if (tag == L"ai")
+        {
+            RefreshAiSectionUi();
         }
         else if (tag == L"about")
         {
@@ -1209,5 +1256,199 @@ namespace winrt::DittoFluent::implementation
                 }
             });
         });
+    }
+
+    void SettingsWindow::PopulateOcrLanguages()
+    {
+        if (!OcrLanguageCombo()) return;
+        OcrLanguageCombo().Items().Clear();
+        m_ocrLangTags.clear();
+
+        m_ocrLangTags.push_back(L"");
+        ComboBoxItem autoItem;
+        autoItem.Content(box_value(L"Auto (Windows Profile Languages)"));
+        OcrLanguageCombo().Items().Append(autoItem);
+
+        auto langs = ::DittoFluent::Core::OcrAndSyntax::GetInstalledOcrLanguages();
+        for (const auto& l : langs)
+        {
+            m_ocrLangTags.push_back(l.tag);
+            ComboBoxItem ci;
+            ci.Content(box_value(hstring(l.displayName + L" (" + l.tag + L")")));
+            OcrLanguageCombo().Items().Append(ci);
+        }
+    }
+
+    void SettingsWindow::RefreshAiSectionUi()
+    {
+        if (!AiStatusSummaryText()) return;
+        auto& ai = ::DittoFluent::Core::AppController::Instance().Ai();
+        auto snap = ai.GetStatusSnapshot();
+
+        std::wostringstream s1;
+        s1 << L"Worker: " << snap.backendLabel
+           << L" · Runtime: " << (snap.hasLlamaRuntime ? L"Installed" : L"Not installed")
+           << L" · Model: " << snap.activeModelName;
+        AiStatusSummaryText().Text(hstring(s1.str()));
+
+        std::wostringstream s2;
+        s2 << L"AI Storage: " << std::fixed << std::setprecision(1) << snap.diskUsageMB
+           << L" MB · Privacy Guardrails: Active (excluded apps, locked/ephemeral/burn clips & secrets blocked)";
+        AiDiskUsageText().Text(hstring(s2.str()));
+
+        auto markInstalled = [&](Button const& btn, const wchar_t* assetId, const wchar_t* defaultLabel) {
+            if (!btn) return;
+            bool inst = ai.IsAssetInstalled(assetId);
+            btn.Content(box_value(hstring(inst ? (std::wstring(defaultLabel) + L" ✓") : defaultLabel)));
+        };
+        markInstalled(DlRuntimeLlamaBtn(), L"runtime_llama", L"llama.cpp Runtime (~45 MB)");
+        markInstalled(DlTierEmbedBtn(), L"tier_embed", L"Search Embeddings (~84 MB)");
+        markInstalled(DlTierFastBtn(), L"tier_fast", L"Fast 1.5B (~1.1 GB)");
+        markInstalled(DlTierQualityBtn(), L"tier_quality", L"Quality 3B (~2.0 GB)");
+        markInstalled(DlTierNeuralOcrBtn(), L"tier_neural_ocr", L"Neural OCR ONNX (~18 MB)");
+
+        auto prog = ai.GetDownloadProgress();
+        if (prog.state == ::DittoFluent::Core::UpdateDownloadState::Downloading ||
+            prog.state == ::DittoFluent::Core::UpdateDownloadState::Paused)
+        {
+            ApplyAiDownloadProgressUi(prog);
+        }
+    }
+
+    void SettingsWindow::ApplyAiDownloadProgressUi(const ::DittoFluent::Core::UpdateProgress& prog)
+    {
+        using S = ::DittoFluent::Core::UpdateDownloadState;
+        if (!AiDownloadPanel()) return;
+
+        if (prog.state == S::Downloading || prog.state == S::Paused)
+        {
+            AiDownloadPanel().Visibility(Visibility::Visible);
+            double pct = (prog.totalBytes > 0) ? (static_cast<double>(prog.downloadedBytes) * 100.0 / static_cast<double>(prog.totalBytes)) : 0.0;
+            AiDownloadProgressBar().Value(std::clamp(pct, 0.0, 100.0));
+            std::wostringstream st;
+            st << (prog.state == S::Paused ? L"Paused · " : L"Downloading · ")
+               << FormatBytesPretty(prog.downloadedBytes);
+            if (prog.totalBytes > 0) st << L" / " << FormatBytesPretty(prog.totalBytes);
+            if (prog.speedBytesPerSec > 0.0) st << L" (" << FormatBytesPretty(static_cast<int64_t>(prog.speedBytesPerSec)) << L"/s)";
+            AiDownloadStatusText().Text(hstring(st.str()));
+            AiPauseResumeBtn().Content(box_value(prog.state == S::Paused ? L"Resume" : L"Pause"));
+        }
+        else if (prog.state == S::ReadyToInstall)
+        {
+            AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiFeedbackBar().Severity(InfoBarSeverity::Success);
+            AiFeedbackBar().Title(L"Offline AI download complete");
+            AiFeedbackBar().Message(L"Verified and ready for 100% offline use.");
+            AiFeedbackBar().IsOpen(true);
+            RefreshAiSectionUi();
+        }
+        else if (prog.state == S::Cancelled)
+        {
+            AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiFeedbackBar().Severity(InfoBarSeverity::Warning);
+            AiFeedbackBar().Title(L"Download cancelled");
+            AiFeedbackBar().Message(L"Partial AI download files were removed.");
+            AiFeedbackBar().IsOpen(true);
+        }
+        else if (prog.state == S::Error)
+        {
+            AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiFeedbackBar().Severity(InfoBarSeverity::Error);
+            AiFeedbackBar().Title(L"Download failed");
+            AiFeedbackBar().Message(hstring(prog.statusText.empty() ? L"Could not download AI asset." : prog.statusText));
+            AiFeedbackBar().IsOpen(true);
+        }
+    }
+
+    void SettingsWindow::TestAiWorkerBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto dispatcher = DispatcherQueue();
+        auto weakWin = get_weak();
+        ::DittoFluent::Core::AppController::Instance().PostBackgroundWork([weakWin, dispatcher]() {
+            std::wstring bk, mdl;
+            bool ok = ::DittoFluent::Core::AppController::Instance().Ai().PingWorker(bk, mdl);
+            dispatcher.TryEnqueue([weakWin, ok, bk]() {
+                if (auto self = weakWin.get())
+                {
+                    self->AiFeedbackBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Warning);
+                    self->AiFeedbackBar().Title(ok ? L"Isolated AI worker ready" : L"Worker not running");
+                    self->AiFeedbackBar().Message(hstring(ok
+                        ? (L"Connected via user-SID Named Pipe · Backend: " + bk + L" · 0 open ports, 0 network access.")
+                        : L"DittoFluentAI.exe worker is not installed yet."));
+                    self->AiFeedbackBar().IsOpen(true);
+                    self->RefreshAiSectionUi();
+                }
+            });
+        });
+    }
+
+    void SettingsWindow::UnloadAiWorkerBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ::DittoFluent::Core::AppController::Instance().Ai().ShutdownWorker();
+        AiFeedbackBar().Severity(InfoBarSeverity::Informational);
+        AiFeedbackBar().Title(L"Worker unloaded");
+        AiFeedbackBar().Message(L"DittoFluentAI.exe exited cleanly — AI RAM usage is now 0 MB.");
+        AiFeedbackBar().IsOpen(true);
+        RefreshAiSectionUi();
+    }
+
+    void SettingsWindow::AiDownloadAsset_Click(IInspectable const& sender, RoutedEventArgs const&)
+    {
+        auto btn = sender.try_as<Button>();
+        if (!btn) return;
+        std::wstring assetId(unbox_value_or<hstring>(btn.Tag(), L"").c_str());
+        if (assetId.empty()) return;
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        int segs = ctrl.Settings().downloadSegments;
+        if (!ctrl.Ai().StartAssetDownload(assetId, segs))
+        {
+            AiFeedbackBar().Severity(InfoBarSeverity::Error);
+            AiFeedbackBar().Title(L"Could not start download");
+            AiFeedbackBar().Message(L"Another download may already be active or URL is unavailable.");
+            AiFeedbackBar().IsOpen(true);
+        }
+    }
+
+    void SettingsWindow::AiPauseResumeDownload_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto& ai = ::DittoFluent::Core::AppController::Instance().Ai();
+        if (ai.GetDownloadProgress().state == ::DittoFluent::Core::UpdateDownloadState::Paused)
+            ai.ResumeAssetDownload();
+        else
+            ai.PauseAssetDownload();
+    }
+
+    void SettingsWindow::AiCancelDownload_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        ::DittoFluent::Core::AppController::Instance().Ai().CancelAssetDownload();
+    }
+
+    void SettingsWindow::BrowseGgufBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        wchar_t fileBuf[MAX_PATH]{};
+        OPENFILENAMEW ofn{};
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = m_hwnd;
+        ofn.lpstrFilter = L"GGUF Local Models (*.gguf)\0*.gguf\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFile = fileBuf;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+        if (!GetOpenFileNameW(&ofn)) return;
+
+        CustomGgufPathBox().Text(fileBuf);
+        AiModelTierCombo().SelectedIndex(static_cast<int>(::DittoFluent::Core::AiModelTier::CustomGguf));
+        SaveFromControls();
+        RefreshAiSectionUi();
+    }
+
+    void SettingsWindow::DeleteAiAssetsBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        std::wstring err;
+        bool ok = ::DittoFluent::Core::AppController::Instance().Ai().DeleteRuntimeAndModels(err);
+        AiFeedbackBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Warning);
+        AiFeedbackBar().Title(ok ? L"AI runtime & models deleted" : L"Partial cleanup");
+        AiFeedbackBar().Message(hstring(ok ? L"All downloaded models, runtime DLLs, and local embeddings were removed (0 MB used)." : err));
+        AiFeedbackBar().IsOpen(true);
+        RefreshAiSectionUi();
     }
 }

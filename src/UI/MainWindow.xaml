@@ -235,6 +235,16 @@
                                   BorderThickness="0"
                                   Click="RegexSearchToggleButton_Click"
                                   ToolTipService.ToolTip="Toggle Regular Expression (Regex) search mode" />
+                    <ToggleButton x:Name="SemanticSearchToggleButton"
+                                  Content="&#x2726;"
+                                  CornerRadius="6"
+                                  Padding="5,1"
+                                  MinHeight="22"
+                                  MinWidth="0"
+                                  FontSize="10"
+                                  BorderThickness="0"
+                                  Click="SemanticSearchToggleButton_Click"
+                                  ToolTipService.ToolTip="Toggle 100% Offline Semantic Search (search by meaning)" />
                     <Border x:Name="SearchCountBadge"
                             CornerRadius="10"
                             Padding="6,1"
@@ -370,6 +380,13 @@
                                 FontSize="11"
                                 Click="MultiDiffButton_Click"
                                 ToolTipService.ToolTip="Compare the 2 selected text clips side-by-side / inline diff" />
+                        <Button x:Name="MultiSynthesizeButton"
+                                Content="Synthesize"
+                                CornerRadius="6"
+                                Padding="8,3"
+                                FontSize="11"
+                                Click="MultiSynthesizeButton_Click"
+                                ToolTipService.ToolTip="Synthesize selected clips with Offline AI (privacy guardrails enforced)" />
                         <Button Content="Paste Lines"
                                 Style="{StaticResource AccentButtonStyle}"
                                 CornerRadius="6"
@@ -993,6 +1010,28 @@
                                         FontSize="12"
                                         Click="PreviewQrButton_Click"
                                         ToolTipService.ToolTip="Generate scannable QR code to send this clip to your phone" />
+                                <DropDownButton x:Name="PreviewAiButton"
+                                                Visibility="Collapsed"
+                                                Content="Offline AI"
+                                                CornerRadius="6"
+                                                Padding="10,4"
+                                                FontSize="12"
+                                                ToolTipService.ToolTip="Run 100% offline AI or privacy redaction on this clip (strictly in RAM)">
+                                    <DropDownButton.Flyout>
+                                        <MenuFlyout>
+                                            <MenuFlyoutItem Text="Redact PII &amp; Secrets (Instant Local)" Tag="8" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutSeparator />
+                                            <MenuFlyoutItem Text="Fix Grammar" Tag="0" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Make Concise" Tag="1" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Formal Rewrite" Tag="2" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Casual Rewrite" Tag="3" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Summarize / TL;DR" Tag="4" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Smart Format (Table / JSON / Bullets)" Tag="5" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Explain Code / Error" Tag="6" Click="PreviewAiAction_Click" />
+                                            <MenuFlyoutItem Text="Fix OCR Typos" Tag="7" Click="PreviewAiAction_Click" />
+                                        </MenuFlyout>
+                                    </DropDownButton.Flyout>
+                                </DropDownButton>
                                 <Button x:Name="PreviewOcrButton"
                                         Visibility="Collapsed"
                                         Content="OCR"

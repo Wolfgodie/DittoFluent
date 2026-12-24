@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.4.0";
+    inline constexpr const wchar_t* kAppVersion = L"1.5.0";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -101,9 +101,33 @@ namespace DittoFluent::Core
         CopyImageAsBase64 = 19
     };
 
+    enum class AiModelTier : int
+    {
+        SearchOnly = 0, // Local embeddings only (~84 MB)
+        Fast = 1,       // 1.5B-2B Q4_K_M (~1.1 GB)
+        Quality = 2,    // 3B Q4_K_M (~2.0 GB)
+        NeuralOcr = 3,  // PaddleOCR ONNX pack (~18 MB)
+        CustomGguf = 4  // User-supplied local .gguf
+    };
+
+    enum class AiActionKind : uint8_t
+    {
+        FixGrammar = 0,
+        MakeConcise = 1,
+        RewriteFormal = 2,
+        RewriteCasual = 3,
+        Summarize = 4,
+        SmartFormat = 5,
+        ExplainCode = 6,
+        FixOcrTypos = 7,
+        RedactPii = 8,
+        SynthesizeMulti = 9
+    };
+
     struct SearchOptions
     {
         bool regexMode = false;
+        bool semanticMode = false;
         std::wstring appFilter;      // Optional source app filter (substring, case-insensitive)
         std::wstring colorTagFilter; // Optional color tag filter ("blue", "green", "amber", "red", "purple")
         int dateFilterDays = 0;      // 0 = any time, 1 = today (24h), 7 = last 7 days, 30 = last 30 days
@@ -176,6 +200,9 @@ namespace DittoFluent::Core
 
         // Optional custom color tag ("", "blue", "green", "amber", "red", "purple")
         std::wstring colorTag;
+
+        // Optional background auto-OCR extracted text (indexed into FTS5)
+        std::wstring ocrText;
     };
 
     struct ClipHotkeyEntry
@@ -332,5 +359,16 @@ namespace DittoFluent::Core
         std::wstring syncPassphrase;
         std::wstring customTransformsRaw;
         std::wstring recentSymbols;
+
+        // Enhanced Native OCR & Optional 100% Offline Local AI
+        bool enableEnhancedOcr = true;
+        bool enableAutoOcrIndex = false;
+        std::wstring ocrLanguageTag; // empty = Auto (Windows user profile languages)
+        bool enableOfflineAi = false;
+        bool enableSemanticSearch = false;
+        bool preferGpuAcceleration = true;
+        AiModelTier aiModelTier = AiModelTier::Fast;
+        int aiIdleUnloadSeconds = 75; // 60-90s idle worker auto-exit -> 0 MB AI RAM
+        std::wstring customGgufPath;
     };
 }

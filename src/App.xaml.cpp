@@ -3,6 +3,8 @@
 #include "Core/AppController.h"
 #include "Core/CloudSync.h"
 #include "Core/ImageUtils.h"
+#include "Core/LocalAiManager.h"
+#include "Core/OcrAndSyntax.h"
 #include "Core/SmartTools.h"
 #include "Core/TextTransforms.h"
 #include <chrono>
@@ -40,7 +42,8 @@ namespace winrt::DittoFluent::implementation
         bool isSelfTest = (initCmd.find(L"--test-updater") != std::wstring::npos) ||
                           (initCmd.find(L"--test-v12") != std::wstring::npos) ||
                           (initCmd.find(L"--test-v13") != std::wstring::npos) ||
-                          (initCmd.find(L"--test-v14") != std::wstring::npos);
+                          (initCmd.find(L"--test-v14") != std::wstring::npos) ||
+                          (initCmd.find(L"--test-v15") != std::wstring::npos);
         if (!isSelfTest)
         {
             m_singleInstanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\DittoFluent_SingleInstance_v1");
@@ -100,6 +103,113 @@ namespace winrt::DittoFluent::implementation
         }
 
         std::wstring cmdLine = GetCommandLineW();
+        if (cmdLine.find(L"--test-v15") != std::wstring::npos)
+        {
+            HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+            wchar_t tempDir[MAX_PATH]{};
+            GetTempPathW(MAX_PATH, tempDir);
+            std::wstring testDir = std::wstring(tempDir) + L"DittoFluent_V15Test";
+            CreateDirectoryW(testDir.c_str(), nullptr);
+            std::wofstream log(testDir + L"\\v15_test.log", std::ios::trunc);
+
+            using IU = ::DittoFluent::Core::ImageUtils;
+            using OS = ::DittoFluent::Core::OcrAndSyntax;
+
+            // 1. Enhanced Native OCR Preprocessing: dark-mode inversion, 3x upscale, white edge padding, binarize fallback
+            constexpr uint32_t srcW = 120, srcH = 40;
+            std::vector<uint8_t> darkBgra(srcW * srcH * 4, 24);
+            for (size_t i = 0; i < srcW * srcH; ++i) darkBgra[i * 4 + 3] = 255;
+            for (uint32_t y = 10; y < 30; ++y)
+                for (uint32_t x = 15; x < 105; ++x)
+                    if ((x / 4) % 2 == 0) { darkBgra[(y * srcW + x) * 4 + 0] = 230; darkBgra[(y * srcW + x) * 4 + 1] = 230; darkBgra[(y * srcW + x) * 4 + 2] = 230; }
+            std::vector<uint8_t> darkPng, prep1, prep2;
+            bool encOk = IU::EncodeBgraToPng(srcW, srcH, darkBgra.data(), darkPng);
+            bool wasDark = false;
+            bool p1Ok = encOk && IU::PreprocessForOcr(darkPng, false, false, prep1, &wasDark);
+            int pw = 0, ph = 0;
+            bool tOcrPrep = p1Ok && wasDark && IU::PeekDimensions(prep1.data(), prep1.size(), false, pw, ph) &&
+                pw == static_cast<int>(srcW * 3 + 48) && ph == static_cast<int>(srcH * 3 + 48) &&
+                IU::PreprocessForOcr(darkPng, false, true, prep2) && !prep2.empty();
+
+            auto langs = OS::GetInstalledOcrLanguages();
+            bool tOcrLangs = true; // succeeds cleanly even if 0 optional packs installed
+
+            // 2. Strict Privacy Guardrails & One-Click PII/Secret Redaction
+            bool tSecDetect =
+                OS::ContainsSensitiveSecret(L"482910") &&
+                OS::ContainsSensitiveSecret(L"token sk-proj-abcdef1234567890abcdef123456") &&
+                OS::ContainsSensitiveSecret(L"-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----") &&
+                OS::ContainsSensitiveSecret(L"SSN: 123-45-6789") &&
+                !OS::ContainsSensitiveSecret(L"Meeting notes for Tuesday afternoon");
+
+            int redCount = 0;
+            auto scrubbed = OS::RedactPiiAndSecrets(
+                L"Email alice@example.com, phone 555-867-5309, ip 192.168.1.42, password=MySecret123, ssn 123-45-6789", &redCount);
+            bool tRedact = (redCount >= 5) &&
+                scrubbed.find(L"[REDACTED_EMAIL]") != std::wstring::npos &&
+                scrubbed.find(L"[REDACTED_PHONE]") != std::wstring::npos &&
+                scrubbed.find(L"[REDACTED_IP]") != std::wstring::npos &&
+                scrubbed.find(L"[REDACTED_SSN]") != std::wstring::npos &&
+                scrubbed.find(L"MySecret123") == std::wstring::npos;
+
+            // 3. DB Auto-OCR FTS5 Indexing & Privacy Gate
+            std::wstring dbPath = testDir + L"\\v15.db";
+            DeleteFileW(dbPath.c_str());
+            ::DittoFluent::Core::Database db;
+            bool tDb = db.Open(dbPath);
+            ::DittoFluent::Core::ClipFormatBlob imgBlob{ L"PNG", darkPng };
+            int64_t imgId = db.InsertClip(L"Image 120 × 40", L"", L"SnippingTool.exe", 998877, { imgBlob }, 120, 40, false);
+            bool ocrIdxOk = db.SetClipOcrText(imgId, L"Quarterly Invoice 4299 USD");
+            auto ftsHits = db.SearchFullTextFts(L"Invoice", 10);
+            bool tOcrFts = tDb && ocrIdxOk && !ftsHits.empty() && ftsHits[0].first == imgId;
+
+            ::DittoFluent::Core::SettingsManager sm;
+            sm.Settings().enableOfflineAi = true;
+            sm.Settings().enableSemanticSearch = true;
+            ::DittoFluent::Core::LocalAiManager ai(db, sm);
+
+            ::DittoFluent::Core::ClipMeta mExcl; mExcl.sourceApp = L"KeePass.exe";
+            ::DittoFluent::Core::ClipMeta mLock; mLock.sourceApp = L"Code.exe"; mLock.isLocked = true;
+            ::DittoFluent::Core::ClipMeta mBurn; mBurn.sourceApp = L"Code.exe"; mBurn.burnAfterPaste = true;
+            ::DittoFluent::Core::ClipMeta mOk;   mOk.sourceApp = L"Code.exe";
+            std::wstring reason;
+            bool tGuard =
+                !ai.IsClipAllowedForAi(mExcl, L"hello", ::DittoFluent::Core::AiActionKind::Summarize, reason) &&
+                !ai.IsClipAllowedForAi(mLock, L"hello", ::DittoFluent::Core::AiActionKind::Summarize, reason) &&
+                !ai.IsClipAllowedForAi(mBurn, L"hello", ::DittoFluent::Core::AiActionKind::Summarize, reason) &&
+                !ai.IsClipAllowedForAi(mOk, L"key sk-proj-abcdef1234567890abcdef123456", ::DittoFluent::Core::AiActionKind::Summarize, reason) &&
+                ai.IsClipAllowedForAi(mOk, L"key sk-proj-abcdef1234567890abcdef123456", ::DittoFluent::Core::AiActionKind::RedactPii, reason) &&
+                ai.IsClipAllowedForAi(mOk, L"normal text", ::DittoFluent::Core::AiActionKind::Summarize, reason);
+
+            // 4. Isolated DittoFluentAI.exe Child Worker + User-SID Named Pipe IPC + Semantic Search + Clean Exit
+            std::wstring bk, mdl;
+            bool tWorkerPing = ai.PingWorker(bk, mdl);
+
+            int64_t c1 = db.InsertManualSnippet(L"Quarterly financial budget forecast Q4", L"Quarterly financial budget forecast Q4", L"");
+            int64_t c2 = db.InsertManualSnippet(L"Python asyncio socket timeout exception", L"Python asyncio socket timeout exception", L"");
+            int64_t c3 = db.InsertManualSnippet(L"Classic Italian pasta carbonara recipe", L"Classic Italian pasta carbonara recipe", L"");
+            auto allM = db.LoadAllMetadata();
+            for (const auto& cm : allM)
+                if (cm.id == c1 || cm.id == c2 || cm.id == c3)
+                    ai.IndexClipEmbeddingIfAllowed(cm, cm.title);
+            auto semRes = ai.SearchSemantic(L"financial budget forecast", 5);
+            bool tSemantic = !semRes.empty() && semRes[0].first == c1;
+
+            ai.ShutdownWorker();
+            auto snapAfter = ai.GetStatusSnapshot();
+            bool tWorkerCleanExit = !snapAfter.workerRunning;
+
+            log << L"OCR_PREP=" << tOcrPrep << L" OCR_LANGS=" << (tOcrLangs ? langs.size() : 0)
+                << L" SEC_DET=" << tSecDetect << L" REDACT=" << tRedact
+                << L" OCR_FTS=" << tOcrFts << L" GUARD=" << tGuard
+                << L" WORKER_IPC=" << tWorkerPing << L" SEMANTIC=" << tSemantic
+                << L" WORKER_EXIT=" << tWorkerCleanExit << L"\n";
+            log.flush();
+            db.Close();
+            if (SUCCEEDED(hrCom)) CoUninitialize();
+            Exit();
+            return;
+        }
         if (cmdLine.find(L"--test-v14") != std::wstring::npos)
         {
             HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

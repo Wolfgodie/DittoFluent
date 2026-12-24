@@ -35,6 +35,7 @@ namespace winrt::DittoFluent::implementation
         void SearchBox_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
         void ClearSearchButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void RegexSearchToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void SemanticSearchToggleButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void DateFilterButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void ToastUndoButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
@@ -53,6 +54,7 @@ namespace winrt::DittoFluent::implementation
         void QueueClearButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void MultiDiffButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void MultiSynthesizeButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiPasteNewline_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiJoinMode_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void MultiQueueAll_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -86,6 +88,7 @@ namespace winrt::DittoFluent::implementation
         void HoverDelete_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
         void PreviewQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void PreviewAiAction_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewCopyQrButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewSmartCopyBtn_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void PreviewRenderMode_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -127,6 +130,9 @@ namespace winrt::DittoFluent::implementation
         void RenderSearchHighlightedText(const std::wstring& text, const std::wstring& query);
         winrt::fire_and_forget ShowCustomSeparatorDialogAsync(std::vector<int64_t> ids);
         winrt::fire_and_forget ShowCustomTransformsDialogAsync();
+        void RunAiActionOnClip(int64_t clipId, ::DittoFluent::Core::AiActionKind action);
+        void RunMultiClipSynthesis(std::vector<int64_t> clipIds);
+        winrt::fire_and_forget ShowAiResultDialogAsync(std::wstring title, std::wstring backend, std::wstring outputText);
         void UpdateDynamicShortcutToolTips();
         void UpdateSelectedCardAccent();
         void RunOcrOnClip(int64_t clipId);
@@ -187,6 +193,7 @@ namespace winrt::DittoFluent::implementation
         bool m_previewOpen = false;
         bool m_dirtyWhileHidden = false;
         bool m_regexSearch = false;
+        bool m_semanticSearch = false;
         int m_dateFilterDays = 0;
         int m_toastActionMode = 0; // 0=none, 1=undoDelete, 2=restartElevated
         bool m_splitterDragging = false;

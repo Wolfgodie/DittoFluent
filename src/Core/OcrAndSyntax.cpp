@@ -2,11 +2,15 @@
 #include "Core/OcrAndSyntax.h"
 #include "Core/ImageUtils.h"
 
+#include <winrt/Windows.Globalization.h>
 #include <winrt/Windows.Graphics.Imaging.h>
 #include <winrt/Windows.Media.Ocr.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <shlobj.h>
+#include <algorithm>
+#include <cmath>
 #include <cwctype>
+#include <regex>
 #include <unordered_set>
 
 namespace DittoFluent::Core
@@ -41,49 +45,399 @@ namespace DittoFluent::Core
             };
             return kw;
         }
-    }
-
-    std::wstring OcrAndSyntax::ExtractTextFromImageBytes(const std::vector<uint8_t>& rawBytes, bool isDib)
-    {
-        if (rawBytes.empty()) return {};
-        try
+        struct OcrWordBox
         {
-            std::vector<uint8_t> pngData;
-            const std::vector<uint8_t>* src = &rawBytes;
-            if (isDib)
+            double x = 0.0;
+            double y = 0.0;
+            double w = 0.0;
+            double h = 0.0;
+            std::wstring text;
+        };
+
+        std::wstring ReconstructLayoutFromOcrResult(winrt::Windows::Media::Ocr::OcrResult const& result)
+        {
+            std::vector<OcrWordBox> words;
+            std::vector<double> heights;
+            for (auto const& line : result.Lines())
             {
-                DecodedImageInfo info;
-                if (!ImageUtils::DibToPng(rawBytes.data(), rawBytes.size(), info)) return {};
-                pngData = std::move(info.pngBytes);
-                src = &pngData;
+                for (auto const& word : line.Words())
+                {
+                    auto r = word.BoundingRect();
+                    OcrWordBox wb;
+                    wb.x = r.X;
+                    wb.y = r.Y;
+                    wb.w = r.Width;
+                    wb.h = r.Height;
+                    wb.text = word.Text().c_str();
+                    if (!wb.text.empty())
+                    {
+                        heights.push_back(wb.h);
+                        words.push_back(std::move(wb));
+                    }
+                }
+            }
+            if (words.empty()) return {};
+
+            // Median line height for robust visual row clustering
+            std::sort(heights.begin(), heights.end());
+            double medH = (std::max)(8.0, heights[heights.size() / 2]);
+            double rowTol = medH * 0.55;
+
+            // Sort top-to-bottom first, then cluster into visual rows
+            std::sort(words.begin(), words.end(), [](const OcrWordBox& a, const OcrWordBox& b) {
+                return a.y < b.y;
+            });
+
+            std::vector<std::vector<OcrWordBox>> rows;
+            std::vector<double> rowCenterY;
+            for (const auto& wb : words)
+            {
+                double cy = wb.y + wb.h * 0.5;
+                int bestRow = -1;
+                double bestDist = rowTol;
+                for (size_t i = 0; i < rowCenterY.size(); ++i)
+                {
+                    double d = std::abs(cy - rowCenterY[i]);
+                    if (d <= bestDist) { bestDist = d; bestRow = static_cast<int>(i); }
+                }
+                if (bestRow >= 0)
+                {
+                    rows[bestRow].push_back(wb);
+                    rowCenterY[bestRow] = (rowCenterY[bestRow] * (rows[bestRow].size() - 1) + cy) / rows[bestRow].size();
+                }
+                else
+                {
+                    rows.push_back({ wb });
+                    rowCenterY.push_back(cy);
+                }
             }
 
+            // Sort rows top-to-bottom by average Y
+            std::vector<size_t> order(rows.size());
+            for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return rowCenterY[a] < rowCenterY[b]; });
+
+            // Estimate average character width for column/tab detection
+            double totalChars = 0.0, totalCharW = 0.0;
+            for (const auto& wb : words)
+            {
+                totalChars += static_cast<double>(wb.text.size());
+                totalCharW += wb.w;
+            }
+            double avgCharW = (totalChars > 0.0) ? (std::max)(4.0, totalCharW / totalChars) : (medH * 0.5);
+
+            std::wstring out;
+            double prevRowY = -1.0;
+            for (size_t oi = 0; oi < order.size(); ++oi)
+            {
+                auto& row = rows[order[oi]];
+                std::sort(row.begin(), row.end(), [](const OcrWordBox& a, const OcrWordBox& b) { return a.x < b.x; });
+
+                if (!out.empty())
+                {
+                    // Preserve paragraph break when vertical gap exceeds 1.75x median height
+                    if (prevRowY >= 0.0 && (rowCenterY[order[oi]] - prevRowY) > medH * 1.9)
+                        out += L"\r\n\r\n";
+                    else
+                        out += L"\r\n";
+                }
+                prevRowY = rowCenterY[order[oi]];
+
+                for (size_t wi = 0; wi < row.size(); ++wi)
+                {
+                    if (wi > 0)
+                    {
+                        double gap = row[wi].x - (row[wi - 1].x + row[wi - 1].w);
+                        if (gap > avgCharW * 2.2)
+                            out += L"\t";
+                        else
+                            out += L" ";
+                    }
+                    out += row[wi].text;
+                }
+            }
+            return out;
+        }
+
+        int ScoreOcrTextQuality(const std::wstring& s)
+        {
+            int alnum = 0, weird = 0;
+            for (wchar_t c : s)
+            {
+                if (std::iswalnum(c)) ++alnum;
+                else if (!std::iswspace(c) && std::wstring(L".,:;!?()[]{}-_/@#$%&*+='\"\\|<>~").find(c) == std::wstring::npos)
+                    ++weird;
+            }
+            return alnum * 3 - weird * 2;
+        }
+
+        std::wstring RunSingleOcrPass(
+            winrt::Windows::Media::Ocr::OcrEngine const& engine,
+            const std::vector<uint8_t>& pngBytes)
+        {
+            if (pngBytes.empty()) return {};
             winrt::Windows::Storage::Streams::InMemoryRandomAccessStream stream;
             winrt::Windows::Storage::Streams::DataWriter writer(stream);
-            writer.WriteBytes(winrt::array_view<uint8_t const>(src->data(), src->data() + src->size()));
+            writer.WriteBytes(winrt::array_view<uint8_t const>(pngBytes.data(), pngBytes.data() + pngBytes.size()));
             writer.StoreAsync().get();
             writer.DetachStream();
             stream.Seek(0);
 
             auto decoder = winrt::Windows::Graphics::Imaging::BitmapDecoder::CreateAsync(stream).get();
             auto softBmp = decoder.GetSoftwareBitmapAsync().get();
+            auto result = engine.RecognizeAsync(softBmp).get();
+            return ReconstructLayoutFromOcrResult(result);
+        }
 
-            auto engine = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages();
+        bool PassesLuhnCheck(const std::wstring& digits)
+        {
+            if (digits.size() < 13 || digits.size() > 19) return false;
+            int sum = 0;
+            bool dbl = false;
+            for (size_t i = digits.size(); i-- > 0;)
+            {
+                int d = digits[i] - L'0';
+                if (d < 0 || d > 9) return false;
+                if (dbl) { d *= 2; if (d > 9) d -= 9; }
+                sum += d;
+                dbl = !dbl;
+            }
+            return (sum % 10) == 0;
+        }
+    }
+
+    std::vector<OcrLanguageInfo> OcrAndSyntax::GetInstalledOcrLanguages()
+    {
+        std::vector<OcrLanguageInfo> list;
+        try
+        {
+            auto langs = winrt::Windows::Media::Ocr::OcrEngine::AvailableRecognizerLanguages();
+            for (auto const& l : langs)
+            {
+                list.push_back({ l.LanguageTag().c_str(), l.DisplayName().c_str() });
+            }
+        }
+        catch (...) {}
+        return list;
+    }
+
+    std::wstring OcrAndSyntax::ExtractTextFromImageBytes(
+        const std::vector<uint8_t>& rawBytes,
+        bool isDib,
+        const std::wstring& languageTag,
+        bool enhancedPreprocess)
+    {
+        if (rawBytes.empty()) return {};
+        try
+        {
+            winrt::Windows::Media::Ocr::OcrEngine engine{ nullptr };
+            if (!languageTag.empty())
+            {
+                try
+                {
+                    winrt::Windows::Globalization::Language lang(languageTag);
+                    if (winrt::Windows::Media::Ocr::OcrEngine::IsLanguageSupported(lang))
+                        engine = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromLanguage(lang);
+                }
+                catch (...) {}
+            }
+            if (!engine)
+                engine = winrt::Windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages();
             if (!engine) return {};
 
-            auto result = engine.RecognizeAsync(softBmp).get();
-            std::wstring out;
-            for (auto const& line : result.Lines())
+            if (!enhancedPreprocess)
             {
-                if (!out.empty()) out += L"\r\n";
-                out += line.Text().c_str();
+                std::vector<uint8_t> pngData;
+                const std::vector<uint8_t>* src = &rawBytes;
+                if (isDib)
+                {
+                    DecodedImageInfo info;
+                    if (!ImageUtils::DibToPng(rawBytes.data(), rawBytes.size(), info)) return {};
+                    pngData = std::move(info.pngBytes);
+                    src = &pngData;
+                }
+                return RunSingleOcrPass(engine, *src);
             }
-            return out;
+
+            // Pass 1: Enhanced preprocessing (2x-3x upscale, auto dark-mode invert, contrast stretch, unsharp-mask, 24px white padding)
+            std::wstring bestText;
+            int bestScore = -1;
+            std::vector<uint8_t> pass1Png;
+            if (ImageUtils::PreprocessForOcr(rawBytes, isDib, false, pass1Png))
+            {
+                bestText = RunSingleOcrPass(engine, pass1Png);
+                bestScore = ScoreOcrTextQuality(bestText);
+            }
+
+            // Pass 2 fallback (only when Pass 1 was empty or low-confidence -> keeps fast path instantaneous!)
+            if (bestScore < 24)
+            {
+                std::vector<uint8_t> pass2Png;
+                if (ImageUtils::PreprocessForOcr(rawBytes, isDib, true, pass2Png))
+                {
+                    auto txt2 = RunSingleOcrPass(engine, pass2Png);
+                    int sc2 = ScoreOcrTextQuality(txt2);
+                    if (sc2 > bestScore)
+                    {
+                        bestText = std::move(txt2);
+                        bestScore = sc2;
+                    }
+                }
+                // Also try raw image as final safety fallback if binarized pass still scored low
+                if (bestScore < 12)
+                {
+                    std::vector<uint8_t> rawPng;
+                    const std::vector<uint8_t>* rawPtr = &rawBytes;
+                    if (isDib)
+                    {
+                        DecodedImageInfo info;
+                        if (ImageUtils::DibToPng(rawBytes.data(), rawBytes.size(), info))
+                        {
+                            rawPng = std::move(info.pngBytes);
+                            rawPtr = &rawPng;
+                        }
+                    }
+                    auto txt3 = RunSingleOcrPass(engine, *rawPtr);
+                    if (ScoreOcrTextQuality(txt3) > bestScore)
+                        bestText = std::move(txt3);
+                }
+            }
+            return bestText;
         }
         catch (...)
         {
             return {};
         }
+    }
+
+    bool OcrAndSyntax::ContainsSensitiveSecret(const std::wstring& text)
+    {
+        if (text.empty()) return false;
+        if (LooksLikeSecretOrOtp(text)) return true;
+
+        // PEM private keys
+        if (text.find(L"-----BEGIN") != std::wstring::npos && text.find(L"PRIVATE KEY-----") != std::wstring::npos)
+            return true;
+
+        // Embedded API keys / JWTs / AWS keys / connection passwords anywhere inside multi-line text
+        try
+        {
+            static const std::wregex kSecretRe(
+                LR"(\b(sk-[A-Za-z0-9_\-]{20,}|gh[po]_[A-Za-z0-9]{28,}|github_pat_[A-Za-z0-9_]{28,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|xox[bp]-[0-9A-Za-z\-]{20,}|eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,})\b)");
+            if (std::regex_search(text, kSecretRe)) return true;
+
+            static const std::wregex kSsnRe(LR"(\b\d{3}-\d{2}-\d{4}\b)");
+            if (std::regex_search(text, kSsnRe)) return true;
+
+            // Check for Luhn-valid credit card numbers (13-19 digits with optional spaces/dashes)
+            static const std::wregex kCardRe(LR"(\b(?:\d[ \-]?){13,19}\b)");
+            for (auto it = std::wsregex_iterator(text.begin(), text.end(), kCardRe); it != std::wsregex_iterator(); ++it)
+            {
+                std::wstring digits;
+                for (wchar_t c : it->str()) if (IsDigit(c)) digits.push_back(c);
+                if (PassesLuhnCheck(digits)) return true;
+            }
+        }
+        catch (...) {}
+        return false;
+    }
+
+    std::wstring OcrAndSyntax::RedactPiiAndSecrets(const std::wstring& text, int* outRedactedCount)
+    {
+        if (outRedactedCount) *outRedactedCount = 0;
+        if (text.empty()) return text;
+
+        std::wstring out = text;
+        int count = 0;
+        auto applyRule = [&](const std::wregex& re, const wchar_t* tag) {
+            std::wstring res;
+            size_t last = 0;
+            for (auto it = std::wsregex_iterator(out.begin(), out.end(), re); it != std::wsregex_iterator(); ++it)
+            {
+                res.append(out, last, static_cast<size_t>(it->position()) - last);
+                res += tag;
+                last = static_cast<size_t>(it->position() + it->length());
+                ++count;
+            }
+            if (last > 0)
+            {
+                res.append(out, last, std::wstring::npos);
+                out = std::move(res);
+            }
+        };
+
+        try
+        {
+            // 1. PEM Private Keys
+            static const std::wregex kPemRe(LR"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----)");
+            applyRule(kPemRe, L"[REDACTED_PRIVATE_KEY]");
+
+            // 2. JWTs
+            static const std::wregex kJwtRe(LR"(\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}\b)");
+            applyRule(kJwtRe, L"[REDACTED_JWT]");
+
+            // 3. API Keys & Bearer Tokens
+            static const std::wregex kApiKeyRe(LR"(\b(sk-[A-Za-z0-9_\-]{20,}|gh[po]_[A-Za-z0-9]{28,}|github_pat_[A-Za-z0-9_]{28,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|xox[bp]-[0-9A-Za-z\-]{20,})\b)");
+            applyRule(kApiKeyRe, L"[REDACTED_API_KEY]");
+
+            static const std::wregex kBearerRe(LR"(\bBearer\s+[A-Za-z0-9_\-\.=]{16,})");
+            applyRule(kBearerRe, L"Bearer [REDACTED_TOKEN]");
+
+            // 4. Connection string / key=value passwords & secrets
+            static const std::wregex kKvSecretRe(LR"(\b(password|passwd|pwd|api_key|apikey|access_token|secret|client_secret)\s*([=:])\s*[^\s&;'",]+)", std::regex_constants::icase);
+            {
+                std::wstring res;
+                size_t last = 0;
+                for (auto it = std::wsregex_iterator(out.begin(), out.end(), kKvSecretRe); it != std::wsregex_iterator(); ++it)
+                {
+                    res.append(out, last, static_cast<size_t>(it->position()) - last);
+                    res += (*it)[1].str() + (*it)[2].str() + L"[REDACTED]";
+                    last = static_cast<size_t>(it->position() + it->length());
+                    ++count;
+                }
+                if (last > 0) { res.append(out, last, std::wstring::npos); out = std::move(res); }
+            }
+
+            // 5. Credit card numbers (Luhn-verified only, avoids false positives on IDs!)
+            static const std::wregex kCardRe(LR"(\b(?:\d[ \-]?){13,19}\b)");
+            {
+                std::wstring res;
+                size_t last = 0;
+                for (auto it = std::wsregex_iterator(out.begin(), out.end(), kCardRe); it != std::wsregex_iterator(); ++it)
+                {
+                    std::wstring digits;
+                    for (wchar_t c : it->str()) if (IsDigit(c)) digits.push_back(c);
+                    if (PassesLuhnCheck(digits))
+                    {
+                        res.append(out, last, static_cast<size_t>(it->position()) - last);
+                        res += L"[REDACTED_CARD]";
+                        last = static_cast<size_t>(it->position() + it->length());
+                        ++count;
+                    }
+                }
+                if (last > 0) { res.append(out, last, std::wstring::npos); out = std::move(res); }
+            }
+
+            // 6. SSNs
+            static const std::wregex kSsnRe(LR"(\b\d{3}-\d{2}-\d{4}\b)");
+            applyRule(kSsnRe, L"[REDACTED_SSN]");
+
+            // 7. Email addresses
+            static const std::wregex kEmailRe(LR"(\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b)");
+            applyRule(kEmailRe, L"[REDACTED_EMAIL]");
+
+            // 8. Phone numbers (US/international formats)
+            static const std::wregex kPhoneRe(LR"((?:\+\d{1,3}[\s\-]?)?(?:\(\d{3}\)|\b\d{3})[\s\-\.]\d{3}[\s\-\.]\d{4}\b)");
+            applyRule(kPhoneRe, L"[REDACTED_PHONE]");
+
+            // 9. IPv4 addresses
+            static const std::wregex kIpRe(LR"(\b(?:(?:25[0-5]|2[0-4]\d|1?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|1?\d\d?)\b)");
+            applyRule(kIpRe, L"[REDACTED_IP]");
+        }
+        catch (...) {}
+
+        if (outRedactedCount) *outRedactedCount = count;
+        return out;
     }
 
     bool OcrAndSyntax::LooksLikeSecretOrOtp(const std::wstring& text)

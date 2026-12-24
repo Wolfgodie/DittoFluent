@@ -1,0 +1,823 @@
+#include "pch.h"
+#include "Core/LocalAiManager.h"
+#include "Core/AiIpcProtocol.h"
+#include "Core/OcrAndSyntax.h"
+#include "Core/StringUtils.h"
+
+#include <shellapi.h>
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+
+namespace DittoFluent::Core
+{
+    using namespace DittoFluent::AiIpc;
+
+    namespace
+    {
+        std::wstring GetExeDir()
+        {
+            wchar_t path[MAX_PATH]{};
+            DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+            if (n == 0 || n >= MAX_PATH) return {};
+            std::wstring s(path, n);
+            auto slash = s.find_last_of(L"\\/");
+            return (slash != std::wstring::npos) ? s.substr(0, slash) : L"";
+        }
+
+        bool FileExists(const std::wstring& path)
+        {
+            DWORD a = GetFileAttributesW(path.c_str());
+            return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+        }
+
+        std::string BuildChatMlPrompt(AiActionKind action, const std::string& inputUtf8)
+        {
+            const char* sys = "You are a concise, accurate offline clipboard assistant. Return ONLY the transformed result without preamble or commentary.";
+            switch (action)
+            {
+            case AiActionKind::FixGrammar:
+                sys = "Fix spelling, grammar, and punctuation while preserving the original meaning and tone. Return ONLY the corrected text.";
+                break;
+            case AiActionKind::MakeConcise:
+                sys = "Rewrite the text to be clear, tight, and concise while preserving all key facts. Return ONLY the concise text.";
+                break;
+            case AiActionKind::RewriteFormal:
+                sys = "Rewrite the text in a polished, professional, formal tone. Return ONLY the rewritten text.";
+                break;
+            case AiActionKind::RewriteCasual:
+                sys = "Rewrite the text in a friendly, natural, casual tone. Return ONLY the rewritten text.";
+                break;
+            case AiActionKind::Summarize:
+                sys = "Provide a brief TL;DR summary with key bullet points. Return ONLY the summary.";
+                break;
+            case AiActionKind::SmartFormat:
+                sys = "Format the following raw content cleanly as structured Markdown (table, clean bullet list, or formatted JSON if data-like). Return ONLY the formatted output.";
+                break;
+            case AiActionKind::ExplainCode:
+                sys = "Briefly explain what this code or error message means, identify the root cause if it is an error, and suggest a concise fix.";
+                break;
+            case AiActionKind::FixOcrTypos:
+                sys = "Repair OCR recognition errors (broken words, l/I/1/0/O confusions, stray line breaks) while faithfully preserving the exact original meaning. Return ONLY the cleaned text.";
+                break;
+            case AiActionKind::SynthesizeMulti:
+                sys = "Synthesize the following clipboard snippets into one clear, cohesive, well-structured summary removing duplication. Return ONLY the synthesized result.";
+                break;
+            default:
+                break;
+            }
+
+            std::string capped = inputUtf8.size() > 6000 ? inputUtf8.substr(0, 6000) : inputUtf8;
+            return std::string("<|im_start|>system\n") + sys +
+                   "<|im_end|>\n<|im_start|>user\n" + capped +
+                   "<|im_end|>\n<|im_start|>assistant\n";
+        }
+    }
+
+    LocalAiManager::LocalAiManager(Database& db, SettingsManager& settings)
+        : m_db(db), m_settings(settings)
+    {
+        CreateDirectoryW(AiRootDir().c_str(), nullptr);
+        CreateDirectoryW(RuntimeDir().c_str(), nullptr);
+        CreateDirectoryW(ModelsDir().c_str(), nullptr);
+
+        // Reuse UpdateManager's battle-tested multi-segment HTTP Range downloader!
+        m_downloader = std::make_unique<UpdateManager>(AiRootDir());
+        m_downloader->onProgressChanged = [this](UpdateProgress prog) {
+            if (prog.state == UpdateDownloadState::ReadyToInstall && !prog.localZipPath.empty())
+            {
+                std::wstring aid;
+                {
+                    std::lock_guard lock(m_dlMutex);
+                    aid = m_activeAssetId;
+                }
+                HandleDownloadCompleted(aid, prog.localZipPath);
+            }
+            if (onDownloadProgress) onDownloadProgress(std::move(prog));
+        };
+    }
+
+    LocalAiManager::~LocalAiManager()
+    {
+        ShutdownWorker();
+        if (m_downloader)
+        {
+            auto st = m_downloader->GetProgress().state;
+            if (st == UpdateDownloadState::Downloading) m_downloader->PauseDownload();
+        }
+    }
+
+    std::wstring LocalAiManager::AiRootDir() const { return m_settings.DataDirectory() + L"\\AI"; }
+    std::wstring LocalAiManager::RuntimeDir() const { return AiRootDir() + L"\\runtime"; }
+    std::wstring LocalAiManager::ModelsDir() const { return AiRootDir() + L"\\models"; }
+
+    std::vector<AiAssetInfo> LocalAiManager::GetCatalog()
+    {
+        return {
+            {
+                L"runtime_llama",
+                L"llama.cpp Runtime (Vulkan GPU + AVX2 CPU)",
+                L"Isolated offline inference engine (~45 MB). Uses Vulkan GPU when available with automatic AVX2 CPU fallback.",
+                L"llama-runtime-win-x64.zip",
+                L"https://github.com/ggml-org/llama.cpp/releases/latest/download/llama-bin-win-vulkan-x64.zip",
+                L"",
+                45LL * 1024 * 1024,
+                true,
+                AiModelTier::Fast
+            },
+            {
+                L"tier_embed",
+                L"Search-Only Tier · Nomic Embed v1.5 (Q4_K_M)",
+                L"Compact local semantic search embeddings model (~84 MB). Ultra-fast clipboard meaning search.",
+                L"nomic-embed-text-v1.5.Q4_K_M.gguf",
+                L"https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf",
+                L"",
+                84LL * 1024 * 1024,
+                false,
+                AiModelTier::SearchOnly
+            },
+            {
+                L"tier_fast",
+                L"Fast / Balanced Tier · Qwen 2.5 1.5B Instruct (Q4_K_M)",
+                L"Recommended everyday model (~1.1 GB). Snappy grammar fixes, rewrites, summaries, OCR cleanup & code explanations.",
+                L"qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                L"https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+                L"",
+                1120LL * 1024 * 1024,
+                false,
+                AiModelTier::Fast
+            },
+            {
+                L"tier_quality",
+                L"Quality Tier · Qwen 2.5 3B Instruct (Q4_K_M)",
+                L"Higher-accuracy model (~2.0 GB). Best for deep code/error explanations, smart formatting & multi-clip synthesis.",
+                L"qwen2.5-3b-instruct-q4_k_m.gguf",
+                L"https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
+                L"",
+                2050LL * 1024 * 1024,
+                false,
+                AiModelTier::Quality
+            },
+            {
+                L"tier_neural_ocr",
+                L"High-Accuracy Neural OCR · PaddleOCR v4 ONNX Pack",
+                L"Optional lightweight ONNX neural OCR (~18 MB) for blurry, skewed, or low-contrast screenshots.",
+                L"paddleocr-v4-mobile-onnx.zip",
+                L"https://github.com/Wolfgodie/DittoFluent/releases/download/ai-assets-v1/paddleocr-v4-mobile-onnx.zip",
+                L"",
+                18LL * 1024 * 1024,
+                true,
+                AiModelTier::NeuralOcr
+            }
+        };
+    }
+
+    bool LocalAiManager::IsAssetInstalled(const std::wstring& assetId) const
+    {
+        if (assetId == L"runtime_llama")
+            return FileExists(RuntimeDir() + L"\\llama.dll");
+        if (assetId == L"tier_neural_ocr")
+            return FileExists(RuntimeDir() + L"\\onnxruntime.dll");
+        for (const auto& a : GetCatalog())
+        {
+            if (a.id == assetId)
+                return FileExists(ModelsDir() + L"\\" + a.fileName);
+        }
+        return false;
+    }
+
+    std::wstring LocalAiManager::ResolveActiveChatModelPath() const
+    {
+        const auto& s = m_settings.Settings();
+        if (s.aiModelTier == AiModelTier::CustomGguf && !s.customGgufPath.empty() && FileExists(s.customGgufPath))
+            return s.customGgufPath;
+
+        if (s.aiModelTier == AiModelTier::Quality)
+        {
+            std::wstring q = ModelsDir() + L"\\qwen2.5-3b-instruct-q4_k_m.gguf";
+            if (FileExists(q)) return q;
+        }
+        std::wstring f = ModelsDir() + L"\\qwen2.5-1.5b-instruct-q4_k_m.gguf";
+        if (FileExists(f)) return f;
+        std::wstring q = ModelsDir() + L"\\qwen2.5-3b-instruct-q4_k_m.gguf";
+        if (FileExists(q)) return q;
+        if (!s.customGgufPath.empty() && FileExists(s.customGgufPath))
+            return s.customGgufPath;
+        return {};
+    }
+
+    std::wstring LocalAiManager::ResolveEmbeddingModelPath() const
+    {
+        std::wstring emb = ModelsDir() + L"\\nomic-embed-text-v1.5.Q4_K_M.gguf";
+        if (FileExists(emb)) return emb;
+        return {};
+    }
+
+    AiStatusSnapshot LocalAiManager::GetStatusSnapshot() const
+    {
+        AiStatusSnapshot st;
+        st.hasLlamaRuntime = IsAssetInstalled(L"runtime_llama");
+        st.hasNeuralOcrRuntime = IsAssetInstalled(L"tier_neural_ocr");
+        auto chatPath = ResolveActiveChatModelPath();
+        st.hasActiveModel = !chatPath.empty();
+        if (st.hasActiveModel)
+        {
+            auto slash = chatPath.find_last_of(L"\\/");
+            st.activeModelName = (slash != std::wstring::npos) ? chatPath.substr(slash + 1) : chatPath;
+        }
+        else if (IsAssetInstalled(L"tier_embed"))
+        {
+            st.activeModelName = L"nomic-embed-text-v1.5 (Search-Only)";
+        }
+        else
+        {
+            st.activeModelName = L"None installed";
+        }
+
+        {
+            std::lock_guard lock(m_ipcMutex);
+            st.workerRunning = (m_hWorkerProcess != nullptr && WaitForSingleObject(m_hWorkerProcess, 0) == WAIT_TIMEOUT);
+            st.backendLabel = st.workerRunning ? m_lastBackendLabel : L"Idle (0 MB AI RAM)";
+        }
+        st.diskUsageMB = ComputeDirectorySizeMB(AiRootDir());
+        return st;
+    }
+
+    bool LocalAiManager::StartAssetDownload(const std::wstring& assetId, int segments)
+    {
+        if (!m_downloader) return false;
+        auto cat = GetCatalog();
+        const AiAssetInfo* target = nullptr;
+        for (const auto& a : cat)
+            if (a.id == assetId) { target = &a; break; }
+        if (!target) return false;
+
+        {
+            std::lock_guard lock(m_dlMutex);
+            m_activeAssetId = assetId;
+        }
+
+        UpdateReleaseInfo info;
+        info.checkSucceeded = true;
+        info.updateAvailable = true;
+        info.assetName = target->fileName;
+        info.assetDownloadUrl = target->downloadUrl;
+        info.assetSizeBytes = target->approxSizeBytes;
+        info.expectedSha256 = target->expectedSha256;
+        return m_downloader->StartDownload(info, std::clamp(segments, 1, 16));
+    }
+
+    void LocalAiManager::PauseAssetDownload() { if (m_downloader) m_downloader->PauseDownload(); }
+    bool LocalAiManager::ResumeAssetDownload() { return m_downloader ? m_downloader->ResumeDownload() : false; }
+    void LocalAiManager::CancelAssetDownload() { if (m_downloader) m_downloader->CancelDownload(); }
+    UpdateProgress LocalAiManager::GetDownloadProgress() const { return m_downloader ? m_downloader->GetProgress() : UpdateProgress{}; }
+    std::wstring LocalAiManager::ActiveDownloadAssetId() const { std::lock_guard lock(m_dlMutex); return m_activeAssetId; }
+
+    void LocalAiManager::HandleDownloadCompleted(const std::wstring& assetId, const std::wstring& localPath)
+    {
+        if (assetId.empty() || !FileExists(localPath)) return;
+        for (const auto& a : GetCatalog())
+        {
+            if (a.id != assetId) continue;
+            if (a.isRuntimeZip)
+            {
+                // Extract runtime zip into RuntimeDir cleanly via PowerShell Expand-Archive (zero extra libs)
+                std::wstring ps = L"-NoProfile -WindowStyle Hidden -Command \"Expand-Archive -LiteralPath '" +
+                    UpdateManager::EscapePowerShellSingleQuoted(localPath) + L"' -DestinationPath '" +
+                    UpdateManager::EscapePowerShellSingleQuoted(RuntimeDir()) + L"' -Force\"";
+                SHELLEXECUTEINFOW sei{};
+                sei.cbSize = sizeof(sei);
+                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                sei.lpFile = L"powershell.exe";
+                sei.lpParameters = ps.c_str();
+                sei.nShow = SW_HIDE;
+                if (ShellExecuteExW(&sei) && sei.hProcess)
+                {
+                    WaitForSingleObject(sei.hProcess, 60000);
+                    CloseHandle(sei.hProcess);
+                }
+                DeleteFileW(localPath.c_str());
+            }
+            else
+            {
+                std::wstring dst = ModelsDir() + L"\\" + a.fileName;
+                MoveFileExW(localPath.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING);
+            }
+            break;
+        }
+    }
+
+    bool LocalAiManager::DeleteRuntimeAndModels(std::wstring& outError)
+    {
+        CancelAssetDownload();
+        ShutdownWorker();
+        m_db.ClearAllEmbeddings();
+        bool ok = DeleteDirectoryRecursive(AiRootDir());
+        CreateDirectoryW(AiRootDir().c_str(), nullptr);
+        CreateDirectoryW(RuntimeDir().c_str(), nullptr);
+        CreateDirectoryW(ModelsDir().c_str(), nullptr);
+        if (!ok) outError = L"Some files were in use; retry in a moment.";
+        return ok;
+    }
+
+    bool LocalAiManager::IsClipAllowedForAutoOcr(const ClipMeta& meta) const
+    {
+        if (meta.isGroup || meta.isLocked || meta.isEphemeral || meta.burnAfterPaste) return false;
+        if (m_settings.IsProcessExcluded(meta.sourceApp)) return false;
+        return true;
+    }
+
+    bool LocalAiManager::IsClipAllowedForAi(
+        const ClipMeta& meta,
+        const std::wstring& plainText,
+        AiActionKind action,
+        std::wstring& outBlockedReason) const
+    {
+        outBlockedReason.clear();
+        if (meta.isGroup)
+        {
+            outBlockedReason = L"AI actions apply to clips, not folders/groups.";
+            return false;
+        }
+        if (m_settings.IsProcessExcluded(meta.sourceApp))
+        {
+            outBlockedReason = L"Blocked by privacy guardrail: clip came from an excluded app (" + meta.sourceApp + L").";
+            return false;
+        }
+        if (meta.isLocked)
+        {
+            outBlockedReason = L"Blocked by privacy guardrail: locked clips are never sent to AI.";
+            return false;
+        }
+        if (meta.isEphemeral)
+        {
+            outBlockedReason = L"Blocked by privacy guardrail: auto-expiring secret/OTP clips are never sent to AI.";
+            return false;
+        }
+        if (meta.burnAfterPaste)
+        {
+            outBlockedReason = L"Blocked by privacy guardrail: burn-after-paste clips are never sent to AI.";
+            return false;
+        }
+
+        // RedactPii runs 100% deterministic local regex/Luhn scrubbing in RAM (never sent to any LLM!)
+        if (action == AiActionKind::RedactPii)
+            return true;
+
+        if (OcrAndSyntax::ContainsSensitiveSecret(plainText))
+        {
+            outBlockedReason = L"Blocked by privacy guardrail: detected OTP, JWT, API key, private key, SSN, or payment card. Use One-Click PII Redaction first.";
+            return false;
+        }
+        return true;
+    }
+
+    std::wstring LocalAiManager::FindWorkerExecutable() const
+    {
+        std::wstring inRuntime = RuntimeDir() + L"\\DittoFluentAI.exe";
+        if (FileExists(inRuntime)) return inRuntime;
+        std::wstring besideExe = GetExeDir() + L"\\DittoFluentAI.exe";
+        if (FileExists(besideExe)) return besideExe;
+        return {};
+    }
+
+    bool LocalAiManager::EnsureWorkerConnected(std::wstring& outError)
+    {
+        std::lock_guard lock(m_ipcMutex);
+        if (m_hPipe != INVALID_HANDLE_VALUE && m_hWorkerProcess != nullptr &&
+            WaitForSingleObject(m_hWorkerProcess, 0) == WAIT_TIMEOUT)
+        {
+            return true;
+        }
+
+        // Clean stale handles
+        if (m_hPipe != INVALID_HANDLE_VALUE) { CloseHandle(m_hPipe); m_hPipe = INVALID_HANDLE_VALUE; }
+        if (m_hWorkerProcess) { CloseHandle(m_hWorkerProcess); m_hWorkerProcess = nullptr; }
+
+        std::wstring workerExe = FindWorkerExecutable();
+        if (workerExe.empty())
+        {
+            outError = L"DittoFluentAI.exe worker not found. Install the AI Runtime in Settings → Offline AI.";
+            return false;
+        }
+
+        // Unique per-session user-SID-restricted pipe name
+        wchar_t pipeBuf[128]{};
+        swprintf_s(pipeBuf, L"\\\\.\\pipe\\DittoFluentAI_%lu_%llx",
+            GetCurrentProcessId(), static_cast<unsigned long long>(GetTickCount64()));
+        m_pipeName = pipeBuf;
+
+        int idleSec = std::clamp(m_settings.Settings().aiIdleUnloadSeconds, 30, 300);
+        std::wstring cmdLine = L"\"" + workerExe + L"\" --pipe \"" + m_pipeName +
+            L"\" --runtime-dir \"" + RuntimeDir() +
+            L"\" --idle-sec " + std::to_wstring(idleSec) +
+            L" --parent-pid " + std::to_wstring(GetCurrentProcessId());
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+
+        std::vector<wchar_t> cmdMutable(cmdLine.begin(), cmdLine.end());
+        cmdMutable.push_back(L'\0');
+
+        if (!CreateProcessW(workerExe.c_str(), cmdMutable.data(), nullptr, nullptr, FALSE,
+            CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi))
+        {
+            outError = L"Failed to launch isolated DittoFluentAI.exe worker process.";
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        m_hWorkerProcess = pi.hProcess;
+
+        // Wait up to 4 seconds for worker pipe to come online
+        for (int attempt = 0; attempt < 80; ++attempt)
+        {
+            if (WaitForSingleObject(m_hWorkerProcess, 0) != WAIT_TIMEOUT)
+            {
+                outError = L"DittoFluentAI.exe worker exited unexpectedly.";
+                CloseHandle(m_hWorkerProcess);
+                m_hWorkerProcess = nullptr;
+                return false;
+            }
+            HANDLE hp = CreateFileW(m_pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (hp != INVALID_HANDLE_VALUE)
+            {
+                m_hPipe = hp;
+                m_lastBackendLabel = L"Connected (Isolated Worker)";
+                return true;
+            }
+            Sleep(50);
+        }
+
+        outError = L"Timed out connecting to isolated DittoFluentAI.exe Named Pipe.";
+        TerminateProcess(m_hWorkerProcess, 1);
+        CloseHandle(m_hWorkerProcess);
+        m_hWorkerProcess = nullptr;
+        return false;
+    }
+
+    void LocalAiManager::ShutdownWorker()
+    {
+        std::lock_guard lock(m_ipcMutex);
+        if (m_hPipe != INVALID_HANDLE_VALUE)
+        {
+            SendFrame(m_hPipe, OpCode::Shutdown, nullptr, 0);
+            CloseHandle(m_hPipe);
+            m_hPipe = INVALID_HANDLE_VALUE;
+        }
+        if (m_hWorkerProcess)
+        {
+            if (WaitForSingleObject(m_hWorkerProcess, 1500) != WAIT_OBJECT_0)
+                TerminateProcess(m_hWorkerProcess, 0);
+            CloseHandle(m_hWorkerProcess);
+            m_hWorkerProcess = nullptr;
+        }
+        m_lastBackendLabel = L"Idle (0 MB AI RAM)";
+    }
+
+    bool LocalAiManager::SendWorkerRequest(
+        uint32_t op,
+        const std::vector<uint8_t>& reqPayload,
+        uint32_t reqFlags,
+        uint32_t& outOp,
+        std::vector<uint8_t>& outPayload,
+        uint32_t* outFlags)
+    {
+        std::wstring err;
+        if (!EnsureWorkerConnected(err)) return false;
+
+        std::lock_guard lock(m_ipcMutex);
+        if (m_hPipe == INVALID_HANDLE_VALUE) return false;
+        if (!SendFrame(m_hPipe, static_cast<OpCode>(op), reqPayload.data(), static_cast<uint32_t>(reqPayload.size()), reqFlags))
+        {
+            CloseHandle(m_hPipe);
+            m_hPipe = INVALID_HANDLE_VALUE;
+            return false;
+        }
+        OpCode respOp{};
+        if (!RecvFrame(m_hPipe, respOp, outPayload, outFlags))
+        {
+            CloseHandle(m_hPipe);
+            m_hPipe = INVALID_HANDLE_VALUE;
+            return false;
+        }
+        outOp = static_cast<uint32_t>(respOp);
+        return true;
+    }
+
+    bool LocalAiManager::PingWorker(std::wstring& outBackend, std::wstring& outLoadedModel)
+    {
+        uint32_t respOp = 0;
+        std::vector<uint8_t> resp;
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::Ping), {}, 0, respOp, resp))
+            return false;
+        if (respOp != static_cast<uint32_t>(OpCode::ResponseOk)) return false;
+        size_t pos = 0;
+        std::string b, m;
+        UnpackString(resp, pos, b);
+        UnpackString(resp, pos, m);
+        outBackend = Utf8ToWide(b);
+        outLoadedModel = Utf8ToWide(m);
+        {
+            std::lock_guard lock(m_ipcMutex);
+            m_lastBackendLabel = outBackend;
+        }
+        return true;
+    }
+
+    AiActionResult LocalAiManager::RunAiAction(
+        AiActionKind action,
+        const ClipMeta& meta,
+        const std::wstring& plainText)
+    {
+        AiActionResult res;
+        if (plainText.empty())
+        {
+            res.errorMessage = L"Selected clip has no text to process.";
+            return res;
+        }
+
+        // Strict privacy guardrail gate
+        std::wstring blockReason;
+        if (!IsClipAllowedForAi(meta, plainText, action, blockReason))
+        {
+            res.blockedByPrivacy = true;
+            res.errorMessage = blockReason;
+            return res;
+        }
+
+        // 1. One-Click PII & Secret Redaction: 100% deterministic local in-RAM scrubber (instant, 0 MB AI RAM!)
+        if (action == AiActionKind::RedactPii)
+        {
+            int count = 0;
+            res.outputText = OcrAndSyntax::RedactPiiAndSecrets(plainText, &count);
+            res.ok = true;
+            res.backendUsed = L"Local Privacy Scrubber (" + std::to_wstring(count) + L" item(s) redacted)";
+            return res;
+        }
+
+        if (!m_settings.Settings().enableOfflineAi)
+        {
+            res.errorMessage = L"Offline AI is disabled. Enable it in Settings → Offline AI.";
+            return res;
+        }
+
+        // 2. Load selected GGUF model in isolated worker (Vulkan GPU with AVX2 CPU fallback)
+        auto modelPath = ResolveActiveChatModelPath();
+        if (modelPath.empty() || !IsAssetInstalled(L"runtime_llama"))
+        {
+            res.errorMessage = L"Offline AI runtime or GGUF model not installed yet. Download a model tier or pick your own .gguf in Settings → Offline AI.";
+            return res;
+        }
+
+        std::vector<uint8_t> loadReq;
+        PackString(loadReq, WideToUtf8(modelPath));
+        PackString(loadReq, WideToUtf8(RuntimeDir()));
+        uint32_t loadFlags = m_settings.Settings().preferGpuAcceleration ? 1u : 0u;
+        uint32_t respOp = 0;
+        std::vector<uint8_t> resp;
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::LoadModel), loadReq, loadFlags, respOp, resp) ||
+            respOp != static_cast<uint32_t>(OpCode::ResponseOk))
+        {
+            size_t pos = 0;
+            std::string errUtf8;
+            UnpackString(resp, pos, errUtf8);
+            res.errorMessage = errUtf8.empty() ? L"Could not load GGUF model in AI worker." : Utf8ToWide(errUtf8);
+            return res;
+        }
+        {
+            size_t pos = 0;
+            std::string bk;
+            if (UnpackString(resp, pos, bk))
+            {
+                res.backendUsed = Utf8ToWide(bk);
+                std::lock_guard lock(m_ipcMutex);
+                m_lastBackendLabel = res.backendUsed;
+            }
+        }
+
+        // 3. Execute prompt strictly in RAM inside isolated worker
+        std::vector<uint8_t> genReq;
+        PackString(genReq, BuildChatMlPrompt(action, WideToUtf8(plainText)));
+        resp.clear();
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::Generate), genReq, 420, respOp, resp) ||
+            respOp != static_cast<uint32_t>(OpCode::ResponseOk))
+        {
+            size_t pos = 0;
+            std::string errUtf8;
+            UnpackString(resp, pos, errUtf8);
+            res.errorMessage = errUtf8.empty() ? L"Local AI generation failed." : Utf8ToWide(errUtf8);
+            return res;
+        }
+
+        size_t pos = 0;
+        std::string outUtf8;
+        UnpackString(resp, pos, outUtf8);
+        res.outputText = Utf8ToWide(outUtf8);
+        res.ok = !res.outputText.empty();
+        if (!res.ok) res.errorMessage = L"Model returned empty output.";
+        return res;
+    }
+
+    AiActionResult LocalAiManager::RunMultiClipSynthesis(
+        const std::vector<ClipMeta>& metas,
+        const std::vector<std::wstring>& texts)
+    {
+        AiActionResult res;
+        if (metas.size() < 2 || metas.size() != texts.size())
+        {
+            res.errorMessage = L"Select at least 2 text clips to synthesize.";
+            return res;
+        }
+
+        std::wstring combined;
+        for (size_t i = 0; i < metas.size(); ++i)
+        {
+            std::wstring reason;
+            if (!IsClipAllowedForAi(metas[i], texts[i], AiActionKind::SynthesizeMulti, reason))
+            {
+                res.blockedByPrivacy = true;
+                res.errorMessage = reason;
+                return res;
+            }
+            combined += L"--- Clip " + std::to_wstring(i + 1) + L" ---\n" + texts[i] + L"\n\n";
+        }
+        ClipMeta synthMeta;
+        synthMeta.sourceApp = L"DittoFluent";
+        return RunAiAction(AiActionKind::SynthesizeMulti, synthMeta, combined);
+    }
+
+    bool LocalAiManager::ComputeEmbeddingForText(const std::wstring& text, std::vector<float>& outVec, std::string& outModelId)
+    {
+        if (text.empty()) return false;
+
+        // If nomic-embed GGUF + llama.dll are installed, load embedding model in isolated worker
+        auto embPath = ResolveEmbeddingModelPath();
+        if (!embPath.empty() && IsAssetInstalled(L"runtime_llama"))
+        {
+            std::vector<uint8_t> loadReq;
+            PackString(loadReq, WideToUtf8(embPath));
+            PackString(loadReq, WideToUtf8(RuntimeDir()));
+            uint32_t loadFlags = (m_settings.Settings().preferGpuAcceleration ? 1u : 0u) | 2u; // bit 2 = embeddings mode
+            uint32_t op = 0;
+            std::vector<uint8_t> resp;
+            SendWorkerRequest(static_cast<uint32_t>(OpCode::LoadModel), loadReq, loadFlags, op, resp);
+        }
+
+        std::vector<uint8_t> req;
+        PackString(req, WideToUtf8(text));
+        uint32_t respOp = 0;
+        uint32_t respFlags = 0;
+        std::vector<uint8_t> resp;
+        if (!SendWorkerRequest(static_cast<uint32_t>(OpCode::Embed), req, 0, respOp, resp, &respFlags) ||
+            respOp != static_cast<uint32_t>(OpCode::ResponseOk) || resp.empty() || (resp.size() % sizeof(float)) != 0)
+        {
+            return false;
+        }
+
+        outVec.resize(resp.size() / sizeof(float));
+        std::memcpy(outVec.data(), resp.data(), resp.size());
+        outModelId = (respFlags & 1u) ? "nomic-embed-v1.5" : "local-semantic-128";
+        return true;
+    }
+
+    void LocalAiManager::IndexClipEmbeddingIfAllowed(const ClipMeta& meta, const std::wstring& plainText)
+    {
+        if (!m_settings.Settings().enableOfflineAi || !m_settings.Settings().enableSemanticSearch) return;
+        std::wstring reason;
+        if (!IsClipAllowedForAi(meta, plainText, AiActionKind::Summarize, reason)) return;
+        std::vector<float> vec;
+        std::string modelId;
+        if (ComputeEmbeddingForText(plainText, vec, modelId))
+            m_db.UpsertClipEmbedding(meta.id, modelId, vec);
+    }
+
+    float LocalAiManager::CosineSimilarity(const std::vector<float>& a, const std::vector<float>& b)
+    {
+        if (a.empty() || a.size() != b.size()) return 0.0f;
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            dot += static_cast<double>(a[i]) * b[i];
+            na += static_cast<double>(a[i]) * a[i];
+            nb += static_cast<double>(b[i]) * b[i];
+        }
+        double denom = std::sqrt(na) * std::sqrt(nb);
+        return (denom > 1e-12) ? static_cast<float>(dot / denom) : 0.0f;
+    }
+
+    std::vector<std::pair<int64_t, float>> LocalAiManager::SearchSemantic(const std::wstring& query, int maxResults)
+    {
+        std::vector<std::pair<int64_t, float>> ranked;
+        if (query.empty()) return ranked;
+
+        std::vector<float> qVec;
+        std::string modelId;
+        if (!ComputeEmbeddingForText(query, qVec, modelId)) return ranked;
+
+        auto stored = m_db.LoadEmbeddingsForModel(modelId);
+        // On-the-fly index recent non-private clips if embedding table is sparse
+        if (stored.size() < 5)
+        {
+            auto allMeta = m_db.LoadAllMetadata();
+            int indexed = 0;
+            for (const auto& m : allMeta)
+            {
+                if (indexed >= 60) break;
+                if (m.isGroup || m.isLocked || m.isEphemeral || m.burnAfterPaste) continue;
+                if (m_settings.IsProcessExcluded(m.sourceApp)) continue;
+                std::wstring body = m.ocrText.empty() ? m.title : (m.title + L" " + m.ocrText);
+                if (body.size() < 4 || OcrAndSyntax::ContainsSensitiveSecret(body)) continue;
+                std::vector<float> cv;
+                std::string cm;
+                if (ComputeEmbeddingForText(body, cv, cm) && cm == modelId)
+                {
+                    m_db.UpsertClipEmbedding(m.id, cm, cv);
+                    stored.emplace_back(m.id, std::move(cv));
+                    ++indexed;
+                }
+            }
+        }
+
+        ranked.reserve(stored.size());
+        for (const auto& [id, vec] : stored)
+        {
+            float sim = CosineSimilarity(qVec, vec);
+            if (sim > 0.12f) ranked.emplace_back(id, sim);
+        }
+        std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        if (static_cast<int>(ranked.size()) > maxResults)
+            ranked.resize(static_cast<size_t>(maxResults));
+        return ranked;
+    }
+
+    std::wstring LocalAiManager::FormatActionName(AiActionKind action)
+    {
+        switch (action)
+        {
+        case AiActionKind::FixGrammar: return L"Fix Grammar";
+        case AiActionKind::MakeConcise: return L"Make Concise";
+        case AiActionKind::RewriteFormal: return L"Formal Rewrite";
+        case AiActionKind::RewriteCasual: return L"Casual Rewrite";
+        case AiActionKind::Summarize: return L"Summarize / TL;DR";
+        case AiActionKind::SmartFormat: return L"Smart Format";
+        case AiActionKind::ExplainCode: return L"Explain Code / Error";
+        case AiActionKind::FixOcrTypos: return L"Fix OCR Typos";
+        case AiActionKind::RedactPii: return L"Redact PII & Secrets";
+        case AiActionKind::SynthesizeMulti: return L"Synthesize Clips";
+        default: return L"Offline AI";
+        }
+    }
+
+    double LocalAiManager::ComputeDirectorySizeMB(const std::wstring& dir)
+    {
+        uint64_t total = 0;
+        std::vector<std::wstring> stack = { dir };
+        while (!stack.empty())
+        {
+            std::wstring cur = std::move(stack.back());
+            stack.pop_back();
+            WIN32_FIND_DATAW fd{};
+            HANDLE h = FindFirstFileW((cur + L"\\*").c_str(), &fd);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            do
+            {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                std::wstring full = cur + L"\\" + fd.cFileName;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) stack.push_back(std::move(full));
+                else total += (static_cast<uint64_t>(fd.nFileSizeHigh) << 32) | fd.nFileSizeLow;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        return static_cast<double>(total) / (1024.0 * 1024.0);
+    }
+
+    bool LocalAiManager::DeleteDirectoryRecursive(const std::wstring& dir)
+    {
+        bool allOk = true;
+        WIN32_FIND_DATAW fd{};
+        HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+                std::wstring full = dir + L"\\" + fd.cFileName;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                {
+                    if (!DeleteDirectoryRecursive(full)) allOk = false;
+                }
+                else
+                {
+                    SetFileAttributesW(full.c_str(), FILE_ATTRIBUTE_NORMAL);
+                    if (!DeleteFileW(full.c_str())) allOk = false;
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        if (!RemoveDirectoryW(dir.c_str())) allOk = false;
+        return allOk;
+    }
+}

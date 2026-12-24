@@ -8,6 +8,7 @@
 #include "Core/TrayAndHotkey.h"
 #include "Core/UpdateManager.h"
 #include "Core/CloudSync.h"
+#include "Core/LocalAiManager.h"
 #include "Core/SmartTools.h"
 
 #include <condition_variable>
@@ -36,6 +37,7 @@ namespace DittoFluent::Core
         ThumbnailCache& Thumbnails() noexcept { return m_thumbnails; }
         TrayAndHotkey& Tray() noexcept { return m_tray; }
         UpdateManager& Updater() noexcept { return *m_updater; }
+        LocalAiManager& Ai() noexcept { return *m_ai; }
 
         // Background scheduled update check (honors user frequency)
         void CheckUpdatesIfDue();
@@ -100,7 +102,9 @@ namespace DittoFluent::Core
         std::vector<CustomTransformRule> GetCustomTransforms() const;
         void SaveCustomTransforms(const std::vector<CustomTransformRule>& rules);
 
-        // Recent Symbols/Emoji history
+        // Enhanced Native OCR (respects language & preprocessing settings, optionally indexes into FTS5)
+        std::wstring ExtractClipOcrText(int64_t clipId);
+        void QueueBackgroundAutoOcrIfEligible(int64_t clipId);
         void RecordRecentSymbol(const std::wstring& symbol);
 
         // Rolling Automatic Backups & Cloud Folder Sync
@@ -151,6 +155,7 @@ namespace DittoFluent::Core
         Database m_db;
         std::unique_ptr<ClipboardMonitor> m_clipboard;
         std::unique_ptr<UpdateManager> m_updater;
+        std::unique_ptr<LocalAiManager> m_ai;
         ThumbnailCache m_thumbnails;
         TrayAndHotkey m_tray;
 
