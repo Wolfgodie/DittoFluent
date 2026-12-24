@@ -44,39 +44,6 @@
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
-                    <!-- Live Pinned Indicator Badge -->
-                    <Border x:Name="PinnedPill"
-                            Visibility="Collapsed"
-                            CornerRadius="10"
-                            Padding="7,1"
-                            Background="{ThemeResource AccentFillColorTertiaryBrush}"
-                            BorderBrush="{ThemeResource AccentFillColorDefaultBrush}"
-                            BorderThickness="1"
-                            VerticalAlignment="Center"
-                            ToolTipService.ToolTip="Pinned Always on Top — click the pin button to unpin.">
-                        <TextBlock Text="Pinned"
-                                   FontFamily="{StaticResource FluentSmallFont}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                    </Border>
-
-                    <!-- Live Paused Badge -->
-                    <Border x:Name="PausedPill"
-                            Visibility="Collapsed"
-                            CornerRadius="10"
-                            Padding="7,1"
-                            Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
-                            BorderBrush="{ThemeResource SystemFillColorCautionBrush}"
-                            BorderThickness="1"
-                            VerticalAlignment="Center"
-                            ToolTipService.ToolTip="Clipboard capture is paused. Click the pause button to resume.">
-                        <TextBlock Text="Paused"
-                                   FontFamily="{StaticResource FluentSmallFont}"
-                                   FontSize="10"
-                                   FontWeight="SemiBold"
-                                   Foreground="{ThemeResource SystemFillColorCautionBrush}" />
-                    </Border>
                 </StackPanel>
             </Grid>
 

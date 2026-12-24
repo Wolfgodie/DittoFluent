@@ -219,7 +219,6 @@ namespace winrt::DittoFluent::implementation
         m_previewOpen = s.showPreviewPane;
         PreviewToggleButton().IsChecked(m_previewOpen);
         PinWindowToggleButton().IsChecked(s.keepOpenPinned);
-        PinnedPill().Visibility(s.keepOpenPinned ? Visibility::Visible : Visibility::Collapsed);
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
 
         int initW = s.windowWidth + (m_previewOpen ? (s.previewPaneWidth + 7) : 0);
@@ -467,11 +466,9 @@ namespace winrt::DittoFluent::implementation
         EnsureNonActivatingTopmost();
 
         PinWindowToggleButton().IsChecked(s.keepOpenPinned);
-        PinnedPill().Visibility(s.keepOpenPinned ? Visibility::Visible : Visibility::Collapsed);
         if (s.keepOpenPinned) RemoveOutsideClickHook();
         else if (IsWindowVisibleNow()) InstallOutsideClickHook();
         PauseCaptureToggleButton().IsChecked(s.capturePaused);
-        PausedPill().Visibility(s.capturePaused ? Visibility::Visible : Visibility::Collapsed);
         PauseCaptureIcon().Glyph(s.capturePaused ? L"\uE768" : L"\uE769");
         UpdateDynamicShortcutToolTips();
 
@@ -1624,7 +1621,6 @@ namespace winrt::DittoFluent::implementation
         bool pinned = PinWindowToggleButton().IsChecked().GetBoolean();
         ctrl.Settings().keepOpenPinned = pinned;
         ctrl.SettingsMgr().Save();
-        PinnedPill().Visibility(pinned ? Visibility::Visible : Visibility::Collapsed);
 
         EnsureNonActivatingTopmost();
         if (pinned)
