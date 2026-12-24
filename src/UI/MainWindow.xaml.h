@@ -198,6 +198,7 @@ namespace winrt::DittoFluent::implementation
         bool m_allowRealClose = false;
         bool m_dialogOpen = false;
         bool m_textInputActive = false;
+        bool m_pendingExitTextInput = false;
         bool m_previewOpen = false;
         bool m_dirtyWhileHidden = false;
         bool m_regexSearch = false;

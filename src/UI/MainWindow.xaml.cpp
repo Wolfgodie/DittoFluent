@@ -146,8 +146,13 @@ namespace winrt::DittoFluent::implementation
             UIElement::PointerPressedEvent(),
             box_value(PointerEventHandler([this](IInspectable const&, PointerRoutedEventArgs const& e) {
                 auto pt = e.GetCurrentPoint(SearchBox()).Position();
-                double rightW = SearchRightControls() ? (SearchRightControls().ActualWidth() + 8.0) : 140.0;
-                if (pt.X <= std::max<double>(40.0, SearchBox().ActualWidth() - rightW))
+                double maxTextX = SearchBox().ActualWidth();
+                if (SearchRightControls())
+                {
+                    auto rcLeft = SearchRightControls().TransformToVisual(SearchBox()).TransformPoint({ 0.0f, 0.0f }).X;
+                    if (rcLeft > 24.0) maxTextX = rcLeft - 2.0;
+                }
+                if (pt.X <= maxTextX)
                     EnterTextInputMode(true);
             })),
             true);
@@ -258,10 +263,15 @@ namespace winrt::DittoFluent::implementation
             double scale = (dpi > 0) ? (static_cast<double>(dpi) / 96.0) : 1.0;
             auto transform = SearchBox().TransformToVisual(RootGrid());
             auto topLeft = transform.TransformPoint({ 0.0f, 0.0f });
-            double rightControlsW = SearchRightControls() ? (SearchRightControls().ActualWidth() + 8.0) : 140.0;
+            double rightEdgeLogical = topLeft.X + SearchBox().ActualWidth();
+            if (SearchRightControls())
+            {
+                auto rcLeft = SearchRightControls().TransformToVisual(RootGrid()).TransformPoint({ 0.0f, 0.0f }).X;
+                if (rcLeft > topLeft.X + 24.0) rightEdgeLogical = rcLeft - 2.0;
+            }
             double x0 = topLeft.X * scale;
             double y0 = topLeft.Y * scale;
-            double x1 = (topLeft.X + std::max<double>(40.0, SearchBox().ActualWidth() - rightControlsW)) * scale;
+            double x1 = rightEdgeLogical * scale;
             double y1 = (topLeft.Y + SearchBox().ActualHeight()) * scale;
             if (clientPt.x >= x0 && clientPt.x <= x1 && clientPt.y >= y0 && clientPt.y <= y1)
                 return true;
@@ -282,6 +292,7 @@ namespace winrt::DittoFluent::implementation
             SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, (ex & ~WS_EX_NOACTIVATE) | WS_EX_TOPMOST);
         }
         m_textInputActive = true;
+        m_pendingExitTextInput = false;
 
         if (activateWindow && GetForegroundWindow() != m_hwnd)
         {
@@ -300,6 +311,7 @@ namespace winrt::DittoFluent::implementation
         if (!m_hwnd) return;
         bool wasActive = m_textInputActive;
         m_textInputActive = false;
+        m_pendingExitTextInput = false;
         EnsureNonActivatingTopmost();
 
         if (restoreExternalFocus && wasActive && !m_dialogOpen && GetForegroundWindow() == m_hwnd)
@@ -342,6 +354,25 @@ namespace winrt::DittoFluent::implementation
                     self->SearchBox().Focus(FocusState::Programmatic);
             }
             return 0;
+        }
+        if ((msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP) && self && self->m_pendingExitTextInput)
+        {
+            LRESULT res = DefSubclassProc(hwnd, msg, wParam, lParam);
+            auto weak = self->get_weak();
+            self->DispatcherQueue().TryEnqueue([weak]() {
+                if (auto s = weak.get())
+                {
+                    if (s->m_pendingExitTextInput && !s->m_dialogOpen)
+                    {
+                        auto xr = s->RootGrid().XamlRoot();
+                        if (!xr || FocusManager::GetFocusedElement(xr) != s->SearchBox())
+                            s->ExitTextInputMode(true);
+                        else
+                            s->m_pendingExitTextInput = false;
+                    }
+                }
+            });
+            return res;
         }
         if (msg == WM_EXITSIZEMOVE && self && hwnd == self->m_hwnd)
         {
@@ -1455,18 +1486,29 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::SearchBox_LostFocus(IInspectable const&, RoutedEventArgs const&)
     {
         if (!m_initialized || m_dialogOpen || !m_textInputActive) return;
-        // Keep search focus active if clicking one of the inline search-bar filter buttons;
-        // otherwise immediately restore strict WS_EX_NOACTIVATE and return keyboard focus to the user's app!
-        if (auto xr = RootGrid().XamlRoot())
+
+        // NEVER deactivate the window synchronously during mouse-down — that aborts button Click events!
+        // Wait for mouse-up to finish dispatching the clicked button/card before restoring WS_EX_NOACTIVATE.
+        if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 ||
+            (GetAsyncKeyState(VK_MBUTTON) & 0x8000) != 0)
         {
-            auto focused = FocusManager::GetFocusedElement(xr);
-            if (focused == DateFilterButton() || focused == RegexSearchToggleButton() || focused == SemanticSearchToggleButton())
-            {
-                SearchBox().Focus(FocusState::Programmatic);
-                return;
-            }
+            m_pendingExitTextInput = true;
+            return;
         }
-        ExitTextInputMode(true);
+
+        auto weak = get_weak();
+        DispatcherQueue().TryEnqueue([weak]() {
+            if (auto self = weak.get())
+            {
+                if (!self->m_dialogOpen && self->m_textInputActive)
+                {
+                    auto xr = self->RootGrid().XamlRoot();
+                    if (!xr || FocusManager::GetFocusedElement(xr) != self->SearchBox())
+                        self->ExitTextInputMode(true);
+                }
+            }
+        });
     }
 
     void MainWindow::SearchBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
