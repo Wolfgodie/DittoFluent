@@ -159,6 +159,7 @@
     </ClInclude>
     <ClInclude Include="src\Models\ClipModels.h" />
     <ClInclude Include="src\Models\ClipItemViewModel.h" />
+    <ClInclude Include="src\Core\StringUtils.h" />
     <ClInclude Include="src\Core\SettingsManager.h" />
     <ClInclude Include="src\Core\ImageUtils.h" />
     <ClInclude Include="src\Core\OcrAndSyntax.h" />
@@ -280,7 +281,7 @@
       <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.png" />
       <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\*.winmd" />
       <_MsixPayload Include="$(IntermediateOutputPath)MsixContent\**\workloads*.json" />
-      <_AppAssets Include="$(ProjectDir)Assets\**\*.*" />
+      <_AppAssets Include="$(ProjectDir)Assets\app.ico" />
     </ItemGroup>
     <Copy SourceFiles="@(_XbfFiles)" DestinationFiles="@(_XbfFiles->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_MsixPayload)" DestinationFiles="@(_MsixPayload->'$(OutDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />

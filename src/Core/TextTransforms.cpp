@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Core/TextTransforms.h"
+#include "Core/StringUtils.h"
 
 #include <wincodec.h>
 #include <shellapi.h>
@@ -23,26 +24,6 @@ namespace DittoFluent::Core
 {
     namespace
     {
-        std::string WideToUtf8(const std::wstring& w)
-        {
-            if (w.empty()) return {};
-            int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-            if (len <= 0) return {};
-            std::string out(len, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
-            return out;
-        }
-
-        std::wstring Utf8ToWide(const std::string& s)
-        {
-            if (s.empty()) return {};
-            int len = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-            if (len <= 0) return {};
-            std::wstring out(len, L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), len);
-            return out;
-        }
-
         std::wstring ToLowerW(std::wstring s)
         {
             for (auto& c : s) c = static_cast<wchar_t>(std::towlower(c));

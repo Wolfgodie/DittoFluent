@@ -107,7 +107,12 @@ namespace winrt::DittoFluent::implementation
                 });
             };
 
-        Closed([](auto&&, auto&&) {
+        Closed([this](auto&&, auto&&) {
+            if (m_textSaveTimer && m_textSaveTimer.IsRunning())
+            {
+                m_textSaveTimer.Stop();
+                SaveFromControls();
+            }
             ::DittoFluent::Core::AppController::Instance().Updater().onProgressChanged = nullptr;
         });
 
@@ -138,6 +143,10 @@ namespace winrt::DittoFluent::implementation
         if (s.themeMode == ::DittoFluent::Core::AppThemeMode::Light) theme = ElementTheme::Light;
         else if (s.themeMode == ::DittoFluent::Core::AppThemeMode::Dark) theme = ElementTheme::Dark;
         SettingsRootGrid().RequestedTheme(theme);
+
+        int desiredBackdrop = static_cast<int>(s.backdropMode);
+        if (desiredBackdrop == m_appliedBackdropMode) return;
+        m_appliedBackdropMode = desiredBackdrop;
 
         switch (s.backdropMode)
         {
@@ -944,7 +953,23 @@ namespace winrt::DittoFluent::implementation
     }
     void SettingsWindow::SliderSetting_Changed(IInspectable const&, Primitives::RangeBaseValueChangedEventArgs const&) { SaveFromControls(); }
     void SettingsWindow::NumberSetting_Changed(NumberBox const&, NumberBoxValueChangedEventArgs const&) { SaveFromControls(); }
-    void SettingsWindow::ExcludedAppsBox_TextChanged(IInspectable const&, TextChangedEventArgs const&) { SaveFromControls(); }
+    void SettingsWindow::ExcludedAppsBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
+    {
+        if (m_loading) return;
+        if (!m_textSaveTimer)
+        {
+            m_textSaveTimer = DispatcherQueue().CreateTimer();
+            m_textSaveTimer.Interval(std::chrono::milliseconds(250));
+            m_textSaveTimer.IsRepeating(false);
+            auto weak = get_weak();
+            m_textSaveTimer.Tick([weak](auto&&, auto&&) {
+                if (auto self = weak.get())
+                    self->SaveFromControls();
+            });
+        }
+        m_textSaveTimer.Stop();
+        m_textSaveTimer.Start();
+    }
 
     void SettingsWindow::RefreshStatsButton_Click(IInspectable const&, RoutedEventArgs const&) { RefreshMetrics(); }
 

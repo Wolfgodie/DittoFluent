@@ -162,6 +162,8 @@ namespace winrt::DittoFluent::implementation
         HWND m_hwnd = nullptr;
         HHOOK m_outsideClickHook = nullptr;
         int m_appliedBackdropMode = -1;
+        uint64_t m_visualListSignature = 0;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_searchDebounceTimer{ nullptr };
         int64_t m_middlePressedClipId = -1;
         int64_t m_leftPressedClipId = -1;
         int64_t m_lastClickedClipId = -1;

@@ -60,6 +60,8 @@ namespace winrt::DittoFluent::implementation
 
         HWND m_hwnd = nullptr;
         bool m_loading = true;
+        int m_appliedBackdropMode = -1;
+        Microsoft::UI::Dispatching::DispatcherQueueTimer m_textSaveTimer{ nullptr };
         std::wstring m_recordingTarget;
         std::wstring m_installDir;
     };

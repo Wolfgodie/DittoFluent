@@ -2,6 +2,16 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.3.2] — 2026-12-24
+
+### Performance, Packaging & Code Cleanliness
+- **Trimmed ~1.8 MB of Build-Time Installer Artwork from Runtime Output:** Updated `DittoFluent.vcxproj` and `DittoFluent.iss` so installer-only wizard banners/icons are no longer copied into `%LOCALAPPDATA%\Programs\DittoFluent\Assets\` or bundled into `resources.pri`, keeping the installed app and `.exe` installer leaner.
+- **Debounced Live Search (`55ms`):** Added a lightweight `DispatcherQueueTimer` debounce to `MainWindow::SearchBox_TextChanged` (instant on clear, `55ms` while typing) so fast queries no longer hammer SQLite FTS5 or rebuild the list on every intermediate keystroke.
+- **Zero-Flicker Settings & Visual Diffing:**
+  - Cached the visual card signature in `MainWindow::ApplyAppearanceAndSettings()` so changing non-visual settings (hotkeys, paste delay, app rules, update frequency) never clears or rebuilds the clip list.
+  - Cached `m_appliedBackdropMode` in `SettingsWindow::ApplyAppearance()` (avoiding backdrop recreation on every setting toggle) and debounced rule text boxes (`250ms`) so typing rules doesn't rewrite `settings.ini` per character.
+- **Deduplicated UTF-8 Helpers:** Consolidated 4 copy-pasted `WideToUtf8` / `Utf8ToWide` implementations across `Database.cpp`, `SettingsManager.cpp`, `TextTransforms.cpp`, and `UpdateManager.cpp` into one shared `src/Core/StringUtils.h`.
+
 ## [1.3.1] — 2026-12-24
 
 ### Stability, Memory & Code-Quality Hardening

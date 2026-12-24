@@ -474,8 +474,19 @@ namespace winrt::DittoFluent::implementation
         PauseCaptureIcon().Glyph(s.capturePaused ? L"\uE768" : L"\uE769");
         UpdateDynamicShortcutToolTips();
 
-        if (IsWindowVisibleNow()) PopulateList();
-        else m_dirtyWhileHidden = true;
+        // Only rebuild ClipListView if card visual properties actually changed (avoids pointless rebuilds on non-visual setting edits!)
+        uint64_t visSig =
+            (static_cast<uint64_t>(s.cardDensity) & 0xFu) |
+            ((static_cast<uint64_t>(s.fontSize) & 0xFFu) << 4) |
+            ((static_cast<uint64_t>(s.previewMaxLines) & 0xFu) << 12) |
+            ((s.showThumbnails ? 1ull : 0ull) << 16) |
+            ((s.showQuickNumbers ? 1ull : 0ull) << 17);
+        if (visSig != m_visualListSignature)
+        {
+            m_visualListSignature = visSig;
+            if (IsWindowVisibleNow()) PopulateList();
+            else m_dirtyWhileHidden = true;
+        }
     }
 
     void MainWindow::PositionPopupWindow()
@@ -1160,7 +1171,25 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::SearchBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
     {
         if (!m_initialized) return;
-        PopulateList();
+        if (SearchBox().Text().empty())
+        {
+            if (m_searchDebounceTimer) m_searchDebounceTimer.Stop();
+            PopulateList();
+            return;
+        }
+        if (!m_searchDebounceTimer)
+        {
+            m_searchDebounceTimer = DispatcherQueue().CreateTimer();
+            m_searchDebounceTimer.Interval(std::chrono::milliseconds(55));
+            m_searchDebounceTimer.IsRepeating(false);
+            auto weak = get_weak();
+            m_searchDebounceTimer.Tick([weak](auto&&, auto&&) {
+                if (auto self = weak.get())
+                    self->PopulateList();
+            });
+        }
+        m_searchDebounceTimer.Stop();
+        m_searchDebounceTimer.Start();
     }
 
     void MainWindow::SearchBox_KeyDown(IInspectable const&, KeyRoutedEventArgs const& e)

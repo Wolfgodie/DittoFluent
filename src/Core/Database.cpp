@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Core/Database.h"
 #include "Core/ImageUtils.h"
+#include "Core/StringUtils.h"
 #include "Core/TextTransforms.h"
 
 #include <wincrypt.h>
@@ -17,26 +18,6 @@ namespace DittoFluent::Core
 {
     namespace
     {
-        std::string WideToUtf8(const std::wstring& w)
-        {
-            if (w.empty()) return {};
-            int len = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-            std::string out(len, '\0');
-            WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), len, nullptr, nullptr);
-            return out;
-        }
-
-        std::wstring Utf8ToWide(const char* s, int bytes = -1)
-        {
-            if (!s) return {};
-            int len = MultiByteToWideChar(CP_UTF8, 0, s, bytes, nullptr, 0);
-            if (len <= 0) return {};
-            // If bytes == -1, len includes null terminator
-            std::wstring out(bytes == -1 ? len - 1 : len, L'\0');
-            MultiByteToWideChar(CP_UTF8, 0, s, bytes, out.data(), len);
-            return out;
-        }
-
         int64_t NowEpoch()
         {
             using namespace std::chrono;
