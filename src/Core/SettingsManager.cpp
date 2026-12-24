@@ -172,7 +172,6 @@ namespace DittoFluent::Core
             else if (key == "autoDownloadUpdates") m_settings.autoDownloadUpdates = asBool();
             else if (key == "themeMode") m_settings.themeMode = static_cast<AppThemeMode>(std::clamp(asInt(0), 0, 2));
             else if (key == "backdropMode") m_settings.backdropMode = static_cast<BackdropMode>(std::clamp(asInt(0), 0, 3));
-            else if (key == "compactDensity") m_settings.compactDensity = asBool();
             else if (key == "cardDensity") m_settings.cardDensity = static_cast<CardDensity>(std::clamp(asInt(1), 0, 2));
             else if (key == "showThumbnails") m_settings.showThumbnails = asBool();
             else if (key == "showQuickNumbers") m_settings.showQuickNumbers = asBool();
@@ -252,7 +251,6 @@ namespace DittoFluent::Core
         writeKV("autoDownloadUpdates", b(m_settings.autoDownloadUpdates));
         writeKV("themeMode", std::to_string(static_cast<int>(m_settings.themeMode)));
         writeKV("backdropMode", std::to_string(static_cast<int>(m_settings.backdropMode)));
-        writeKV("compactDensity", b(m_settings.compactDensity));
         writeKV("cardDensity", std::to_string(static_cast<int>(m_settings.cardDensity)));
         writeKV("showThumbnails", b(m_settings.showThumbnails));
         writeKV("showQuickNumbers", b(m_settings.showQuickNumbers));
@@ -523,49 +521,37 @@ namespace DittoFluent::Core
         return ok;
     }
 
+    namespace
+    {
+        bool MatchesExeInList(const std::wstring& exeName, const std::wstring& semicolonList)
+        {
+            if (exeName.empty() || semicolonList.empty()) return false;
+            auto target = ToLower(exeName);
+            std::wstringstream ss(semicolonList);
+            std::wstring token;
+            while (std::getline(ss, token, L';'))
+            {
+                auto trimmed = ToLower(Trim(token));
+                if (!trimmed.empty() && trimmed == target)
+                    return true;
+            }
+            return false;
+        }
+    }
+
     bool SettingsManager::IsProcessExcluded(const std::wstring& exeName) const
     {
-        if (exeName.empty() || m_settings.excludedApps.empty()) return false;
-        auto target = ToLower(exeName);
-        std::wstringstream ss(m_settings.excludedApps);
-        std::wstring token;
-        while (std::getline(ss, token, L';'))
-        {
-            auto trimmed = ToLower(Trim(token));
-            if (!trimmed.empty() && trimmed == target)
-                return true;
-        }
-        return false;
+        return MatchesExeInList(exeName, m_settings.excludedApps);
     }
 
     bool SettingsManager::ShouldUseShiftInsert(const std::wstring& exeName) const
     {
-        if (exeName.empty() || m_settings.shiftInsertApps.empty()) return false;
-        auto target = ToLower(exeName);
-        std::wstringstream ss(m_settings.shiftInsertApps);
-        std::wstring token;
-        while (std::getline(ss, token, L';'))
-        {
-            auto trimmed = ToLower(Trim(token));
-            if (!trimmed.empty() && trimmed == target)
-                return true;
-        }
-        return false;
+        return MatchesExeInList(exeName, m_settings.shiftInsertApps);
     }
 
     bool SettingsManager::ShouldForcePlainText(const std::wstring& exeName) const
     {
-        if (exeName.empty() || m_settings.plainTextApps.empty()) return false;
-        auto target = ToLower(exeName);
-        std::wstringstream ss(m_settings.plainTextApps);
-        std::wstring token;
-        while (std::getline(ss, token, L';'))
-        {
-            auto trimmed = ToLower(Trim(token));
-            if (!trimmed.empty() && trimmed == target)
-                return true;
-        }
-        return false;
+        return MatchesExeInList(exeName, m_settings.plainTextApps);
     }
 
     std::wstring SettingsManager::MatchAutoGroupRule(const std::wstring& exeName) const

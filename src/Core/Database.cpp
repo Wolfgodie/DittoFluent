@@ -668,6 +668,23 @@ namespace DittoFluent::Core
         return found;
     }
 
+    bool Database::GetClipPrimaryImagePng(int64_t clipId, std::vector<uint8_t>& outPng)
+    {
+        outPng.clear();
+        std::vector<uint8_t> raw;
+        bool isDib = false;
+        if (!GetClipPrimaryImage(clipId, raw, isDib)) return false;
+        if (isDib)
+        {
+            DecodedImageInfo info;
+            if (!ImageUtils::DibToPng(raw.data(), raw.size(), info)) return false;
+            outPng = std::move(info.pngBytes);
+            return !outPng.empty();
+        }
+        outPng = std::move(raw);
+        return !outPng.empty();
+    }
+
     std::wstring Database::GetClipPlainText(int64_t clipId)
     {
         std::lock_guard lock(m_mutex);

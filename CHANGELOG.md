@@ -2,6 +2,21 @@
 
 All notable changes to **DittoFluent** are documented in this file.
 
+## [1.3.1] — 2026-12-24
+
+### Stability, Memory & Code-Quality Hardening
+- **Eliminated Window-Close & Update-Check Lifetime Races (Use-After-Free Prevention):**
+  - Added `MainWindow::RemoveNoActivateHooks()` + `WM_NCDESTROY` auto-unsubclassing across `m_hwnd` and all WinUI bridge child windows so window teardown can never invoke a stale subclass callback.
+  - Replaced `UpdateManager::CheckForUpdatesAsync()`'s detached thread with a tracked `m_checkThread` + `m_shuttingDown` flag joined cleanly in `~UpdateManager()`.
+- **Eliminated UI-Thread Blocking on Image Drag:** Replaced synchronous `.get()` inside `ClipListView_DragItemsStarting` with an async deferred `DataPackage::SetDataProvider` (zero STA deadlock risk and zero wasted RAM if drag is cancelled).
+- **Tighter RAM Footprint & Automatic Cleanup:**
+  - Bounded `m_undoStack` to at most 5 clips / 8 MB (skipping >4 MB image BLOBs and clearing expired undo buffers after 5 minutes idle), preventing up to 180 MB of deleted-image BLOB retention.
+  - Added `TextTransforms::ClearAppIconCache()` and `TextTransforms::CleanupTempImageFiles()` into idle/periodic optimization, and cleared preview `TextBlock` / `RichTextBlock` runs on hide.
+- **Deduplicated & Cleaned Codebase:**
+  - Unified 3 duplicated paste focus-restore / delayed-send code paths into `ClipboardMonitor::ScheduleDelayedPaste()` (also hardening global `Ctrl+Shift+V` plain-text paste with self-paste & elevation guards).
+  - Unified 5 duplicated `GetClipPrimaryImage + DibToPng` blocks into `Database::GetClipPrimaryImagePng()`.
+  - Unified 3 duplicated app-list matchers in `SettingsManager`, wired per-clip global hotkeys to `ResolvePasteTargetWindow()`, and removed dead legacy symbols (`compactDensity`, `m_bridgeHwnd`, empty click/double-tap stubs).
+
 ## [1.3.0] — 2026-12-23
 
 ### Added

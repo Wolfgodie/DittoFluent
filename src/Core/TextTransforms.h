@@ -30,9 +30,11 @@ namespace DittoFluent::Core
 
         // Cached 16x16 app icon PNG bytes for UI display (safe on COM-initialized worker threads)
         static bool GetAppIconPng(const std::wstring& exeName, std::vector<uint8_t>& outPng);
+        static void ClearAppIconCache();
 
         // Writes PNG bytes to a temporary file suitable for CF_HDROP ("Copy Image as File")
         static std::wstring WriteTempImageFile(const std::vector<uint8_t>& pngBytes, int64_t clipId);
+        static void CleanupTempImageFiles();
 
         // Base64 helpers (also used for portable JSON bundle export/import)
         static std::string Base64EncodeBytes(const uint8_t* data, size_t len);

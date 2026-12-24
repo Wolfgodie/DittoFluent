@@ -149,7 +149,10 @@ namespace DittoFluent::Core
 
     UpdateManager::~UpdateManager()
     {
+        m_shuttingDown.store(true);
         StopWorkers(false);
+        std::lock_guard lock(m_checkThreadMutex);
+        if (m_checkThread.joinable()) m_checkThread.join();
     }
 
     std::wstring UpdateManager::EscapePowerShellSingleQuoted(const std::wstring& s)
@@ -554,10 +557,14 @@ namespace DittoFluent::Core
 
     void UpdateManager::CheckForUpdatesAsync(std::function<void(UpdateReleaseInfo)> onComplete)
     {
-        std::thread([this, cb = std::move(onComplete)]() {
+        if (m_shuttingDown.load()) return;
+        std::lock_guard lock(m_checkThreadMutex);
+        if (m_checkThread.joinable()) m_checkThread.join();
+        m_checkThread = std::thread([this, cb = std::move(onComplete)]() {
+            if (m_shuttingDown.load()) return;
             auto info = CheckForUpdatesSync();
-            if (cb) cb(info);
-        }).detach();
+            if (!m_shuttingDown.load() && cb) cb(info);
+        });
     }
 
     bool UpdateManager::ProbeDownloadUrl(const std::wstring& url, int64_t& outTotalBytes, bool& outSupportsRange, std::wstring& outFinalUrl)

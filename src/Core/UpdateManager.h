@@ -123,6 +123,9 @@ namespace DittoFluent::Core
         std::mutex m_handlesMutex;
         std::vector<void*> m_activeHandles; // HINTERNET handles closed immediately on Pause/Cancel
 
+        std::atomic<bool> m_shuttingDown{ false };
+        std::mutex m_checkThreadMutex;
+        std::thread m_checkThread;
         std::thread m_coordinatorThread;
     };
 }

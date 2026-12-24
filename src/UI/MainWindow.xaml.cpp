@@ -151,6 +151,7 @@ namespace winrt::DittoFluent::implementation
             else
             {
                 RemoveOutsideClickHook();
+                RemoveNoActivateHooks();
                 if (g_activeMainWindow == this) g_activeMainWindow = nullptr;
             }
         });
@@ -249,8 +250,16 @@ namespace winrt::DittoFluent::implementation
         return false;
     }
 
-    LRESULT CALLBACK MainWindow::NoActivateSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR dwRefData)
+    LRESULT CALLBACK MainWindow::NoActivateSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
     {
+        if (msg == WM_NCDESTROY)
+        {
+            RemoveWindowSubclass(hwnd, &MainWindow::NoActivateSubclassProc, uIdSubclass);
+            auto* self = reinterpret_cast<MainWindow*>(dwRefData);
+            if (self && hwnd == self->m_hwnd && g_activeMainWindow == self)
+                g_activeMainWindow = nullptr;
+            return DefSubclassProc(hwnd, msg, wParam, lParam);
+        }
         auto* self = reinterpret_cast<MainWindow*>(dwRefData);
         if (msg == WM_MOUSEACTIVATE && self)
         {
@@ -345,6 +354,16 @@ namespace winrt::DittoFluent::implementation
                 SetWindowSubclass(child, &MainWindow::NoActivateSubclassProc, 2, reinterpret_cast<DWORD_PTR>(self));
             return TRUE;
         }, reinterpret_cast<LPARAM>(this));
+    }
+
+    void MainWindow::RemoveNoActivateHooks()
+    {
+        if (!m_hwnd) return;
+        EnumChildWindows(m_hwnd, [](HWND child, LPARAM) -> BOOL {
+            if (child) RemoveWindowSubclass(child, &MainWindow::NoActivateSubclassProc, 2);
+            return TRUE;
+        }, 0);
+        RemoveWindowSubclass(m_hwnd, &MainWindow::NoActivateSubclassProc, 1);
     }
 
     void MainWindow::InstallOutsideClickHook()
@@ -629,6 +648,9 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::ClearPreviewSurfaces()
     {
         PreviewImageControl().Source(nullptr);
+        PreviewSourceAppIcon().Source(nullptr);
+        PreviewBodyText().Text(L"");
+        PreviewCodeBlock().Blocks().Clear();
     }
 
     bool MainWindow::TryIncrementalListRefresh()
@@ -1446,16 +1468,6 @@ namespace winrt::DittoFluent::implementation
         }
     }
 
-    void MainWindow::ClipListView_ItemClick(IInspectable const&, ItemClickEventArgs const&)
-    {
-        // Handled cleanly via handledEventsToo PointerPressed/PointerReleased below
-    }
-
-    void MainWindow::ClipCard_DoubleTapped(IInspectable const&, DoubleTappedRoutedEventArgs const&)
-    {
-        // Handled deterministically in ClipCard_PointerReleased
-    }
-
     void MainWindow::ClipCard_PointerPressed(IInspectable const&, PointerRoutedEventArgs const& e)
     {
         auto orig = e.OriginalSource().try_as<DependencyObject>();
@@ -1631,30 +1643,26 @@ namespace winrt::DittoFluent::implementation
 
         if (vm.IsImage())
         {
-            std::vector<uint8_t> raw;
-            bool isDib = false;
-            if (::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImage(clipId, raw, isDib))
-            {
-                std::vector<uint8_t> png;
-                if (isDib)
+            // Deferred async bitmap provider: zero UI-thread blocking (.get() avoided!) and zero wasted RAM if drag is cancelled
+            e.Data().SetDataProvider(StandardDataFormats::Bitmap(), [clipId](DataProviderRequest request) -> winrt::fire_and_forget {
+                auto deferral = request.GetDeferral();
+                try
                 {
-                    ::DittoFluent::Core::DecodedImageInfo info;
-                    if (::DittoFluent::Core::ImageUtils::DibToPng(raw.data(), raw.size(), info))
-                        png = std::move(info.pngBytes);
+                    std::vector<uint8_t> png;
+                    if (::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImagePng(clipId, png))
+                    {
+                        InMemoryRandomAccessStream stream;
+                        DataWriter w(stream);
+                        w.WriteBytes(array_view<uint8_t const>(png.data(), png.data() + png.size()));
+                        co_await w.StoreAsync();
+                        w.DetachStream();
+                        stream.Seek(0);
+                        request.SetData(RandomAccessStreamReference::CreateFromStream(stream));
+                    }
                 }
-                else png = std::move(raw);
-
-                if (!png.empty())
-                {
-                    InMemoryRandomAccessStream stream;
-                    DataWriter w(stream);
-                    w.WriteBytes(array_view<uint8_t const>(png.data(), png.data() + png.size()));
-                    w.StoreAsync().get();
-                    w.DetachStream();
-                    stream.Seek(0);
-                    e.Data().SetBitmap(RandomAccessStreamReference::CreateFromStream(stream));
-                }
-            }
+                catch (...) {}
+                deferral.Complete();
+            });
         }
         else
         {
@@ -2391,19 +2399,9 @@ namespace winrt::DittoFluent::implementation
 
     void MainWindow::SaveImageClipAsPng(int64_t clipId)
     {
-        std::vector<uint8_t> raw;
-        bool isDib = false;
-        if (!::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImage(clipId, raw, isDib))
-            return;
-
         std::vector<uint8_t> png;
-        if (isDib)
-        {
-            ::DittoFluent::Core::DecodedImageInfo info;
-            if (!::DittoFluent::Core::ImageUtils::DibToPng(raw.data(), raw.size(), info)) return;
-            png = std::move(info.pngBytes);
-        }
-        else png = std::move(raw);
+        if (!::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImagePng(clipId, png))
+            return;
 
         wchar_t fileBuf[MAX_PATH] = L"clip_image.png";
         OPENFILENAMEW ofn{};
@@ -3259,18 +3257,8 @@ namespace winrt::DittoFluent::implementation
         if (!xamlRoot) co_return;
 
         auto strong = get_strong();
-        std::vector<uint8_t> raw;
-        bool isDib = false;
-        if (!::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImage(clipId, raw, isDib)) co_return;
-
         std::vector<uint8_t> png;
-        if (isDib)
-        {
-            ::DittoFluent::Core::DecodedImageInfo info;
-            if (!::DittoFluent::Core::ImageUtils::DibToPng(raw.data(), raw.size(), info)) co_return;
-            png = std::move(info.pngBytes);
-        }
-        else png = std::move(raw);
+        if (!::DittoFluent::Core::AppController::Instance().Db().GetClipPrimaryImagePng(clipId, png)) co_return;
 
         BitmapImage bmp{ nullptr };
         try { bmp = co_await CreateBitmapFromPngBytesAsync(std::move(png), 1200); } catch (...) { co_return; }

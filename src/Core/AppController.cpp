@@ -85,7 +85,7 @@ namespace DittoFluent::Core
             else if (m_clipboard)
             {
                 bool elevated = false;
-                m_clipboard->PasteClip(clipId, PasteTransform::Default, GetForegroundWindow(), true, &elevated);
+                m_clipboard->PasteClip(clipId, PasteTransform::Default, ResolvePasteTargetWindow(), true, &elevated);
                 if (elevated && onPasteElevatedHint) onPasteElevatedHint();
             }
         };
@@ -643,13 +643,24 @@ namespace DittoFluent::Core
         if (metaOpt)
         {
             deletedTitle = metaOpt->title;
-            DeletedClipBackup bak;
-            bak.meta = *metaOpt;
-            if (!bak.meta.isGroup)
-                bak.formats = m_db.GetClipFormats(clipId);
-            std::lock_guard lock(m_undoMutex);
-            m_undoStack.push_back(std::move(bak));
-            if (m_undoStack.size() > 15) m_undoStack.pop_front();
+            // Cap undo RAM footprint: only snapshot clips <= 4 MB and keep total undo buffer <= 5 items / 8 MB
+            if (metaOpt->totalBytes <= 4LL * 1024 * 1024)
+            {
+                DeletedClipBackup bak;
+                bak.meta = *metaOpt;
+                if (!bak.meta.isGroup)
+                    bak.formats = m_db.GetClipFormats(clipId);
+                std::lock_guard lock(m_undoMutex);
+                m_undoStack.push_back(std::move(bak));
+                auto calcBytes = [&]() {
+                    size_t sum = 0;
+                    for (const auto& item : m_undoStack)
+                        for (const auto& f : item.formats) sum += f.data.size();
+                    return sum;
+                };
+                while (m_undoStack.size() > 5 || (m_undoStack.size() > 1 && calcBytes() > 8ull * 1024 * 1024))
+                    m_undoStack.pop_front();
+            }
         }
 
         if (m_db.DeleteClip(clipId))
@@ -806,6 +817,7 @@ namespace DittoFluent::Core
     void AppController::ReclaimIdleMemory()
     {
         m_thumbnails.Clear();
+        TextTransforms::ClearAppIconCache();
         m_db.ShrinkMemory();
         TrayAndHotkey::TrimWorkingSet();
         m_tray.ScheduleDelayedTrim(8000);
@@ -826,19 +838,26 @@ namespace DittoFluent::Core
         int64_t lastTrim = m_lastAutoTrimEpoch.load(std::memory_order_relaxed);
         int64_t lastDbOpt = m_lastDbOptimizeEpoch.load(std::memory_order_relaxed);
 
-        // After 20s of inactivity, gently reclaim cached thumbnails, SQLite cache, heap, and OS working set
+        // After 20s of inactivity, gently reclaim cached thumbnails, icon cache, SQLite cache, heap, and OS working set
         if ((now - lastAct) >= 20 && (now - lastTrim) >= 20)
         {
             m_lastAutoTrimEpoch.store(now, std::memory_order_relaxed);
             m_thumbnails.Clear();
+            TextTransforms::ClearAppIconCache();
+            if ((now - lastAct) >= 300)
+            {
+                std::lock_guard lock(m_undoMutex);
+                m_undoStack.clear();
+            }
             m_db.ShrinkMemory();
             TrayAndHotkey::TrimWorkingSet();
         }
 
-        // Every 6 hours, run quiet database optimization + passive WAL checkpoint + history limit cleanup
+        // Every 6 hours, run quiet database optimization + passive WAL checkpoint + temp PNG cleanup + history limit cleanup
         if ((now - lastDbOpt) >= 6 * 3600)
         {
             m_lastDbOptimizeEpoch.store(now, std::memory_order_relaxed);
+            TextTransforms::CleanupTempImageFiles();
             m_db.EnforceLimits(m_settings.Settings().maxClips, m_settings.Settings().expireDays);
             m_db.OptimizeQuietly();
             TrayAndHotkey::TrimWorkingSet();

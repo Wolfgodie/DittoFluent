@@ -772,16 +772,20 @@ namespace DittoFluent::Core
         return clean;
     }
 
+    namespace
+    {
+        std::mutex g_appIconCacheMtx;
+        std::unordered_map<std::wstring, std::vector<uint8_t>> g_appIconCache;
+    }
+
     bool TextTransforms::GetAppIconPng(const std::wstring& exeName, std::vector<uint8_t>& outPng)
     {
         if (exeName.empty() || exeName == L"Unknown" || exeName == L"Ditto Import") return false;
         auto key = ToLowerW(exeName);
 
-        static std::mutex s_mtx;
-        static std::unordered_map<std::wstring, std::vector<uint8_t>> s_cache;
         {
-            std::lock_guard lock(s_mtx);
-            if (auto it = s_cache.find(key); it != s_cache.end())
+            std::lock_guard lock(g_appIconCacheMtx);
+            if (auto it = g_appIconCache.find(key); it != g_appIconCache.end())
             {
                 outPng = it->second;
                 return !outPng.empty();
@@ -801,12 +805,18 @@ namespace DittoFluent::Core
         }
 
         {
-            std::lock_guard lock(s_mtx);
-            if (s_cache.size() > 64) s_cache.clear();
-            s_cache[key] = png;
+            std::lock_guard lock(g_appIconCacheMtx);
+            if (g_appIconCache.size() > 48) g_appIconCache.clear();
+            g_appIconCache[key] = png;
         }
         outPng = std::move(png);
         return !outPng.empty();
+    }
+
+    void TextTransforms::ClearAppIconCache()
+    {
+        std::lock_guard lock(g_appIconCacheMtx);
+        g_appIconCache.clear();
     }
 
     std::wstring TextTransforms::WriteTempImageFile(const std::vector<uint8_t>& pngBytes, int64_t clipId)
@@ -822,5 +832,21 @@ namespace DittoFluent::Core
         out.write(reinterpret_cast<const char*>(pngBytes.data()), static_cast<std::streamsize>(pngBytes.size()));
         out.close();
         return filePath;
+    }
+
+    void TextTransforms::CleanupTempImageFiles()
+    {
+        wchar_t tmp[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tmp) == 0) return;
+        std::wstring dir = std::wstring(tmp) + L"DittoFluent_ClipFiles";
+        WIN32_FIND_DATAW fd{};
+        HANDLE hFind = FindFirstFileW((dir + L"\\clip_*.png").c_str(), &fd);
+        if (hFind == INVALID_HANDLE_VALUE) return;
+        do
+        {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
     }
 }

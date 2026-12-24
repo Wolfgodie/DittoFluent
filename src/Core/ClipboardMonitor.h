@@ -36,6 +36,8 @@ namespace DittoFluent::Core
     private:
         bool ShouldIgnoreCurrentClipboard() const;
         std::wstring GetClipboardOwnerExeName() const;
+        void ScheduleDelayedPaste(HWND targetHwnd, bool* outTargetElevated) const;
+        static void ForceFocusTargetWindow(HWND target);
         static void SendPasteInput(bool useShiftInsert = false);
 
         Database& m_db;

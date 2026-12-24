@@ -350,17 +350,8 @@ namespace DittoFluent::Core
         // Handle "Copy Image as Base64 Data URI"
         if (transform == PasteTransform::CopyImageAsBase64)
         {
-            std::vector<uint8_t> rawImg;
-            bool isDib = false;
-            if (!m_db.GetClipPrimaryImage(clipId, rawImg, isDib)) return false;
             std::vector<uint8_t> png;
-            if (isDib)
-            {
-                DecodedImageInfo info;
-                if (!ImageUtils::DibToPng(rawImg.data(), rawImg.size(), info)) return false;
-                png = std::move(info.pngBytes);
-            }
-            else png = std::move(rawImg);
+            if (!m_db.GetClipPrimaryImagePng(clipId, png)) return false;
 
             auto uri = TextTransforms::BytesToBase64DataUri(png, L"image/png");
             if (uri.empty()) return false;
@@ -378,17 +369,8 @@ namespace DittoFluent::Core
         // Handle "Copy Image as File" (CF_HDROP pointing to temp PNG file)
         if (transform == PasteTransform::CopyImageAsFile)
         {
-            std::vector<uint8_t> rawImg;
-            bool isDib = false;
-            if (!m_db.GetClipPrimaryImage(clipId, rawImg, isDib)) return false;
             std::vector<uint8_t> png;
-            if (isDib)
-            {
-                DecodedImageInfo info;
-                if (!ImageUtils::DibToPng(rawImg.data(), rawImg.size(), info)) return false;
-                png = std::move(info.pngBytes);
-            }
-            else png = std::move(rawImg);
+            if (!m_db.GetClipPrimaryImagePng(clipId, png)) return false;
 
             std::wstring tmpPath = TextTransforms::WriteTempImageFile(png, clipId);
             if (tmpPath.empty()) return false;
@@ -486,57 +468,59 @@ namespace DittoFluent::Core
         m_db.TouchLastPasted(clipId);
 
         if (sendCtrlV)
-        {
-            HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
-            if (!effectiveTarget || !IsWindow(effectiveTarget)) return true;
-
-            DWORD targetPid = 0;
-            GetWindowThreadProcessId(effectiveTarget, &targetPid);
-            if (targetPid == GetCurrentProcessId()) return true;
-
-            if (!TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
-            {
-                if (outTargetElevated) *outTargetElevated = true;
-                return true;
-            }
-
-            auto forceFocusTarget = [](HWND target) {
-                if (!target || !IsWindow(target) || GetForegroundWindow() == target) return;
-                AllowSetForegroundWindow(ASFW_ANY);
-                DWORD curThread = GetCurrentThreadId();
-                DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                DWORD targetThread = GetWindowThreadProcessId(target, nullptr);
-                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
-                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
-
-                if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
-                BringWindowToTop(target);
-                SetForegroundWindow(target);
-
-                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
-                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
-            };
-
-            // If target window is NOT already foreground (e.g. user focused SearchBox or dragged pinned window), restore focus synchronously!
-            forceFocusTarget(effectiveTarget);
-
-            // Inject Ctrl+V (or Shift+Insert for legacy terminals) after configurable delay; re-verify focus on worker thread too!
-            bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(effectiveTarget));
-            DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
-            std::thread([effectiveTarget, forceFocusTarget, useShiftInsert, delayMs]() {
-                Sleep(delayMs);
-                if (effectiveTarget && IsWindow(effectiveTarget))
-                {
-                    for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
-                    {
-                        forceFocusTarget(effectiveTarget);
-                        Sleep(15);
-                    }
-                }
-                ClipboardMonitor::SendPasteInput(useShiftInsert);
-            }).detach();
-        }
+            ScheduleDelayedPaste(targetHwnd, outTargetElevated);
         return true;
+    }
+
+    void ClipboardMonitor::ForceFocusTargetWindow(HWND target)
+    {
+        if (!target || !IsWindow(target) || GetForegroundWindow() == target) return;
+        AllowSetForegroundWindow(ASFW_ANY);
+        DWORD curThread = GetCurrentThreadId();
+        DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
+        DWORD targetThread = GetWindowThreadProcessId(target, nullptr);
+        if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
+        if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
+
+        if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
+        BringWindowToTop(target);
+        SetForegroundWindow(target);
+
+        if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
+        if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
+    }
+
+    void ClipboardMonitor::ScheduleDelayedPaste(HWND targetHwnd, bool* outTargetElevated) const
+    {
+        HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
+        if (!effectiveTarget || !IsWindow(effectiveTarget)) return;
+
+        DWORD targetPid = 0;
+        GetWindowThreadProcessId(effectiveTarget, &targetPid);
+        if (targetPid == GetCurrentProcessId()) return;
+
+        if (!TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
+        {
+            if (outTargetElevated) *outTargetElevated = true;
+            return;
+        }
+
+        ForceFocusTargetWindow(effectiveTarget);
+
+        bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(effectiveTarget));
+        DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
+        std::thread([effectiveTarget, useShiftInsert, delayMs]() {
+            Sleep(delayMs);
+            if (effectiveTarget && IsWindow(effectiveTarget))
+            {
+                for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
+                {
+                    ClipboardMonitor::ForceFocusTargetWindow(effectiveTarget);
+                    Sleep(15);
+                }
+            }
+            ClipboardMonitor::SendPasteInput(useShiftInsert);
+        }).detach();
     }
 
     bool ClipboardMonitor::PasteCurrentClipboardAsPlainText(HWND targetHwnd)
@@ -567,29 +551,7 @@ namespace DittoFluent::Core
         }
 
         if (plain.empty()) return false;
-
-        m_isSelfWriting.store(true);
-        bool ok = false;
-        if (OpenClipboardWithRetry())
-        {
-            EmptyClipboard();
-            ok = SetClipboardBlob(CF_UNICODETEXT, plain.c_str(), (plain.size() + 1) * sizeof(wchar_t));
-            CloseClipboard();
-            m_ignoreSeqNumber.store(GetClipboardSequenceNumber());
-        }
-        m_isSelfWriting.store(false);
-
-        if (!ok) return false;
-
-        bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(targetHwnd));
-        DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
-        std::thread([targetHwnd, useShiftInsert, delayMs]() {
-            if (targetHwnd && IsWindow(targetHwnd))
-                SetForegroundWindow(targetHwnd);
-            Sleep(delayMs);
-            ClipboardMonitor::SendPasteInput(useShiftInsert);
-        }).detach();
-        return true;
+        return PastePlainTextString(plain, targetHwnd, true, nullptr);
     }
 
     bool ClipboardMonitor::PastePlainTextString(const std::wstring& text, HWND targetHwnd, bool sendCtrlV, bool* outTargetElevated)
@@ -609,51 +571,7 @@ namespace DittoFluent::Core
         if (!ok) return false;
 
         if (sendCtrlV)
-        {
-            HWND effectiveTarget = (targetHwnd && IsWindow(targetHwnd)) ? targetHwnd : GetForegroundWindow();
-            if (!effectiveTarget || !IsWindow(effectiveTarget)) return true;
-
-            DWORD targetPid = 0;
-            GetWindowThreadProcessId(effectiveTarget, &targetPid);
-            if (targetPid == GetCurrentProcessId()) return true;
-
-            if (!TrayAndHotkey::IsCurrentProcessElevated() && TrayAndHotkey::IsWindowElevated(effectiveTarget))
-            {
-                if (outTargetElevated) *outTargetElevated = true;
-                return true;
-            }
-
-            auto forceFocusTarget = [](HWND target) {
-                if (!target || !IsWindow(target) || GetForegroundWindow() == target) return;
-                AllowSetForegroundWindow(ASFW_ANY);
-                DWORD curThread = GetCurrentThreadId();
-                DWORD fgThread = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
-                DWORD targetThread = GetWindowThreadProcessId(target, nullptr);
-                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, TRUE);
-                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, TRUE);
-                if (IsIconic(target)) ShowWindow(target, SW_RESTORE);
-                BringWindowToTop(target);
-                SetForegroundWindow(target);
-                if (targetThread && targetThread != curThread) AttachThreadInput(curThread, targetThread, FALSE);
-                if (fgThread && fgThread != curThread) AttachThreadInput(curThread, fgThread, FALSE);
-            };
-
-            bool useShiftInsert = m_settings.ShouldUseShiftInsert(GetProcessExeNameForHwnd(effectiveTarget));
-            DWORD delayMs = static_cast<DWORD>(std::clamp(m_settings.Settings().pasteDelayMs, 10, 300));
-            forceFocusTarget(effectiveTarget);
-            std::thread([effectiveTarget, forceFocusTarget, useShiftInsert, delayMs]() {
-                Sleep(delayMs);
-                if (effectiveTarget && IsWindow(effectiveTarget))
-                {
-                    for (int i = 0; i < 12 && GetForegroundWindow() != effectiveTarget; ++i)
-                    {
-                        forceFocusTarget(effectiveTarget);
-                        Sleep(15);
-                    }
-                }
-                ClipboardMonitor::SendPasteInput(useShiftInsert);
-            }).detach();
-        }
+            ScheduleDelayedPaste(targetHwnd, outTargetElevated);
         return true;
     }
 

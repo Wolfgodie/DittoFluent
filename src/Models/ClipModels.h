@@ -8,7 +8,7 @@
 namespace DittoFluent::Core
 {
     inline constexpr const wchar_t* kAppName = L"DittoFluent";
-    inline constexpr const wchar_t* kAppVersion = L"1.3.0";
+    inline constexpr const wchar_t* kAppVersion = L"1.3.1";
     inline constexpr const wchar_t* kAppPublisher = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoOwner = L"Wolfgodie";
     inline constexpr const wchar_t* kAppRepoName = L"DittoFluent";
@@ -274,7 +274,6 @@ namespace DittoFluent::Core
         // Appearance (Fluent / WinUI 3)
         AppThemeMode themeMode = AppThemeMode::System;
         BackdropMode backdropMode = BackdropMode::MicaAlt;
-        bool compactDensity = true;
         CardDensity cardDensity = CardDensity::Comfortable;
         bool showThumbnails = true;
         bool showQuickNumbers = true;

@@ -288,7 +288,6 @@ namespace winrt::DittoFluent::implementation
         s.themeMode = static_cast<::DittoFluent::Core::AppThemeMode>(std::max<int>(0, ThemeModeCombo().SelectedIndex()));
         s.backdropMode = static_cast<::DittoFluent::Core::BackdropMode>(std::max<int>(0, BackdropModeCombo().SelectedIndex()));
         s.cardDensity = static_cast<::DittoFluent::Core::CardDensity>(std::clamp<int>(CardDensityCombo().SelectedIndex(), 0, 2));
-        s.compactDensity = (s.cardDensity == ::DittoFluent::Core::CardDensity::Compact);
         s.fontSize = static_cast<int>(FontSizeSlider().Value());
         FontSizeValueText().Text(hstring(std::to_wstring(s.fontSize) + L"px"));
 

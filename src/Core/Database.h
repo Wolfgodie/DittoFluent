@@ -34,6 +34,7 @@ namespace DittoFluent::Core
         // Lazy BLOB fetches (only called on thumbnail render, preview open, or paste)
         std::vector<ClipFormatBlob> GetClipFormats(int64_t clipId);
         bool GetClipPrimaryImage(int64_t clipId, std::vector<uint8_t>& outBytes, bool& outIsDib);
+        bool GetClipPrimaryImagePng(int64_t clipId, std::vector<uint8_t>& outPng);
         std::wstring GetClipPlainText(int64_t clipId);
 
         // Mutations
