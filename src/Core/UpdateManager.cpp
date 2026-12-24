@@ -1027,33 +1027,53 @@ namespace DittoFluent::Core
                 return;
             }
 
-            // Verify valid PE header (MZ) for .exe installers or ZIP header (PK\x03\x04) for .zip packages
-            auto isExePath = [](const std::wstring& p) -> bool {
-                if (p.size() < 4) return false;
-                std::wstring ext = p.substr(p.size() - 4);
-                for (auto& c : ext) c = static_cast<wchar_t>(std::towlower(c));
-                return ext == L".exe";
+            // Verify file magic header cleanly by extension (.exe = MZ, .zip = PK\x03\x04, .gguf = GGUF, others = non-HTML)
+            auto endsWithI = [](const std::wstring& p, const std::wstring& suffix) -> bool {
+                if (p.size() < suffix.size()) return false;
+                std::wstring tail = p.substr(p.size() - suffix.size());
+                for (auto& c : tail) c = static_cast<wchar_t>(std::towlower(c));
+                return tail == suffix;
             };
-            bool expectExe = isExePath(finalPath);
+            bool expectExe = endsWithI(finalPath, L".exe");
+            bool expectZip = endsWithI(finalPath, L".zip");
+            bool expectGguf = endsWithI(finalPath, L".gguf");
             bool validHeader = false;
+            std::wstring failReason = L"The downloaded file appears incomplete or corrupted. Please try again.";
             {
                 std::ifstream check(partPath, std::ios::binary);
-                char sig[4]{};
-                if (check.read(sig, 4))
+                char sig[16]{};
+                std::streamsize nRead = check.read(sig, sizeof(sig)).gcount();
+                if (nRead >= 4)
                 {
                     if (expectExe)
+                    {
                         validHeader = (sig[0] == 'M' && sig[1] == 'Z');
-                    else
+                        failReason = L"Downloaded file failed integrity check (invalid Windows installer).";
+                    }
+                    else if (expectZip)
+                    {
                         validHeader = (sig[0] == 'P' && sig[1] == 'K' && sig[2] == 3 && sig[3] == 4);
+                        failReason = L"Downloaded file was not a valid ZIP archive (the server may have returned an error page).";
+                    }
+                    else if (expectGguf)
+                    {
+                        validHeader = (sig[0] == 'G' && sig[1] == 'G' && sig[2] == 'U' && sig[3] == 'F');
+                        failReason = L"Downloaded AI model file was incomplete or invalid (expected GGUF format).";
+                    }
+                    else
+                    {
+                        // Generic binary file: reject obvious HTML error pages
+                        std::string head(sig, static_cast<size_t>(nRead));
+                        for (auto& ch : head) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                        validHeader = (head.find("<!doc") == std::string::npos && head.find("<html") == std::string::npos);
+                    }
                 }
             }
             if (!validHeader)
             {
                 DeleteFileW(partPath.c_str());
                 ClearDownloadState();
-                EmitProgress(UpdateDownloadState::Error, expectExe
-                    ? L"Downloaded file failed integrity check (invalid Windows installer)."
-                    : L"Downloaded file failed integrity check (invalid ZIP).");
+                EmitProgress(UpdateDownloadState::Error, failReason);
                 return;
             }
 

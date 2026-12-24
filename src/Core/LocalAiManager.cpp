@@ -5,9 +5,13 @@
 #include "Core/StringUtils.h"
 
 #include <shellapi.h>
+#include <shlobj.h>
+#include <winhttp.h>
 #include <algorithm>
 #include <cmath>
 #include <sstream>
+
+#pragma comment(lib, "winhttp.lib")
 
 namespace DittoFluent::Core
 {
@@ -77,6 +81,22 @@ namespace DittoFluent::Core
     LocalAiManager::LocalAiManager(Database& db, SettingsManager& settings)
         : m_db(db), m_settings(settings)
     {
+        InitDownloaderForCurrentDir();
+    }
+
+    LocalAiManager::~LocalAiManager()
+    {
+        if (m_setupResolveThread.joinable()) m_setupResolveThread.join();
+        ShutdownWorker();
+        if (m_downloader)
+        {
+            auto st = m_downloader->GetProgress().state;
+            if (st == UpdateDownloadState::Downloading) m_downloader->PauseDownload();
+        }
+    }
+
+    void LocalAiManager::InitDownloaderForCurrentDir()
+    {
         CreateDirectoryW(AiRootDir().c_str(), nullptr);
         CreateDirectoryW(RuntimeDir().c_str(), nullptr);
         CreateDirectoryW(ModelsDir().c_str(), nullptr);
@@ -86,30 +106,288 @@ namespace DittoFluent::Core
         m_downloader->onProgressChanged = [this](UpdateProgress prog) {
             if (prog.state == UpdateDownloadState::ReadyToInstall && !prog.localZipPath.empty())
             {
-                std::wstring aid;
+                std::wstring aid, nextAid;
+                int segs = 8;
                 {
                     std::lock_guard lock(m_dlMutex);
                     aid = m_activeAssetId;
+                    nextAid = m_pendingNextAssetId;
+                    segs = m_pendingSegments;
+                    m_pendingNextAssetId.clear();
                 }
                 HandleDownloadCompleted(aid, prog.localZipPath);
+
+                // Automatically chain Step 2 (model download) right after Step 1 (engine download) completes!
+                if (!nextAid.empty())
+                {
+                    {
+                        std::lock_guard lock(m_dlMutex);
+                        m_setupStepLabel = L"Step 2 of 2 · Downloading AI model…";
+                    }
+                    if (onDownloadProgress)
+                    {
+                        UpdateProgress p;
+                        p.state = UpdateDownloadState::Downloading;
+                        p.statusText = L"Step 2 of 2 · Starting AI model download…";
+                        onDownloadProgress(p);
+                    }
+                    std::thread([this, nextAid, segs]() {
+                        StartAssetDownload(nextAid, segs);
+                    }).detach();
+                    return;
+                }
+                else
+                {
+                    {
+                        std::lock_guard lock(m_dlMutex);
+                        m_setupStepLabel.clear();
+                    }
+                    // Auto-enable Offline AI once guided setup finishes cleanly!
+                    m_settings.Settings().enableOfflineAi = true;
+                    m_settings.Settings().enableSemanticSearch = true;
+                    m_settings.Save();
+                }
+            }
+            else if (prog.state == UpdateDownloadState::Error || prog.state == UpdateDownloadState::Cancelled)
+            {
+                std::lock_guard lock(m_dlMutex);
+                m_pendingNextAssetId.clear();
+                m_setupStepLabel.clear();
             }
             if (onDownloadProgress) onDownloadProgress(std::move(prog));
         };
     }
 
-    LocalAiManager::~LocalAiManager()
+    std::wstring LocalAiManager::AiRootDir() const
     {
-        ShutdownWorker();
-        if (m_downloader)
+        const auto& custom = m_settings.Settings().aiStoragePath;
+        if (!custom.empty())
         {
-            auto st = m_downloader->GetProgress().state;
-            if (st == UpdateDownloadState::Downloading) m_downloader->PauseDownload();
+            std::wstring p = custom;
+            while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+            return p;
+        }
+        return m_settings.DataDirectory() + L"\\AI";
+    }
+    std::wstring LocalAiManager::RuntimeDir() const { return AiRootDir() + L"\\runtime"; }
+    std::wstring LocalAiManager::ModelsDir() const { return AiRootDir() + L"\\models"; }
+
+    bool LocalAiManager::SetStorageLocation(const std::wstring& newDir, std::wstring& outError)
+    {
+        std::wstring oldRt = RuntimeDir();
+        if (!newDir.empty())
+        {
+            // Verify target folder exists or can be created (including nested folders) and is writable
+            SHCreateDirectoryExW(nullptr, newDir.c_str(), nullptr);
+            DWORD attrs = GetFileAttributesW(newDir.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                outError = L"Could not create or access the selected storage folder.";
+                return false;
+            }
+            std::wstring probe = newDir + L"\\.df_write_test";
+            HANDLE h = CreateFileW(probe.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+            if (h == INVALID_HANDLE_VALUE)
+            {
+                outError = L"Selected folder is not writable. Please pick a folder your user account can write to.";
+                return false;
+            }
+            CloseHandle(h);
+        }
+
+        CancelAssetDownload();
+        ShutdownWorker();
+        m_settings.Settings().aiStoragePath = newDir;
+        m_settings.Save();
+        InitDownloaderForCurrentDir();
+
+        // Carry over DittoFluentAI.exe worker if present in old runtime folder so worker stays immediately ready
+        std::wstring oldWorker = oldRt + L"\\DittoFluentAI.exe";
+        std::wstring newWorker = RuntimeDir() + L"\\DittoFluentAI.exe";
+        if (oldWorker != newWorker && FileExists(oldWorker) && !FileExists(newWorker))
+            CopyFileW(oldWorker.c_str(), newWorker.c_str(), FALSE);
+        return true;
+    }
+
+    bool LocalAiManager::IsTierReady(AiModelTier tier) const
+    {
+        if (!IsAssetInstalled(L"runtime_llama")) return false;
+        switch (tier)
+        {
+        case AiModelTier::SearchOnly: return IsAssetInstalled(L"tier_embed");
+        case AiModelTier::Fast:       return IsAssetInstalled(L"tier_fast");
+        case AiModelTier::Quality:    return IsAssetInstalled(L"tier_quality");
+        case AiModelTier::CustomGguf: return !m_settings.Settings().customGgufPath.empty() && FileExists(m_settings.Settings().customGgufPath);
+        default: return false;
         }
     }
 
-    std::wstring LocalAiManager::AiRootDir() const { return m_settings.DataDirectory() + L"\\AI"; }
-    std::wstring LocalAiManager::RuntimeDir() const { return AiRootDir() + L"\\runtime"; }
-    std::wstring LocalAiManager::ModelsDir() const { return AiRootDir() + L"\\models"; }
+    std::wstring LocalAiManager::ActiveSetupStepLabel() const
+    {
+        std::lock_guard lock(m_dlMutex);
+        return m_setupStepLabel;
+    }
+
+    bool LocalAiManager::ResolveLatestLlamaRuntimeUrl(bool preferVulkan, std::wstring& outUrl, std::wstring& outFileName, int64_t& outSize) const
+    {
+        // Query ggml-org/llama.cpp GitHub Releases API to find the current valid Windows x64 zip
+        HINTERNET hSession = WinHttpOpen(L"DittoFluent/1.5",
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!hSession) return false;
+        WinHttpSetTimeouts(hSession, 8000, 10000, 10000, 15000);
+
+        HINTERNET hConnect = WinHttpConnect(hSession, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+        HINTERNET hReq = hConnect
+            ? WinHttpOpenRequest(hConnect, L"GET", L"/repos/ggml-org/llama.cpp/releases?per_page=5",
+                nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+            : nullptr;
+
+        std::string body;
+        if (hReq)
+        {
+            const wchar_t* hdrs = L"Accept: application/vnd.github+json\r\n";
+            if (WinHttpSendRequest(hReq, hdrs, static_cast<DWORD>(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(hReq, nullptr))
+            {
+                DWORD avail = 0;
+                while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && body.size() < 2 * 1024 * 1024)
+                {
+                    size_t old = body.size();
+                    body.resize(old + avail);
+                    DWORD got = 0;
+                    if (!WinHttpReadData(hReq, body.data() + old, avail, &got) || got == 0) { body.resize(old); break; }
+                    body.resize(old + got);
+                }
+            }
+            WinHttpCloseHandle(hReq);
+        }
+        if (hConnect) WinHttpCloseHandle(hConnect);
+        WinHttpCloseHandle(hSession);
+
+        if (body.empty()) return false;
+
+        // Scan browser_download_url entries for Windows x64 Vulkan (preferred) or CPU zip
+        std::string vulkanUrl, cpuUrl;
+        size_t pos = 0;
+        const std::string key = "\"browser_download_url\"";
+        while ((pos = body.find(key, pos)) != std::string::npos)
+        {
+            size_t q1 = body.find('"', pos + key.size() + 1);
+            if (q1 == std::string::npos) break;
+            size_t q2 = body.find('"', q1 + 1);
+            if (q2 == std::string::npos) break;
+            std::string url = body.substr(q1 + 1, q2 - q1 - 1);
+            pos = q2 + 1;
+
+            std::string low = url;
+            for (auto& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (low.find("cudart-") != std::string::npos) continue;
+            if (low.find("-bin-win-vulkan-x64.zip") != std::string::npos && vulkanUrl.empty())
+                vulkanUrl = url;
+            else if (low.find("-bin-win-cpu-x64.zip") != std::string::npos && cpuUrl.empty())
+                cpuUrl = url;
+        }
+
+        std::string chosen = (preferVulkan && !vulkanUrl.empty()) ? vulkanUrl : (!cpuUrl.empty() ? cpuUrl : vulkanUrl);
+        if (chosen.empty()) return false;
+
+        outUrl = Utf8ToWide(chosen);
+        auto slash = outUrl.find_last_of(L'/');
+        outFileName = (slash != std::wstring::npos) ? outUrl.substr(slash + 1) : L"llama-runtime-win-x64.zip";
+        outSize = 30LL * 1024 * 1024;
+        return true;
+    }
+
+    void LocalAiManager::StartGuidedSetup(AiModelTier tier, int segments)
+    {
+        if (m_setupResolveThread.joinable()) m_setupResolveThread.join();
+
+        std::wstring modelAsset;
+        if (tier == AiModelTier::SearchOnly) modelAsset = L"tier_embed";
+        else if (tier == AiModelTier::Fast) modelAsset = L"tier_fast";
+        else if (tier == AiModelTier::Quality) modelAsset = L"tier_quality";
+
+        bool needRuntime = !IsAssetInstalled(L"runtime_llama");
+        bool needModel = (!modelAsset.empty() && !IsAssetInstalled(modelAsset));
+
+        if (!needRuntime && !needModel)
+        {
+            m_settings.Settings().aiModelTier = tier;
+            m_settings.Settings().enableOfflineAi = true;
+            m_settings.Settings().enableSemanticSearch = true;
+            m_settings.Save();
+            if (onDownloadProgress)
+            {
+                UpdateProgress done;
+                done.state = UpdateDownloadState::ReadyToInstall;
+                done.statusText = L"Already installed and ready to use!";
+                onDownloadProgress(done);
+            }
+            return;
+        }
+
+        m_settings.Settings().aiModelTier = tier;
+        m_settings.Save();
+
+        if (!needRuntime && needModel)
+        {
+            {
+                std::lock_guard lock(m_dlMutex);
+                m_pendingNextAssetId.clear();
+                m_setupStepLabel = L"Downloading AI model…";
+            }
+            StartAssetDownload(modelAsset, segments);
+            return;
+        }
+
+        // Step 1: resolve live llama.cpp Windows x64 runtime zip & download, then auto-chain Step 2 (model)!
+        {
+            std::lock_guard lock(m_dlMutex);
+            m_pendingNextAssetId = needModel ? modelAsset : L"";
+            m_pendingSegments = segments;
+            m_setupStepLabel = needModel
+                ? L"Step 1 of 2 · Downloading AI engine (~27 MB)…"
+                : L"Downloading AI engine (~27 MB)…";
+        }
+        if (onDownloadProgress)
+        {
+            UpdateProgress p;
+            p.state = UpdateDownloadState::Downloading;
+            p.statusText = L"Finding latest offline AI engine…";
+            onDownloadProgress(p);
+        }
+
+        bool preferGpu = m_settings.Settings().preferGpuAcceleration;
+        m_setupResolveThread = std::thread([this, preferGpu, segments]() {
+            std::wstring url, fname;
+            int64_t approxSz = 0;
+            if (!ResolveLatestLlamaRuntimeUrl(preferGpu, url, fname, approxSz))
+            {
+                std::lock_guard lock(m_dlMutex);
+                m_pendingNextAssetId.clear();
+                m_setupStepLabel.clear();
+                if (onDownloadProgress)
+                {
+                    UpdateProgress err;
+                    err.state = UpdateDownloadState::Error;
+                    err.statusText = L"Could not reach GitHub to fetch the AI engine. Check your internet connection and try again.";
+                    onDownloadProgress(err);
+                }
+                return;
+            }
+            {
+                std::lock_guard lock(m_dlMutex);
+                m_activeAssetId = L"runtime_llama";
+            }
+            UpdateReleaseInfo info;
+            info.checkSucceeded = true;
+            info.updateAvailable = true;
+            info.assetName = fname;
+            info.assetDownloadUrl = url;
+            info.assetSizeBytes = approxSz;
+            m_downloader->StartDownload(info, std::clamp(segments, 1, 16));
+        });
+    }
 
     std::vector<AiAssetInfo> LocalAiManager::GetCatalog()
     {
@@ -281,10 +559,15 @@ namespace DittoFluent::Core
             if (a.id != assetId) continue;
             if (a.isRuntimeZip)
             {
-                // Extract runtime zip into RuntimeDir cleanly via PowerShell Expand-Archive (zero extra libs)
-                std::wstring ps = L"-NoProfile -WindowStyle Hidden -Command \"Expand-Archive -LiteralPath '" +
-                    UpdateManager::EscapePowerShellSingleQuoted(localPath) + L"' -DestinationPath '" +
-                    UpdateManager::EscapePowerShellSingleQuoted(RuntimeDir()) + L"' -Force\"";
+                // Extract runtime zip into a staging folder and flatten all *.dll files cleanly into RuntimeDir
+                std::wstring stage = AiRootDir() + L"\\_rt_stage";
+                std::wstring ps = L"-NoProfile -WindowStyle Hidden -Command \""
+                    L"Remove-Item -LiteralPath '" + UpdateManager::EscapePowerShellSingleQuoted(stage) + L"' -Recurse -Force -ErrorAction SilentlyContinue; "
+                    L"Expand-Archive -LiteralPath '" + UpdateManager::EscapePowerShellSingleQuoted(localPath) + L"' -DestinationPath '" +
+                    UpdateManager::EscapePowerShellSingleQuoted(stage) + L"' -Force; "
+                    L"Get-ChildItem -LiteralPath '" + UpdateManager::EscapePowerShellSingleQuoted(stage) + L"' -Recurse -Filter '*.dll' | Copy-Item -Destination '" +
+                    UpdateManager::EscapePowerShellSingleQuoted(RuntimeDir()) + L"' -Force; "
+                    L"Remove-Item -LiteralPath '" + UpdateManager::EscapePowerShellSingleQuoted(stage) + L"' -Recurse -Force -ErrorAction SilentlyContinue\"";
                 SHELLEXECUTEINFOW sei{};
                 sei.cbSize = sizeof(sei);
                 sei.fMask = SEE_MASK_NOCLOSEPROCESS;
@@ -312,10 +595,22 @@ namespace DittoFluent::Core
         CancelAssetDownload();
         ShutdownWorker();
         m_db.ClearAllEmbeddings();
+
+        // Preserve DittoFluentAI.exe worker binary (58 KB) if present so re-setup works anytime cleanly
+        std::wstring workerPath = RuntimeDir() + L"\\DittoFluentAI.exe";
+        std::wstring workerTmp = m_settings.DataDirectory() + L"\\_worker_keep.exe";
+        bool savedWorker = FileExists(workerPath) && CopyFileW(workerPath.c_str(), workerTmp.c_str(), FALSE);
+
         bool ok = DeleteDirectoryRecursive(AiRootDir());
-        CreateDirectoryW(AiRootDir().c_str(), nullptr);
-        CreateDirectoryW(RuntimeDir().c_str(), nullptr);
-        CreateDirectoryW(ModelsDir().c_str(), nullptr);
+        InitDownloaderForCurrentDir();
+
+        if (savedWorker)
+        {
+            std::wstring dstWorker = RuntimeDir() + L"\\DittoFluentAI.exe";
+            MoveFileExW(workerTmp.c_str(), dstWorker.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+        }
+        m_settings.Settings().enableOfflineAi = false;
+        m_settings.Save();
         if (!ok) outError = L"Some files were in use; retry in a moment.";
         return ok;
     }

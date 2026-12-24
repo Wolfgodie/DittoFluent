@@ -931,22 +931,22 @@
                     </StackPanel>
 
                     <!-- ===================================================== -->
-                    <!-- SECTION 7: OFFLINE AI & ENHANCED OCR                  -->
+                    <!-- SECTION 7: OFFLINE AI & SMART OCR                     -->
                     <!-- ===================================================== -->
                     <StackPanel x:Name="SectionAi" Visibility="Collapsed" Spacing="6">
                         <TextBlock Text="Offline AI &amp; OCR" Style="{StaticResource FluentTitleStyle}" Margin="0,0,0,6" />
 
-                        <TextBlock Text="Enhanced Native Windows OCR (0 MB extra)" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
+                        <TextBlock Text="Smart Text Recognition (OCR)" Style="{StaticResource FluentSectionHeaderStyle}" Margin="2,4,0,4" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
                             <StackPanel Spacing="14">
                                 <Grid ColumnSpacing="24">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Enhanced OCR preprocessing &amp; dual-pass fallback" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="2×–3× WIC upscaling, auto dark-mode inversion, contrast stretch, unsharp-mask sharpening, white padding &amp; column/line layout preservation." Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock Text="Enhance small or dark screenshots" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Automatically sharpens, upscales, and cleans up dark-mode or blurry images before reading text (built-in, no downloads needed)." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="EnhancedOcrSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enhanced OCR preprocessing" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="EnhancedOcrSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enhance small or dark screenshots" Toggled="SettingControl_Changed" />
                                 </Grid>
 
                                 <Border Style="{StaticResource FluentRowDividerStyle}" />
@@ -954,8 +954,8 @@
                                 <Grid ColumnSpacing="24">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="OCR recognition language" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Select an installed Windows OCR language pack or Auto" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock Text="Recognition language" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Choose which Windows language pack to use when reading text from screenshots" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
                                     <ComboBox x:Name="OcrLanguageCombo" Grid.Column="1" Width="240" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="OCR recognition language" SelectionChanged="SettingControl_Changed" />
                                 </Grid>
@@ -965,118 +965,66 @@
                                 <Grid ColumnSpacing="24">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Background auto-OCR indexing into search" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Indexes copied screenshots into SQLite FTS5 so you can search image text. Skips excluded apps, private formats, locked/ephemeral clips &amp; detected secrets." Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock Text="Make copied screenshots searchable" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Automatically reads text inside copied screenshots in the background so you can find them by searching. Private apps and sensitive info are always skipped." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="AutoOcrIndexSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Background auto-OCR indexing" Toggled="SettingControl_Changed" />
+                                    <ToggleSwitch x:Name="AutoOcrIndexSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Make copied screenshots searchable" Toggled="SettingControl_Changed" />
                                 </Grid>
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="Optional 100% Offline Local AI Engine" Style="{StaticResource FluentSectionHeaderStyle}" />
+                        <TextBlock Text="Private Offline AI Assistant" Style="{StaticResource FluentSectionHeaderStyle}" />
 
                         <Border Style="{StaticResource FluentSettingsCardStyle}">
                             <StackPanel Spacing="14">
-                                <TextBlock Text="Runs inside an isolated child worker (DittoFluentAI.exe) over a user-SID-restricted Named Pipe with zero network access. Launches on demand and exits when idle so AI RAM returns to 0 MB." Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                <TextBlock Text="Fix grammar, summarize long clips, rewrite messages, explain code/errors, and search by meaning — 100% offline on your PC. Nothing is ever sent to the internet, and passwords, OTP codes, and locked clips are automatically protected." Style="{StaticResource FluentSettingDescriptionStyle}" />
 
-                                <Border Style="{StaticResource FluentRowDividerStyle}" />
-
-                                <Grid ColumnSpacing="24">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Enable Offline Local AI" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Opt-in: enables local LLM writing, summaries, code explanation, OCR repair &amp; multi-clip synthesis" Style="{StaticResource FluentSettingDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="EnableOfflineAiSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable Offline Local AI" Toggled="SettingControl_Changed" />
-                                </Grid>
-
-                                <Border Style="{StaticResource FluentRowDividerStyle}" />
-
-                                <Grid ColumnSpacing="24">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Offline Semantic Search" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Find clips by meaning using local embeddings (toggle ✦ in the search bar)" Style="{StaticResource FluentSettingDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="EnableSemanticSearchSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Offline Semantic Search" Toggled="SettingControl_Changed" />
-                                </Grid>
-
-                                <Border Style="{StaticResource FluentRowDividerStyle}" />
-
-                                <Grid ColumnSpacing="24">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Prefer Vulkan GPU acceleration" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Automatically falls back to AVX2 CPU when a Vulkan GPU is unavailable" Style="{StaticResource FluentSettingDescriptionStyle}" />
-                                    </StackPanel>
-                                    <ToggleSwitch x:Name="PreferGpuSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Prefer Vulkan GPU acceleration" Toggled="SettingControl_Changed" />
-                                </Grid>
-
-                                <Border Style="{StaticResource FluentRowDividerStyle}" />
-
-                                <Grid ColumnSpacing="24">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Idle worker auto-unload (seconds)" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="DittoFluentAI.exe exits automatically after inactivity so AI RAM returns to 0 MB" Style="{StaticResource FluentSettingDescriptionStyle}" />
-                                    </StackPanel>
-                                    <NumberBox x:Name="AiIdleUnloadBox" Grid.Column="1" Minimum="30" Maximum="300" SpinButtonPlacementMode="Compact" Width="130" VerticalAlignment="Center" AutomationProperties.Name="Idle worker auto-unload in seconds" ValueChanged="NumberSetting_Changed" />
-                                </Grid>
-
+                                <!-- Clean Live Status Banner -->
                                 <Border CornerRadius="6" Padding="14,10" Background="{ThemeResource ControlFillColorSecondaryBrush}">
                                     <StackPanel Spacing="4">
-                                        <TextBlock x:Name="AiStatusSummaryText" Text="Worker: Idle (0 MB AI RAM) · Model: None installed" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
-                                        <TextBlock x:Name="AiDiskUsageText" Text="AI Storage: 0.0 MB · Privacy Guardrails: Active (excluded apps, locked/ephemeral/burn clips &amp; secrets blocked)" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock x:Name="AiStatusSummaryText" Text="Not set up yet · Pick a size below and click Set Up Offline AI." Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="AiDiskUsageText" Text="Disk space used: 0.0 MB · Uses 0 MB memory when idle" Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
                                 </Border>
 
-                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button Content="Test Isolated Worker" Padding="14,7" CornerRadius="6" Click="TestAiWorkerBtn_Click" />
-                                    <Button Content="Unload Worker Now" Padding="14,7" CornerRadius="6" Click="UnloadAiWorkerBtn_Click" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <TextBlock Text="Model Tiers &amp; On-Demand Downloads" Style="{StaticResource FluentSectionHeaderStyle}" />
-
-                        <Border Style="{StaticResource FluentSettingsCardStyle}">
-                            <StackPanel Spacing="14">
-                                <TextBlock Text="Core installer stays lean (~17.6 MB). Download only the tier you need using multi-segment HTTP Range acceleration with pause/resume and SHA-256 verification." Style="{StaticResource FluentSettingDescriptionStyle}" />
-
                                 <Grid ColumnSpacing="24">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Text="Active model tier" Style="{StaticResource FluentSubtitleStyle}" />
-                                        <TextBlock Text="Select which local model DittoFluent uses for offline AI actions" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock Text="Choose AI size" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Larger sizes give richer answers; Balanced works well on most Windows 11 PCs." Style="{StaticResource FluentSettingDescriptionStyle}" />
                                     </StackPanel>
-                                    <ComboBox x:Name="AiModelTierCombo" Grid.Column="1" Width="240" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Active AI model tier" SelectionChanged="SettingControl_Changed">
-                                        <ComboBoxItem Content="Search-Only (Embeddings)" />
-                                        <ComboBoxItem Content="Fast / Balanced (1.5B Q4_K_M)" />
-                                        <ComboBoxItem Content="Quality (3B Q4_K_M)" />
-                                        <ComboBoxItem Content="High-Accuracy Neural OCR" />
-                                        <ComboBoxItem Content="Bring Your Own .gguf" />
+                                    <ComboBox x:Name="AiModelTierCombo" Grid.Column="1" Width="260" VerticalAlignment="Center" CornerRadius="6" AutomationProperties.Name="Choose offline AI size" SelectionChanged="SettingControl_Changed">
+                                        <ComboBoxItem Content="Smart Search Only (~110 MB)" />
+                                        <ComboBoxItem Content="Balanced — Recommended (~1.1 GB)" />
+                                        <ComboBoxItem Content="Best Quality (~2.0 GB)" />
+                                        <ComboBoxItem Content="Use my own AI file (.gguf)" />
                                     </ComboBox>
                                 </Grid>
 
-                                <StackPanel Spacing="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="DlRuntimeLlamaBtn" Content="llama.cpp Runtime (~45 MB)" Tag="runtime_llama" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierEmbedBtn" Content="Search Embeddings (~84 MB)" Tag="tier_embed" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button x:Name="DlTierFastBtn" Content="Fast 1.5B (~1.1 GB)" Tag="tier_fast" Style="{StaticResource AccentButtonStyle}" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierQualityBtn" Content="Quality 3B (~2.0 GB)" Tag="tier_quality" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
-                                        <Button x:Name="DlTierNeuralOcrBtn" Content="Neural OCR ONNX (~18 MB)" Tag="tier_neural_ocr" CornerRadius="6" Padding="12,7" Click="AiDownloadAsset_Click" />
-                                    </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="AiQuickSetupBtn"
+                                            Content="Set Up Offline AI"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Padding="18,8"
+                                            CornerRadius="6"
+                                            AutomationProperties.Name="Set up Offline AI automatically"
+                                            Click="AiQuickSetupBtn_Click" />
+                                    <Button Content="Remove AI Files"
+                                            Padding="14,8"
+                                            CornerRadius="6"
+                                            AutomationProperties.Name="Remove downloaded AI files"
+                                            Click="DeleteAiAssetsBtn_Click"
+                                            ToolTipService.ToolTip="Frees disk space by deleting all downloaded AI files and resetting local AI" />
                                 </StackPanel>
 
+                                <!-- Live Guided Download Progress -->
                                 <Border x:Name="AiDownloadPanel"
                                         Visibility="Collapsed"
                                         CornerRadius="6"
-                                        Padding="14,10"
+                                        Padding="14,12"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}">
                                     <StackPanel Spacing="8">
-                                        <TextBlock x:Name="AiDownloadStatusText" Text="Downloading…" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                        <TextBlock x:Name="AiDownloadStatusText" Text="Preparing download…" Style="{StaticResource FluentSettingDescriptionStyle}" FontWeight="SemiBold" />
                                         <ProgressBar x:Name="AiDownloadProgressBar" Minimum="0" Maximum="100" Value="0" />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button x:Name="AiPauseResumeBtn" Content="Pause" CornerRadius="6" Padding="12,5" Click="AiPauseResumeDownload_Click" />
@@ -1085,7 +1033,94 @@
                                     </StackPanel>
                                 </Border>
 
+                                <InfoBar x:Name="AiFeedbackBar" IsOpen="False" Severity="Informational" CornerRadius="8" />
+
                                 <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Enable Offline AI menu" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Show Offline AI actions when right-clicking a clip or viewing the Preview panel" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnableOfflineAiSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable Offline AI" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Border Style="{StaticResource FluentRowDividerStyle}" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Smart meaning search (✦)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Find clips by topic or meaning even when exact words don't match" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="EnableSemanticSearchSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Enable smart meaning search" Toggled="SettingControl_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="Storage Location" Style="{StaticResource FluentSectionHeaderStyle}" />
+
+                        <Border Style="{StaticResource FluentSettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="3">
+                                    <TextBlock Text="Where AI files are saved" Style="{StaticResource FluentSubtitleStyle}" />
+                                    <TextBlock Text="Choose any folder or secondary drive (for example D:\DittoAI) to store downloaded AI files." Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                </StackPanel>
+
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="AiStoragePathBox"
+                                             Grid.Column="0"
+                                             IsReadOnly="True"
+                                             CornerRadius="6"
+                                             AutomationProperties.Name="AI storage folder path" />
+                                    <Button Grid.Column="1"
+                                            Content="Change Folder…"
+                                            Padding="14,7"
+                                            CornerRadius="6"
+                                            Click="BrowseAiStorageBtn_Click" />
+                                    <Button Grid.Column="2"
+                                            Content="Open"
+                                            Padding="12,7"
+                                            CornerRadius="6"
+                                            Click="OpenAiStorageBtn_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Collapsible Advanced Options (cleanly hidden from everyday users) -->
+                        <Expander Header="Advanced AI options"
+                                  HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch"
+                                  Margin="0,10,0,0"
+                                  CornerRadius="8">
+                            <StackPanel Spacing="14" Padding="4,8">
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Use graphics card when available" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Speeds up answers using Vulkan GPU acceleration (falls back to CPU automatically)" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PreferGpuSwitch" Grid.Column="1" Style="{StaticResource FluentSettingsToggleStyle}" AutomationProperties.Name="Use graphics card for AI" Toggled="SettingControl_Changed" />
+                                </Grid>
+
+                                <Border Style="{StaticResource FluentRowDividerStyle}" Margin="-16,2,-16,2" />
+
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="Free AI memory after inactivity (seconds)" Style="{StaticResource FluentSubtitleStyle}" />
+                                        <TextBlock Text="Automatically unloads the background AI process so memory returns to 0 MB" Style="{StaticResource FluentSettingDescriptionStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="AiIdleUnloadBox" Grid.Column="1" Minimum="30" Maximum="300" SpinButtonPlacementMode="Compact" Width="130" VerticalAlignment="Center" AutomationProperties.Name="Free AI memory timeout in seconds" ValueChanged="NumberSetting_Changed" />
+                                </Grid>
+
+                                <Border Style="{StaticResource FluentRowDividerStyle}" Margin="-16,2,-16,2" />
 
                                 <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
@@ -1094,13 +1129,13 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBox x:Name="CustomGgufPathBox"
                                              Grid.Column="0"
-                                             Header="Bring Your Own .gguf model path"
+                                             Header="Use your own downloaded AI file (.gguf)"
                                              PlaceholderText="C:\Models\my-local-model.gguf"
                                              CornerRadius="6"
-                                             AutomationProperties.Name="Custom GGUF model path"
+                                             AutomationProperties.Name="Custom local AI file path"
                                              TextChanged="ExcludedAppsBox_TextChanged" />
                                     <Button Grid.Column="1"
-                                            Content="Browse .gguf…"
+                                            Content="Browse…"
                                             VerticalAlignment="Bottom"
                                             Padding="14,7"
                                             CornerRadius="6"
@@ -1108,16 +1143,11 @@
                                 </Grid>
 
                                 <StackPanel Orientation="Horizontal" Spacing="10">
-                                    <Button Content="Delete AI Runtime &amp; Models"
-                                            Padding="14,7"
-                                            CornerRadius="6"
-                                            Click="DeleteAiAssetsBtn_Click"
-                                            ToolTipService.ToolTip="Stops the worker, clears local embeddings, and removes all downloaded AI files" />
+                                    <Button Content="Test AI Connection" Padding="12,7" CornerRadius="6" Click="TestAiWorkerBtn_Click" />
+                                    <Button Content="Free AI Memory Now" Padding="12,7" CornerRadius="6" Click="UnloadAiWorkerBtn_Click" />
                                 </StackPanel>
-
-                                <InfoBar x:Name="AiFeedbackBar" IsOpen="False" Severity="Informational" CornerRadius="8" />
                             </StackPanel>
-                        </Border>
+                        </Expander>
                     </StackPanel>
 
                     <!-- ===================================================== -->

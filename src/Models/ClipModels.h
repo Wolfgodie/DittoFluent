@@ -369,6 +369,7 @@ namespace DittoFluent::Core
         bool preferGpuAcceleration = true;
         AiModelTier aiModelTier = AiModelTier::Fast;
         int aiIdleUnloadSeconds = 75; // 60-90s idle worker auto-exit -> 0 MB AI RAM
+        std::wstring aiStoragePath;   // Optional custom download/storage folder (empty = default DataDir\AI)
         std::wstring customGgufPath;
     };
 }

@@ -268,6 +268,7 @@ namespace DittoFluent::Core
             else if (key == "preferGpuAcceleration") m_settings.preferGpuAcceleration = asBool();
             else if (key == "aiModelTier") m_settings.aiModelTier = static_cast<AiModelTier>(std::clamp(asInt(1), 0, 4));
             else if (key == "aiIdleUnloadSeconds") m_settings.aiIdleUnloadSeconds = std::clamp(asInt(75), 30, 300);
+            else if (key == "aiStoragePath") m_settings.aiStoragePath = Utf8ToWide(val);
             else if (key == "customGgufPath") m_settings.customGgufPath = Utf8ToWide(val);
             else if (key == "dittoSourceDbPath" && !val.empty()) m_settings.dittoSourceDbPath = Utf8ToWide(val);
         }
@@ -365,6 +366,7 @@ namespace DittoFluent::Core
         writeKV("preferGpuAcceleration", b(m_settings.preferGpuAcceleration));
         writeKV("aiModelTier", std::to_string(static_cast<int>(m_settings.aiModelTier)));
         writeKV("aiIdleUnloadSeconds", std::to_string(m_settings.aiIdleUnloadSeconds));
+        writeKV("aiStoragePath", WideToUtf8(m_settings.aiStoragePath));
         writeKV("customGgufPath", WideToUtf8(m_settings.customGgufPath));
         writeKV("dittoSourceDbPath", WideToUtf8(m_settings.dittoSourceDbPath));
     }

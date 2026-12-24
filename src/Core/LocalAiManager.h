@@ -56,17 +56,23 @@ namespace DittoFluent::Core
         LocalAiManager(const LocalAiManager&) = delete;
         LocalAiManager& operator=(const LocalAiManager&) = delete;
 
-        // Directories under %LOCALAPPDATA%\DittoFluent\AI (or portable Data\AI)
+        // Directories under %LOCALAPPDATA%\DittoFluent\AI (or custom user storage folder)
         std::wstring AiRootDir() const;
         std::wstring RuntimeDir() const;
         std::wstring ModelsDir() const;
+        bool SetStorageLocation(const std::wstring& newDir, std::wstring& outError);
 
         // Model & Runtime Catalog (opt-in on-demand downloads, NEVER bundled in installer)
         static std::vector<AiAssetInfo> GetCatalog();
         bool IsAssetInstalled(const std::wstring& assetId) const;
+        bool IsTierReady(AiModelTier tier) const;
         std::wstring ResolveActiveChatModelPath() const;
         std::wstring ResolveEmbeddingModelPath() const;
         AiStatusSnapshot GetStatusSnapshot() const;
+
+        // Guided 1-Click Setup (automatically downloads engine + chosen model in sequence!)
+        void StartGuidedSetup(AiModelTier tier, int segments = 8);
+        std::wstring ActiveSetupStepLabel() const;
 
         // Multi-segment Download lifecycle (reuses UpdateManager's Range downloader!)
         bool StartAssetDownload(const std::wstring& assetId, int segments = 8);
@@ -122,6 +128,8 @@ namespace DittoFluent::Core
             std::vector<uint8_t>& outPayload,
             uint32_t* outFlags = nullptr);
         void HandleDownloadCompleted(const std::wstring& assetId, const std::wstring& localPath);
+        void InitDownloaderForCurrentDir();
+        bool ResolveLatestLlamaRuntimeUrl(bool preferVulkan, std::wstring& outUrl, std::wstring& outFileName, int64_t& outSize) const;
         static double ComputeDirectorySizeMB(const std::wstring& dir);
         static bool DeleteDirectoryRecursive(const std::wstring& dir);
 
@@ -131,6 +139,10 @@ namespace DittoFluent::Core
 
         mutable std::mutex m_dlMutex;
         std::wstring m_activeAssetId;
+        std::wstring m_pendingNextAssetId;
+        std::wstring m_setupStepLabel;
+        int m_pendingSegments = 8;
+        std::thread m_setupResolveThread;
 
         mutable std::mutex m_ipcMutex;
         HANDLE m_hWorkerProcess = nullptr;

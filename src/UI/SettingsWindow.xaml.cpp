@@ -301,8 +301,11 @@ namespace winrt::DittoFluent::implementation
         EnableSemanticSearchSwitch().IsOn(s.enableSemanticSearch);
         PreferGpuSwitch().IsOn(s.preferGpuAcceleration);
         AiIdleUnloadBox().Value(static_cast<double>(s.aiIdleUnloadSeconds));
-        AiModelTierCombo().SelectedIndex(std::clamp<int>(static_cast<int>(s.aiModelTier), 0, 4));
+        int tierComboIdx = (s.aiModelTier == ::DittoFluent::Core::AiModelTier::CustomGguf) ? 3
+            : std::clamp<int>(static_cast<int>(s.aiModelTier), 0, 2);
+        AiModelTierCombo().SelectedIndex(tierComboIdx);
         CustomGgufPathBox().Text(hstring(s.customGgufPath));
+        AiStoragePathBox().Text(hstring(::DittoFluent::Core::AppController::Instance().Ai().AiRootDir()));
 
         m_loading = false;
     }
@@ -389,10 +392,14 @@ namespace winrt::DittoFluent::implementation
         s.preferGpuAcceleration = PreferGpuSwitch().IsOn();
         if (!std::isnan(AiIdleUnloadBox().Value()))
             s.aiIdleUnloadSeconds = std::clamp<int>(static_cast<int>(AiIdleUnloadBox().Value()), 30, 300);
-        s.aiModelTier = static_cast<::DittoFluent::Core::AiModelTier>(std::clamp<int>(AiModelTierCombo().SelectedIndex(), 0, 4));
+        int rawTierIdx = std::clamp<int>(AiModelTierCombo().SelectedIndex(), 0, 3);
+        s.aiModelTier = (rawTierIdx == 3)
+            ? ::DittoFluent::Core::AiModelTier::CustomGguf
+            : static_cast<::DittoFluent::Core::AiModelTier>(rawTierIdx);
         s.customGgufPath = CustomGgufPathBox().Text().c_str();
 
         ctrl.NotifySettingsChanged();
+        RefreshAiSectionUi();
     }
 
     void SettingsWindow::RecordHotkeyBtn_Click(IInspectable const& sender, RoutedEventArgs const&)
@@ -1327,30 +1334,35 @@ namespace winrt::DittoFluent::implementation
     void SettingsWindow::RefreshAiSectionUi()
     {
         if (!AiStatusSummaryText()) return;
-        auto& ai = ::DittoFluent::Core::AppController::Instance().Ai();
+        auto& ctrl = ::DittoFluent::Core::AppController::Instance();
+        auto& ai = ctrl.Ai();
         auto snap = ai.GetStatusSnapshot();
+        auto selTier = ctrl.Settings().aiModelTier;
+        bool ready = ai.IsTierReady(selTier);
 
-        std::wostringstream s1;
-        s1 << L"Worker: " << snap.backendLabel
-           << L" · Runtime: " << (snap.hasLlamaRuntime ? L"Installed" : L"Not installed")
-           << L" · Model: " << snap.activeModelName;
-        AiStatusSummaryText().Text(hstring(s1.str()));
+        AiStoragePathBox().Text(hstring(ai.AiRootDir()));
+
+        if (ready)
+        {
+            AiStatusSummaryText().Text(hstring(
+                L"Ready to use · Right-click any clip → Offline AI (using " + snap.activeModelName + L")"));
+            AiQuickSetupBtn().Content(box_value(L"Ready to Use ✓"));
+        }
+        else if (snap.hasLlamaRuntime)
+        {
+            AiStatusSummaryText().Text(L"AI engine installed · Click Set Up Offline AI to download the selected AI size.");
+            AiQuickSetupBtn().Content(box_value(L"Download Selected AI"));
+        }
+        else
+        {
+            AiStatusSummaryText().Text(L"Not set up yet · Pick an AI size below and click Set Up Offline AI (one-time download).");
+            AiQuickSetupBtn().Content(box_value(L"Set Up Offline AI"));
+        }
 
         std::wostringstream s2;
-        s2 << L"AI Storage: " << std::fixed << std::setprecision(1) << snap.diskUsageMB
-           << L" MB · Privacy Guardrails: Active (excluded apps, locked/ephemeral/burn clips & secrets blocked)";
+        s2 << L"Storage used: " << std::fixed << std::setprecision(1) << snap.diskUsageMB
+           << L" MB · Memory: " << snap.backendLabel;
         AiDiskUsageText().Text(hstring(s2.str()));
-
-        auto markInstalled = [&](Button const& btn, const wchar_t* assetId, const wchar_t* defaultLabel) {
-            if (!btn) return;
-            bool inst = ai.IsAssetInstalled(assetId);
-            btn.Content(box_value(hstring(inst ? (std::wstring(defaultLabel) + L" ✓") : defaultLabel)));
-        };
-        markInstalled(DlRuntimeLlamaBtn(), L"runtime_llama", L"llama.cpp Runtime (~45 MB)");
-        markInstalled(DlTierEmbedBtn(), L"tier_embed", L"Search Embeddings (~84 MB)");
-        markInstalled(DlTierFastBtn(), L"tier_fast", L"Fast 1.5B (~1.1 GB)");
-        markInstalled(DlTierQualityBtn(), L"tier_quality", L"Quality 3B (~2.0 GB)");
-        markInstalled(DlTierNeuralOcrBtn(), L"tier_neural_ocr", L"Neural OCR ONNX (~18 MB)");
 
         auto prog = ai.GetDownloadProgress();
         if (prog.state == ::DittoFluent::Core::UpdateDownloadState::Downloading ||
@@ -1365,42 +1377,60 @@ namespace winrt::DittoFluent::implementation
         using S = ::DittoFluent::Core::UpdateDownloadState;
         if (!AiDownloadPanel()) return;
 
+        auto& ai = ::DittoFluent::Core::AppController::Instance().Ai();
         if (prog.state == S::Downloading || prog.state == S::Paused)
         {
             AiDownloadPanel().Visibility(Visibility::Visible);
+            AiQuickSetupBtn().IsEnabled(false);
             double pct = (prog.totalBytes > 0) ? (static_cast<double>(prog.downloadedBytes) * 100.0 / static_cast<double>(prog.totalBytes)) : 0.0;
             AiDownloadProgressBar().Value(std::clamp(pct, 0.0, 100.0));
             std::wostringstream st;
-            st << (prog.state == S::Paused ? L"Paused · " : L"Downloading · ")
-               << FormatBytesPretty(prog.downloadedBytes);
-            if (prog.totalBytes > 0) st << L" / " << FormatBytesPretty(prog.totalBytes);
-            if (prog.speedBytesPerSec > 0.0) st << L" (" << FormatBytesPretty(static_cast<int64_t>(prog.speedBytesPerSec)) << L"/s)";
+            auto stepLbl = ai.ActiveSetupStepLabel();
+            if (!stepLbl.empty()) st << stepLbl << L"  ";
+            else st << (prog.state == S::Paused ? L"Paused · " : L"Downloading · ");
+            if (prog.downloadedBytes > 0)
+            {
+                st << FormatBytesPretty(prog.downloadedBytes);
+                if (prog.totalBytes > 0) st << L" / " << FormatBytesPretty(prog.totalBytes);
+                if (prog.speedBytesPerSec > 0.0) st << L" (" << FormatBytesPretty(static_cast<int64_t>(prog.speedBytesPerSec)) << L"/s)";
+            }
+            else if (!prog.statusText.empty())
+            {
+                st << prog.statusText;
+            }
             AiDownloadStatusText().Text(hstring(st.str()));
             AiPauseResumeBtn().Content(box_value(prog.state == S::Paused ? L"Resume" : L"Pause"));
         }
         else if (prog.state == S::ReadyToInstall)
         {
             AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiQuickSetupBtn().IsEnabled(true);
+            m_loading = true;
+            EnableOfflineAiSwitch().IsOn(::DittoFluent::Core::AppController::Instance().Settings().enableOfflineAi);
+            EnableSemanticSearchSwitch().IsOn(::DittoFluent::Core::AppController::Instance().Settings().enableSemanticSearch);
+            m_loading = false;
             AiFeedbackBar().Severity(InfoBarSeverity::Success);
-            AiFeedbackBar().Title(L"Offline AI download complete");
-            AiFeedbackBar().Message(L"Verified and ready for 100% offline use.");
+            AiFeedbackBar().Title(L"Offline AI is ready!");
+            AiFeedbackBar().Message(L"Right-click any text clip → Offline AI, or toggle ✦ in the search bar to search by meaning.");
             AiFeedbackBar().IsOpen(true);
             RefreshAiSectionUi();
         }
         else if (prog.state == S::Cancelled)
         {
             AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiQuickSetupBtn().IsEnabled(true);
             AiFeedbackBar().Severity(InfoBarSeverity::Warning);
-            AiFeedbackBar().Title(L"Download cancelled");
-            AiFeedbackBar().Message(L"Partial AI download files were removed.");
+            AiFeedbackBar().Title(L"Setup cancelled");
+            AiFeedbackBar().Message(L"Partial download files were cleaned up.");
             AiFeedbackBar().IsOpen(true);
         }
         else if (prog.state == S::Error)
         {
             AiDownloadPanel().Visibility(Visibility::Collapsed);
+            AiQuickSetupBtn().IsEnabled(true);
             AiFeedbackBar().Severity(InfoBarSeverity::Error);
-            AiFeedbackBar().Title(L"Download failed");
-            AiFeedbackBar().Message(hstring(prog.statusText.empty() ? L"Could not download AI asset." : prog.statusText));
+            AiFeedbackBar().Title(L"Setup could not complete");
+            AiFeedbackBar().Message(hstring(prog.statusText.empty() ? L"Could not download AI files. Check your internet connection and try again." : prog.statusText));
             AiFeedbackBar().IsOpen(true);
         }
     }
@@ -1416,10 +1446,10 @@ namespace winrt::DittoFluent::implementation
                 if (auto self = weakWin.get())
                 {
                     self->AiFeedbackBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Warning);
-                    self->AiFeedbackBar().Title(ok ? L"Isolated AI worker ready" : L"Worker not running");
+                    self->AiFeedbackBar().Title(ok ? L"Offline AI connection healthy" : L"Not set up yet");
                     self->AiFeedbackBar().Message(hstring(ok
-                        ? (L"Connected via user-SID Named Pipe · Backend: " + bk + L" · 0 open ports, 0 network access.")
-                        : L"DittoFluentAI.exe worker is not installed yet."));
+                        ? (L"Private offline worker responded cleanly (" + bk + L"). Zero internet access.")
+                        : L"Click Set Up Offline AI above to finish setup."));
                     self->AiFeedbackBar().IsOpen(true);
                     self->RefreshAiSectionUi();
                 }
@@ -1431,27 +1461,64 @@ namespace winrt::DittoFluent::implementation
     {
         ::DittoFluent::Core::AppController::Instance().Ai().ShutdownWorker();
         AiFeedbackBar().Severity(InfoBarSeverity::Informational);
-        AiFeedbackBar().Title(L"Worker unloaded");
-        AiFeedbackBar().Message(L"DittoFluentAI.exe exited cleanly — AI RAM usage is now 0 MB.");
+        AiFeedbackBar().Title(L"AI memory freed");
+        AiFeedbackBar().Message(L"Background AI process stopped — memory usage is now 0 MB.");
         AiFeedbackBar().IsOpen(true);
         RefreshAiSectionUi();
     }
 
-    void SettingsWindow::AiDownloadAsset_Click(IInspectable const& sender, RoutedEventArgs const&)
+    void SettingsWindow::AiQuickSetupBtn_Click(IInspectable const&, RoutedEventArgs const&)
     {
-        auto btn = sender.try_as<Button>();
-        if (!btn) return;
-        std::wstring assetId(unbox_value_or<hstring>(btn.Tag(), L"").c_str());
-        if (assetId.empty()) return;
+        SaveFromControls();
         auto& ctrl = ::DittoFluent::Core::AppController::Instance();
-        int segs = ctrl.Settings().downloadSegments;
-        if (!ctrl.Ai().StartAssetDownload(assetId, segs))
+        auto tier = ctrl.Settings().aiModelTier;
+        if (tier == ::DittoFluent::Core::AiModelTier::CustomGguf && ctrl.Settings().customGgufPath.empty())
         {
-            AiFeedbackBar().Severity(InfoBarSeverity::Error);
-            AiFeedbackBar().Title(L"Could not start download");
-            AiFeedbackBar().Message(L"Another download may already be active or URL is unavailable.");
+            AiFeedbackBar().Severity(InfoBarSeverity::Informational);
+            AiFeedbackBar().Title(L"Pick your .gguf file first");
+            AiFeedbackBar().Message(L"Open Advanced AI options below and choose your downloaded .gguf file, then click Set Up Offline AI to install the engine.");
             AiFeedbackBar().IsOpen(true);
+            return;
         }
+        AiFeedbackBar().IsOpen(false);
+        ctrl.Ai().StartGuidedSetup(tier, ctrl.Settings().downloadSegments);
+    }
+
+    void SettingsWindow::BrowseAiStorageBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        winrt::com_ptr<IFileOpenDialog> dlg;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dlg.put()))))
+            return;
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        dlg->SetTitle(L"Choose Folder for Offline AI Models & Engine");
+        if (SUCCEEDED(dlg->Show(m_hwnd)))
+        {
+            winrt::com_ptr<IShellItem> item;
+            if (SUCCEEDED(dlg->GetResult(item.put())))
+            {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+                {
+                    std::wstring err;
+                    bool ok = ::DittoFluent::Core::AppController::Instance().Ai().SetStorageLocation(path, err);
+                    CoTaskMemFree(path);
+                    AiFeedbackBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Error);
+                    AiFeedbackBar().Title(ok ? L"AI storage location updated" : L"Could not use folder");
+                    AiFeedbackBar().Message(hstring(ok ? L"Future downloads and models will be stored in this folder." : err));
+                    AiFeedbackBar().IsOpen(true);
+                    RefreshAiSectionUi();
+                }
+            }
+        }
+    }
+
+    void SettingsWindow::OpenAiStorageBtn_Click(IInspectable const&, RoutedEventArgs const&)
+    {
+        auto dir = ::DittoFluent::Core::AppController::Instance().Ai().AiRootDir();
+        CreateDirectoryW(dir.c_str(), nullptr);
+        ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
 
     void SettingsWindow::AiPauseResumeDownload_Click(IInspectable const&, RoutedEventArgs const&)
@@ -1474,14 +1541,14 @@ namespace winrt::DittoFluent::implementation
         OPENFILENAMEW ofn{};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = m_hwnd;
-        ofn.lpstrFilter = L"GGUF Local Models (*.gguf)\0*.gguf\0All Files (*.*)\0*.*\0";
+        ofn.lpstrFilter = L"Local AI Model Files (*.gguf)\0*.gguf\0All Files (*.*)\0*.*\0";
         ofn.lpstrFile = fileBuf;
         ofn.nMaxFile = MAX_PATH;
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
         if (!GetOpenFileNameW(&ofn)) return;
 
         CustomGgufPathBox().Text(fileBuf);
-        AiModelTierCombo().SelectedIndex(static_cast<int>(::DittoFluent::Core::AiModelTier::CustomGguf));
+        AiModelTierCombo().SelectedIndex(3);
         SaveFromControls();
         RefreshAiSectionUi();
     }
@@ -1490,9 +1557,12 @@ namespace winrt::DittoFluent::implementation
     {
         std::wstring err;
         bool ok = ::DittoFluent::Core::AppController::Instance().Ai().DeleteRuntimeAndModels(err);
+        m_loading = true;
+        EnableOfflineAiSwitch().IsOn(false);
+        m_loading = false;
         AiFeedbackBar().Severity(ok ? InfoBarSeverity::Success : InfoBarSeverity::Warning);
-        AiFeedbackBar().Title(ok ? L"AI runtime & models deleted" : L"Partial cleanup");
-        AiFeedbackBar().Message(hstring(ok ? L"All downloaded models, runtime DLLs, and local embeddings were removed (0 MB used)." : err));
+        AiFeedbackBar().Title(ok ? L"AI files removed" : L"Partial cleanup");
+        AiFeedbackBar().Message(hstring(ok ? L"All downloaded AI models and runtime files were deleted (0 MB used)." : err));
         AiFeedbackBar().IsOpen(true);
         RefreshAiSectionUi();
     }
