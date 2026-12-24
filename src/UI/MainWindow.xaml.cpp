@@ -60,6 +60,7 @@ namespace winrt::DittoFluent::implementation
         }
 
         constexpr UINT WM_APP_DISMISS_OUTSIDE = WM_APP + 215;
+        constexpr UINT WM_APP_ACTIVATE_SEARCH = WM_APP + 219;
         MainWindow* g_activeMainWindow = nullptr;
 
         void CountTextStats(const std::wstring& text, size_t& outChars, size_t& outWords, size_t& outLines)
@@ -139,6 +140,18 @@ namespace winrt::DittoFluent::implementation
             box_value(PointerEventHandler(this, &MainWindow::ClipCard_PointerReleased)),
             true);
 
+        // Guarantee clicking anywhere inside SearchBox text area temporarily suspends WS_EX_NOACTIVATE
+        // and transfers real Win32 keyboard focus even if SearchBox already held logical XAML focus.
+        SearchBox().AddHandler(
+            UIElement::PointerPressedEvent(),
+            box_value(PointerEventHandler([this](IInspectable const&, PointerRoutedEventArgs const& e) {
+                auto pt = e.GetCurrentPoint(SearchBox()).Position();
+                double rightW = SearchRightControls() ? (SearchRightControls().ActualWidth() + 8.0) : 140.0;
+                if (pt.X <= std::max<double>(40.0, SearchBox().ActualWidth() - rightW))
+                    EnterTextInputMode(true);
+            })),
+            true);
+
         ConfigureWindowChrome();
         ApplyAppearanceAndSettings();
         UpdateFilterPillStates();
@@ -161,6 +174,12 @@ namespace winrt::DittoFluent::implementation
             auto& s = ::DittoFluent::Core::AppController::Instance().Settings();
             if (args.WindowActivationState() == WindowActivationState::Deactivated)
             {
+                if (m_textInputActive && !m_dialogOpen)
+                {
+                    ExitTextInputMode(false);
+                    if (auto xr = RootGrid().XamlRoot(); xr && FocusManager::GetFocusedElement(xr) == SearchBox())
+                        ClipListView().Focus(FocusState::Programmatic);
+                }
                 if (s.hideOnDeactivate && !s.keepOpenPinned && !m_dialogOpen)
                 {
                     HidePopupWindow();
@@ -229,8 +248,8 @@ namespace winrt::DittoFluent::implementation
     bool MainWindow::ShouldAllowMouseActivateAtScreenPoint(POINT screenPt)
     {
         if (m_dialogOpen || !m_hwnd) return true;
-        // Allow activation ONLY when clicking inside the SearchBox so typing search queries works smoothly;
-        // all clip clicks, double-clicks, middle-clicks, scrolling & preview clicks stay non-activating (MA_NOACTIVATE)!
+        // Allow activation ONLY when clicking inside the SearchBox text area so typing search queries works smoothly;
+        // all clip clicks, double-clicks, middle-clicks, scrolling & preview clicks stay strictly non-activating!
         try
         {
             POINT clientPt = screenPt;
@@ -239,15 +258,56 @@ namespace winrt::DittoFluent::implementation
             double scale = (dpi > 0) ? (static_cast<double>(dpi) / 96.0) : 1.0;
             auto transform = SearchBox().TransformToVisual(RootGrid());
             auto topLeft = transform.TransformPoint({ 0.0f, 0.0f });
+            double rightControlsW = SearchRightControls() ? (SearchRightControls().ActualWidth() + 8.0) : 140.0;
             double x0 = topLeft.X * scale;
             double y0 = topLeft.Y * scale;
-            double x1 = (topLeft.X + SearchBox().ActualWidth() - 130.0) * scale;
+            double x1 = (topLeft.X + std::max<double>(40.0, SearchBox().ActualWidth() - rightControlsW)) * scale;
             double y1 = (topLeft.Y + SearchBox().ActualHeight()) * scale;
             if (clientPt.x >= x0 && clientPt.x <= x1 && clientPt.y >= y0 && clientPt.y <= y1)
                 return true;
         }
         catch (...) {}
         return false;
+    }
+
+    void MainWindow::EnterTextInputMode(bool activateWindow)
+    {
+        if (!m_hwnd) return;
+        // Remember the user's current external app BEFORE temporarily taking keyboard focus
+        ::DittoFluent::Core::AppController::Instance().Tray().CaptureExternalForeground(m_hwnd, nullptr);
+
+        LONG_PTR ex = GetWindowLongPtrW(m_hwnd, GWL_EXSTYLE);
+        if (ex & WS_EX_NOACTIVATE)
+        {
+            SetWindowLongPtrW(m_hwnd, GWL_EXSTYLE, (ex & ~WS_EX_NOACTIVATE) | WS_EX_TOPMOST);
+        }
+        m_textInputActive = true;
+
+        if (activateWindow && GetForegroundWindow() != m_hwnd)
+        {
+            HWND fg = GetForegroundWindow();
+            DWORD fgTid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+            DWORD curTid = GetCurrentThreadId();
+            bool attached = (fgTid != 0 && fgTid != curTid && AttachThreadInput(fgTid, curTid, TRUE) != FALSE);
+            SetForegroundWindow(m_hwnd);
+            SetActiveWindow(m_hwnd);
+            if (attached) AttachThreadInput(fgTid, curTid, FALSE);
+        }
+    }
+
+    void MainWindow::ExitTextInputMode(bool restoreExternalFocus)
+    {
+        if (!m_hwnd) return;
+        bool wasActive = m_textInputActive;
+        m_textInputActive = false;
+        EnsureNonActivatingTopmost();
+
+        if (restoreExternalFocus && wasActive && !m_dialogOpen && GetForegroundWindow() == m_hwnd)
+        {
+            HWND target = ::DittoFluent::Core::AppController::Instance().ResolvePasteTargetWindow();
+            if (target && IsWindow(target))
+                SetForegroundWindow(target);
+        }
     }
 
     LRESULT CALLBACK MainWindow::NoActivateSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR uIdSubclass, DWORD_PTR dwRefData)
@@ -267,7 +327,21 @@ namespace winrt::DittoFluent::implementation
             GetCursorPos(&pt);
             if (!self->ShouldAllowMouseActivateAtScreenPoint(pt))
                 return MA_NOACTIVATE;
+            // Temporarily suspend WS_EX_NOACTIVATE synchronously so Windows actually grants keyboard focus to SearchBox!
+            self->EnterTextInputMode(false);
+            PostMessageW(self->m_hwnd, WM_APP_ACTIVATE_SEARCH, 0, 0);
             return MA_ACTIVATE;
+        }
+        if (msg == WM_APP_ACTIVATE_SEARCH && self && hwnd == self->m_hwnd)
+        {
+            if (self->m_textInputActive || self->m_dialogOpen)
+            {
+                if (GetForegroundWindow() != self->m_hwnd)
+                    self->EnterTextInputMode(true);
+                if (!self->m_dialogOpen)
+                    self->SearchBox().Focus(FocusState::Programmatic);
+            }
+            return 0;
         }
         if (msg == WM_EXITSIZEMOVE && self && hwnd == self->m_hwnd)
         {
@@ -633,6 +707,7 @@ namespace winrt::DittoFluent::implementation
     void MainWindow::HidePopupWindow()
     {
         RemoveOutsideClickHook();
+        ExitTextInputMode(true);
         m_middlePressedClipId = -1;
         m_leftPressedClipId = -1;
         m_lastClickedClipId = -1;
@@ -1177,6 +1252,8 @@ namespace winrt::DittoFluent::implementation
         }
 
         bool autoPaste = ctrl.Settings().autoPasteOnSelect;
+        // Restore strict WS_EX_NOACTIVATE before pasting into the target app
+        ExitTextInputMode(false);
         // Paste FIRST (restores focus synchronously if needed while we still hold rights), THEN dismiss popup!
         ctrl.PasteClip(clipId, transform, autoPaste);
         if (!keepOpenOverride && !ctrl.Settings().keepOpenPinned) HidePopupWindow();
@@ -1222,7 +1299,7 @@ namespace winrt::DittoFluent::implementation
             }
         }
 
-        // Escape always clears search -> exits group -> hides to tray
+        // Escape clears search -> exits group -> exits search focus (if pinned) or hides to tray
         if (e.Key() == VirtualKey::Escape)
         {
             if (!SearchBox().Text().empty())
@@ -1235,6 +1312,12 @@ namespace winrt::DittoFluent::implementation
                 m_activeGroupId = -1;
                 m_activeGroupName.clear();
                 PopulateList();
+                e.Handled(true);
+            }
+            else if (m_textInputActive && ::DittoFluent::Core::AppController::Instance().Settings().keepOpenPinned)
+            {
+                ExitTextInputMode(true);
+                ClipListView().Focus(FocusState::Programmatic);
                 e.Handled(true);
             }
             else
@@ -1280,7 +1363,7 @@ namespace winrt::DittoFluent::implementation
         if ((MatchesKeyBinding(s.kbFocusSearch, mods, vk) && allowedWhileTyping(s.kbFocusSearch, false)) ||
             (!typingInSearch && !hasNonShiftModifier && vk == VK_OEM_2))
         {
-            if (m_hwnd) SetForegroundWindow(m_hwnd);
+            EnterTextInputMode(true);
             SearchBox().Focus(FocusState::Programmatic);
             SearchBox().SelectAll();
             e.Handled(true);
@@ -1361,6 +1444,29 @@ namespace winrt::DittoFluent::implementation
             e.Handled(true);
             return;
         }
+    }
+
+    void MainWindow::SearchBox_GotFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_initialized || m_dialogOpen) return;
+        EnterTextInputMode(true);
+    }
+
+    void MainWindow::SearchBox_LostFocus(IInspectable const&, RoutedEventArgs const&)
+    {
+        if (!m_initialized || m_dialogOpen || !m_textInputActive) return;
+        // Keep search focus active if clicking one of the inline search-bar filter buttons;
+        // otherwise immediately restore strict WS_EX_NOACTIVATE and return keyboard focus to the user's app!
+        if (auto xr = RootGrid().XamlRoot())
+        {
+            auto focused = FocusManager::GetFocusedElement(xr);
+            if (focused == DateFilterButton() || focused == RegexSearchToggleButton() || focused == SemanticSearchToggleButton())
+            {
+                SearchBox().Focus(FocusState::Programmatic);
+                return;
+            }
+        }
+        ExitTextInputMode(true);
     }
 
     void MainWindow::SearchBox_TextChanged(IInspectable const&, TextChangedEventArgs const&)
@@ -1565,9 +1671,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         auto res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(res != ContentDialogResult::Primary);
 
         if (res == ContentDialogResult::Primary)
         {
@@ -3078,6 +3186,7 @@ namespace winrt::DittoFluent::implementation
                     else
                     {
                         auto& ac = ::DittoFluent::Core::AppController::Instance();
+                        self->ExitTextInputMode(false);
                         ac.PastePlainTextDirectly(res.outputText, ac.Settings().autoPasteOnSelect);
                         if (!ac.Settings().keepOpenPinned)
                             self->HidePopupWindow();
@@ -3159,9 +3268,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         auto res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(res != ContentDialogResult::Primary);
 
         std::wstring finalTxt(outBox.Text().c_str());
         if (res == ContentDialogResult::Primary && !finalTxt.empty())
@@ -3731,9 +3842,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary)
             ctrl.UpdateClip(clipId, titleBox.Text().c_str(), bodyBox.Text().c_str(), aliasBox.Text().c_str());
@@ -3806,9 +3919,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary)
         {
@@ -3844,9 +3959,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary && !nameBox.Text().empty())
             ::DittoFluent::Core::AppController::Instance().CreateGroup(nameBox.Text().c_str(), m_activeGroupId);
@@ -3864,7 +3981,7 @@ namespace winrt::DittoFluent::implementation
         if (!xamlRoot) co_return;
 
         auto strong = get_strong();
-        if (m_hwnd) SetForegroundWindow(m_hwnd);
+        EnterTextInputMode(true);
 
         StackPanel panel;
         panel.Spacing(10);
@@ -3890,9 +4007,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary)
         {
@@ -3922,7 +4041,7 @@ namespace winrt::DittoFluent::implementation
         if (!xamlRoot) co_return;
 
         auto strong = get_strong();
-        if (m_hwnd) SetForegroundWindow(m_hwnd);
+        EnterTextInputMode(true);
 
         StackPanel panel;
         panel.Spacing(10);
@@ -3973,9 +4092,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary && !bodyBox.Text().empty())
         {
@@ -3995,7 +4116,7 @@ namespace winrt::DittoFluent::implementation
         if (!xamlRoot) co_return;
 
         auto strong = get_strong();
-        if (m_hwnd) SetForegroundWindow(m_hwnd);
+        EnterTextInputMode(true);
 
         ScrollViewer sv;
         sv.MaxHeight(340);
@@ -4207,9 +4328,11 @@ namespace winrt::DittoFluent::implementation
         dlg.DefaultButton(ContentDialogButton::Primary);
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         auto res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(res != ContentDialogResult::Primary);
 
         if (res == ContentDialogResult::Primary)
         {
@@ -4441,9 +4564,11 @@ namespace winrt::DittoFluent::implementation
         dlg.CloseButtonText(L"Close");
 
         m_dialogOpen = true;
+        EnterTextInputMode(true);
         ContentDialogResult res = ContentDialogResult::None;
         try { res = co_await dlg.ShowAsync(); } catch (...) {}
         m_dialogOpen = false;
+        ExitTextInputMode(true);
 
         if (res == ContentDialogResult::Primary && st->modified && !st->history.empty())
         {

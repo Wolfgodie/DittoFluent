@@ -31,6 +31,8 @@ namespace winrt::DittoFluent::implementation
 
         // XAML event handlers
         void RootGrid_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
+        void SearchBox_GotFocus(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
+        void SearchBox_LostFocus(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
         void SearchBox_TextChanged(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const& e);
         void SearchBox_KeyDown(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const& e);
         void ClearSearchButton_Click(Windows::Foundation::IInspectable const& sender, Microsoft::UI::Xaml::RoutedEventArgs const& e);
@@ -114,6 +116,8 @@ namespace winrt::DittoFluent::implementation
     private:
         void ConfigureWindowChrome();
         void EnsureNonActivatingTopmost();
+        void EnterTextInputMode(bool activateWindow = true);
+        void ExitTextInputMode(bool restoreExternalFocus);
         void InstallNoActivateHooks();
         void RemoveNoActivateHooks();
         void InstallOutsideClickHook();
@@ -193,6 +197,7 @@ namespace winrt::DittoFluent::implementation
         bool m_initialized = false;
         bool m_allowRealClose = false;
         bool m_dialogOpen = false;
+        bool m_textInputActive = false;
         bool m_previewOpen = false;
         bool m_dirtyWhileHidden = false;
         bool m_regexSearch = false;
