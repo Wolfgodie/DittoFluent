@@ -5,6 +5,7 @@ mod dialogs;
 mod main_window;
 mod settings_win;
 mod theme;
+mod tray_flyout;
 
 use ditto_core::settings::to_wide_null;
 use ditto_core::{tray_hotkey, AppController};
@@ -29,14 +30,11 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadImageW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
-    SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, EVENT_SYSTEM_FOREGROUND, GWLP_USERDATA,
-    HICON, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE, MF_SEPARATOR, MF_STRING, MSG,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP,
-    WM_RBUTTONUP, WNDCLASSEXW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
+    GetMessageW, GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
+    GWLP_USERDATA, HICON, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_CLIPBOARDUPDATE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
 };
 
 const WM_TRAY_CALLBACK: u32 = WM_APP + 50;
@@ -65,25 +63,7 @@ unsafe extern "system" fn fg_event_proc(
 }
 
 fn load_app_icon() -> HICON {
-    unsafe {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                for cand in [dir.join("Assets").join("app.ico"), dir.join("app.ico")] {
-                    if cand.exists() {
-                        let wp = to_wide_null(&cand.to_string_lossy());
-                        if let Ok(h) = LoadImageW(None, PCWSTR(wp.as_ptr()), IMAGE_ICON, 32, 32, LR_LOADFROMFILE | LR_DEFAULTSIZE) {
-                            return HICON(h.0);
-                        }
-                    }
-                }
-            }
-        }
-        // Fallback to embedded resource icon #1
-        let hinst = GetModuleHandleW(None).unwrap_or_default();
-        LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, 32, 32, LR_DEFAULTSIZE)
-            .map(|h| HICON(h.0))
-            .unwrap_or_default()
-    }
+    theme::load_app_icons().0
 }
 
 fn add_tray_icon(hwnd: HWND, icon: HICON) {
@@ -141,6 +121,17 @@ fn main() {
                 return;
             }
         };
+
+        // Sync Windows auto-startup registration cleanly with user settings
+        {
+            let sm = ctrl.settings.lock().unwrap();
+            let s = sm.settings();
+            let is_dark = theme::FluentTheme::resolve(s.theme_mode, s.backdrop_mode).is_dark;
+            theme::enable_dark_mode_menus(is_dark);
+            if s.launch_at_startup {
+                sm.apply_startup_registration(true, s.run_elevated);
+            }
+        }
 
         // Trigger silent background 3-day rolling backup if enabled
         if ctrl.settings.lock().unwrap().settings().enable_auto_backups {
@@ -297,49 +288,39 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 if ev == WM_LBUTTONUP {
                     toggle_main_window(st.main_hwnd);
                 } else if ev == WM_RBUTTONUP {
-                    if let Ok(menu) = CreatePopupMenu() {
-                        let add = |id: usize, txt: &str| {
-                            let w = to_wide_null(txt);
-                            let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(w.as_ptr()));
-                        };
-                        let paused = st.ctrl.settings.lock().unwrap().settings().capture_paused;
-                        add(1, "Open DittoFluent (Ctrl+`)");
-                        add(2, if paused { "Resume Clipboard Capture" } else { "Pause Clipboard Capture" });
-                        add(3, "Paste Next from Queue (Ctrl+Alt+V)");
-                        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                        add(4, "Settings…");
-                        add(5, "Offline AI & OCR…");
-                        add(6, "Check for Updates…");
-                        add(7, "Trim RAM Now");
-                        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-                        add(9, "Quit DittoFluent");
-
-                        let mut pt = POINT::default();
-                        let _ = GetCursorPos(&mut pt);
-                        let _ = SetForegroundWindow(hwnd);
-                        let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, None).0 as usize;
-                        let _ = DestroyMenu(menu);
-
-                        match cmd {
-                            1 => show_main_window(st.main_hwnd),
-                            2 => {
-                                let mut sm = st.ctrl.settings.lock().unwrap();
+                    let mut pt = POINT::default();
+                    let _ = GetCursorPos(&mut pt);
+                    let ctrl = st.ctrl.clone();
+                    let main_hwnd_raw = st.main_hwnd.0 as isize;
+                    tray_flyout::show_tray_flyout(&st.ctrl, pt, move |act| {
+                        let mh = HWND(main_hwnd_raw as *mut _);
+                        match act {
+                            tray_flyout::TrayAction::OpenMain => show_main_window(mh),
+                            tray_flyout::TrayAction::TogglePause => {
+                                let mut sm = ctrl.settings.lock().unwrap();
                                 sm.settings_mut().capture_paused = !sm.settings().capture_paused;
                                 sm.save();
-                                let _ = PostMessageW(st.main_hwnd, WM_APP_REFRESH_CLIPS, WPARAM(0), LPARAM(0));
+                                let _ = PostMessageW(mh, WM_APP_REFRESH_CLIPS, WPARAM(0), LPARAM(0));
                             }
-                            3 => { st.ctrl.paste_next_from_queue(); }
-                            4 => { let _ = PostMessageW(st.main_hwnd, WM_APP_OPEN_SETTINGS, WPARAM(0), LPARAM(0)); }
-                            5 => { let _ = PostMessageW(st.main_hwnd, WM_APP_OPEN_SETTINGS, WPARAM(6), LPARAM(0)); }
-                            6 => { let _ = PostMessageW(st.main_hwnd, WM_APP_OPEN_SETTINGS, WPARAM(7), LPARAM(0)); }
-                            7 => tray_hotkey::trim_working_set(),
-                            9 => {
-                                hide_main_window(st.main_hwnd);
+                            tray_flyout::TrayAction::PasteQueueNext => {
+                                ctrl.paste_next_from_queue();
+                            }
+                            tray_flyout::TrayAction::OpenSettings => {
+                                let _ = PostMessageW(mh, WM_APP_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
+                            }
+                            tray_flyout::TrayAction::OpenOfflineAi => {
+                                let _ = PostMessageW(mh, WM_APP_OPEN_SETTINGS, WPARAM(6), LPARAM(0));
+                            }
+                            tray_flyout::TrayAction::CheckUpdates => {
+                                let _ = PostMessageW(mh, WM_APP_OPEN_SETTINGS, WPARAM(7), LPARAM(0));
+                            }
+                            tray_flyout::TrayAction::TrimRam => tray_hotkey::trim_working_set(),
+                            tray_flyout::TrayAction::Quit => {
+                                hide_main_window(mh);
                                 PostQuitMessage(0);
                             }
-                            _ => {}
                         }
-                    }
+                    });
                 }
                 return LRESULT(0);
             }

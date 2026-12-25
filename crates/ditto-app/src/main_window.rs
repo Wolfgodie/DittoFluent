@@ -1,7 +1,7 @@
 use crate::d2d::{pt_in_rect, rect, D2dSurface, FontKind, HAlign, VAlign};
 use crate::dialogs::{pick_save_file, show_text_modal, DialogAction};
 use crate::settings_win::open_or_focus_settings;
-use crate::theme::{apply_dwm_backdrop, FluentTheme, Rgba};
+use crate::theme::{apply_dwm_backdrop, apply_window_icons, enable_dark_mode_menus, load_app_icons, FluentTheme, Rgba};
 use ditto_core::db::now_epoch;
 use ditto_core::image_ops::{make_thumbnail_rgba, redact_blur_region_png, rotate_90_cw_png};
 use ditto_core::local_ai::LocalAiManager;
@@ -193,11 +193,14 @@ pub fn create_main_window(
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let cls = to_wide_null("DittoFluentMainWin");
+        let (hicon_big, hicon_sm) = load_app_icons();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(main_wnd_proc),
             hInstance: hinst.into(),
+            hIcon: hicon_big,
+            hIconSm: hicon_sm,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: PCWSTR(cls.as_ptr()),
             ..Default::default()
@@ -229,6 +232,8 @@ pub fn create_main_window(
         .map_err(|e| format!("CreateWindowExW failed: {}", e))?;
 
         let theme = FluentTheme::resolve(theme_mode, backdrop);
+        apply_window_icons(hwnd);
+        enable_dark_mode_menus(theme.is_dark);
         apply_dwm_backdrop(hwnd, backdrop, theme.is_dark);
 
         let dpi = GetDpiForWindow(hwnd).max(96) as f32;
@@ -470,6 +475,7 @@ impl MainWindowState {
             (sm.settings().theme_mode, sm.settings().backdrop_mode)
         };
         self.theme = FluentTheme::resolve(tm, bd);
+        enable_dark_mode_menus(self.theme.is_dark);
         apply_dwm_backdrop(self.hwnd, bd, self.theme.is_dark);
     }
 

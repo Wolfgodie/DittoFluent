@@ -242,3 +242,71 @@ pub fn apply_dwm_backdrop(hwnd: HWND, backdrop: BackdropMode, is_dark: bool) {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
+
+/// Enables native Windows 11 Dark / Light mode for Win32 popup context menus (uxtheme.dll ordinals 135 & 136)
+pub fn enable_dark_mode_menus(is_dark: bool) {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    unsafe {
+        let wux = to_wide_null("uxtheme.dll");
+        if let Ok(hux) = LoadLibraryW(PCWSTR(wux.as_ptr())) {
+            // Ordinal 135: SetPreferredAppMode (1=AllowDark, 2=ForceDark, 3=ForceLight)
+            if let Some(p135) = GetProcAddress(hux, windows::core::PCSTR(135usize as *const u8)) {
+                let f: extern "system" fn(i32) -> i32 = std::mem::transmute(p135);
+                f(if is_dark { 2 } else { 3 });
+            }
+            // Ordinal 136: FlushMenuThemes
+            if let Some(p136) = GetProcAddress(hux, windows::core::PCSTR(136usize as *const u8)) {
+                let f: extern "system" fn() = std::mem::transmute(p136);
+                f();
+            }
+        }
+    }
+}
+
+/// Loads crisp 32x32 (big) and 16x16 (small) app icons from Assets\app.ico or embedded resource #1
+pub fn load_app_icons() -> (windows::Win32::UI::WindowsAndMessaging::HICON, windows::Win32::UI::WindowsAndMessaging::HICON) {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{LoadImageW, HICON, IMAGE_ICON, LR_LOADFROMFILE};
+    unsafe {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                for cand in [dir.join("Assets").join("app.ico"), dir.join("app.ico")] {
+                    if cand.exists() {
+                        let wp = to_wide_null(&cand.to_string_lossy());
+                        let big = LoadImageW(None, PCWSTR(wp.as_ptr()), IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+                            .map(|h| HICON(h.0))
+                            .unwrap_or_default();
+                        let small = LoadImageW(None, PCWSTR(wp.as_ptr()), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+                            .map(|h| HICON(h.0))
+                            .unwrap_or(big);
+                        if !big.is_invalid() {
+                            return (big, small);
+                        }
+                    }
+                }
+            }
+        }
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let big = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, 32, 32, Default::default())
+            .map(|h| HICON(h.0))
+            .unwrap_or_default();
+        let small = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, 16, 16, Default::default())
+            .map(|h| HICON(h.0))
+            .unwrap_or(big);
+        (big, small)
+    }
+}
+
+pub fn apply_window_icons(hwnd: HWND) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
+    let (big, small) = load_app_icons();
+    unsafe {
+        if !big.is_invalid() {
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(big.0 as isize));
+        }
+        if !small.is_invalid() {
+            let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(small.0 as isize));
+        }
+    }
+}

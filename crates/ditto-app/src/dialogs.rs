@@ -239,6 +239,7 @@ pub fn show_text_modal(
         }
 
         let dark_i: i32 = if dark { 1 } else { 0 };
+        crate::theme::apply_window_icons(hwnd);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_i as *const _ as *const _, 4);
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);

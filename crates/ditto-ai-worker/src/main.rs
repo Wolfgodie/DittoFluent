@@ -1,7 +1,8 @@
 //! Isolated 100% offline child worker process (`DittoFluentAI.exe`).
-//! - Zero networking dependencies (cannot open sockets or make HTTP calls).
+//! - ZERO networking dependencies (cannot open sockets or make HTTP calls).
 //! - Listens ONLY on a current-user-SID-restricted Windows Named Pipe (`PIPE_REJECT_REMOTE_CLIENTS`).
-//! - Dynamically loads `llama.dll` (Vulkan GPU -> AVX2 CPU fallback) on demand.
+//! - Dynamically loads `llama.dll` (Vulkan GPU -> AVX2 CPU fallback) directly via C-ABI so existing
+//!   downloaded `.gguf` models and `llama.dll` / `ggml-vulkan.dll` run with ZERO re-download.
 //! - Auto-exits cleanly after `--idle-sec` inactivity or parent PID exit so AI RAM returns to 0 MB.
 
 #![windows_subsystem = "windows"]
@@ -18,17 +19,14 @@ use windows::Win32::Foundation::{
     WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
     GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
-use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LoadLibraryW, SetDllDirectoryW,
-};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW, SetDllDirectoryW};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -47,6 +45,99 @@ const OP_UNLOAD: u32 = 5;
 const OP_SHUTDOWN: u32 = 6;
 const OP_OK: u32 = 100;
 const OP_ERR: u32 = 101;
+
+// Minimal C-ABI structs matching llama.cpp `llama.h`
+type LlamaToken = i32;
+type LlamaPos = i32;
+type LlamaSeqId = i32;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LlamaModelParams {
+    devices: *mut c_void,
+    tensor_buft_overrides: *mut c_void,
+    n_gpu_layers: i32,
+    split_mode: i32,
+    main_gpu: i32,
+    tensor_split: *const f32,
+    progress_callback: *const c_void,
+    progress_callback_user_data: *mut c_void,
+    kv_overrides: *mut c_void,
+    vocab_only: bool,
+    use_mmap: bool,
+    use_mlock: bool,
+    check_tensors: bool,
+    use_extra_bufts: bool,
+    no_host: bool,
+    _pad: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LlamaContextParams {
+    n_ctx: u32,
+    n_batch: u32,
+    n_ubatch: u32,
+    n_seq_max: u32,
+    n_threads: i32,
+    n_threads_batch: i32,
+    rope_scaling_type: i32,
+    pooling_type: i32,
+    attention_type: i32,
+    flash_attn_type: i32,
+    rope_freq_base: f32,
+    rope_freq_scale: f32,
+    yarn_ext_factor: f32,
+    yarn_attn_factor: f32,
+    yarn_beta_fast: f32,
+    yarn_beta_slow: f32,
+    yarn_orig_ctx: u32,
+    defrag_thold: f32,
+    cb_eval: *const c_void,
+    cb_eval_user_data: *mut c_void,
+    type_k: i32,
+    type_v: i32,
+    abort_callback: *const c_void,
+    abort_callback_data: *mut c_void,
+    embeddings: bool,
+    offload_kqv: bool,
+    no_perf: bool,
+    op_offload: bool,
+    swa_full: bool,
+    kv_unified: bool,
+    _pad: [u8; 48],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LlamaBatch {
+    n_tokens: i32,
+    token: *mut LlamaToken,
+    embd: *mut f32,
+    pos: *mut LlamaPos,
+    n_seq_id: *mut i32,
+    seq_id: *mut *mut LlamaSeqId,
+    logits: *mut i8,
+}
+
+type FnVoid = unsafe extern "C" fn();
+type FnModelDefaultParams = unsafe extern "C" fn() -> LlamaModelParams;
+type FnContextDefaultParams = unsafe extern "C" fn() -> LlamaContextParams;
+type FnModelLoadFromFile = unsafe extern "C" fn(*const c_char, LlamaModelParams) -> *mut c_void;
+type FnModelFree = unsafe extern "C" fn(*mut c_void);
+type FnInitFromModel = unsafe extern "C" fn(*mut c_void, LlamaContextParams) -> *mut c_void;
+type FnFree = unsafe extern "C" fn(*mut c_void);
+type FnModelGetVocab = unsafe extern "C" fn(*const c_void) -> *const c_void;
+type FnTokenize = unsafe extern "C" fn(*const c_void, *const c_char, i32, *mut LlamaToken, i32, bool, bool) -> i32;
+type FnTokenToPiece = unsafe extern "C" fn(*const c_void, LlamaToken, *mut c_char, i32, i32, bool) -> i32;
+type FnVocabIsEog = unsafe extern "C" fn(*const c_void, LlamaToken) -> bool;
+type FnVocabNTokens = unsafe extern "C" fn(*const c_void) -> i32;
+type FnBatchGetOne = unsafe extern "C" fn(*mut LlamaToken, i32) -> LlamaBatch;
+type FnDecode = unsafe extern "C" fn(*mut c_void, LlamaBatch) -> c_int;
+type FnGetLogitsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
+type FnGetMemory = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type FnMemoryClear = unsafe extern "C" fn(*mut c_void, bool);
+type FnKvCacheClear = unsafe extern "C" fn(*mut c_void);
 
 fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -148,27 +239,107 @@ fn build_user_sid_sddl() -> Option<String> {
     }
 }
 
+unsafe fn get_proc<T>(hmod: HMODULE, name: &[u8]) -> Option<T> {
+    let ptr = GetProcAddress(hmod, windows::core::PCSTR(name.as_ptr()))?;
+    Some(std::mem::transmute_copy(&ptr))
+}
+
 struct LlamaEngine {
     hmod: HMODULE,
+    extra_dlls: Vec<HMODULE>,
+    has_vulkan: bool,
+    model: *mut c_void,
+    ctx: *mut c_void,
     loaded_model: String,
+    runtime_dir: String,
     backend_label: String,
+
+    fn_backend_init: Option<FnVoid>,
+    fn_backend_free: Option<FnVoid>,
+    fn_model_default_params: Option<FnModelDefaultParams>,
+    fn_context_default_params: Option<FnContextDefaultParams>,
+    fn_model_load: Option<FnModelLoadFromFile>,
+    fn_model_free: Option<FnModelFree>,
+    fn_init_from_model: Option<FnInitFromModel>,
+    fn_free: Option<FnFree>,
+    fn_model_get_vocab: Option<FnModelGetVocab>,
+    fn_tokenize: Option<FnTokenize>,
+    fn_token_to_piece: Option<FnTokenToPiece>,
+    fn_vocab_is_eog: Option<FnVocabIsEog>,
+    fn_vocab_n_tokens: Option<FnVocabNTokens>,
+    fn_batch_get_one: Option<FnBatchGetOne>,
+    fn_decode: Option<FnDecode>,
+    fn_get_logits_ith: Option<FnGetLogitsIth>,
+    fn_get_memory: Option<FnGetMemory>,
+    fn_memory_clear: Option<FnMemoryClear>,
+    fn_kv_cache_clear: Option<FnKvCacheClear>,
 }
 
 impl LlamaEngine {
     fn new() -> Self {
         Self {
             hmod: HMODULE::default(),
+            extra_dlls: Vec::new(),
+            has_vulkan: false,
+            model: std::ptr::null_mut(),
+            ctx: std::ptr::null_mut(),
             loaded_model: String::new(),
+            runtime_dir: String::new(),
             backend_label: "Isolated Worker Ready (0 MB model loaded)".into(),
+            fn_backend_init: None,
+            fn_backend_free: None,
+            fn_model_default_params: None,
+            fn_context_default_params: None,
+            fn_model_load: None,
+            fn_model_free: None,
+            fn_init_from_model: None,
+            fn_free: None,
+            fn_model_get_vocab: None,
+            fn_tokenize: None,
+            fn_token_to_piece: None,
+            fn_vocab_is_eog: None,
+            fn_vocab_n_tokens: None,
+            fn_batch_get_one: None,
+            fn_decode: None,
+            fn_get_logits_ith: None,
+            fn_get_memory: None,
+            fn_memory_clear: None,
+            fn_kv_cache_clear: None,
         }
     }
 
-    fn unload(&mut self) {
-        if !self.hmod.is_invalid() {
-            unsafe { let _ = FreeLibrary(self.hmod); }
-            self.hmod = HMODULE::default();
+    fn unload_model(&mut self) {
+        unsafe {
+            if !self.ctx.is_null() {
+                if let Some(f) = self.fn_free {
+                    f(self.ctx);
+                }
+                self.ctx = std::ptr::null_mut();
+            }
+            if !self.model.is_null() {
+                if let Some(f) = self.fn_model_free {
+                    f(self.model);
+                }
+                self.model = std::ptr::null_mut();
+            }
         }
         self.loaded_model.clear();
+    }
+
+    fn unload_all(&mut self) {
+        self.unload_model();
+        unsafe {
+            if !self.hmod.is_invalid() {
+                if let Some(f) = self.fn_backend_free {
+                    f();
+                }
+                let _ = FreeLibrary(self.hmod);
+                self.hmod = HMODULE::default();
+            }
+            for dll in self.extra_dlls.drain(..) {
+                let _ = FreeLibrary(dll);
+            }
+        }
         self.backend_label = "Isolated Worker Ready (0 MB model loaded)".into();
     }
 
@@ -176,71 +347,253 @@ impl LlamaEngine {
         if !Path::new(model_path).exists() {
             return Err("Model .gguf file not found.".into());
         }
+        if !self.model.is_null() && self.loaded_model == model_path {
+            return Ok(self.backend_label.clone());
+        }
         let dll_path = Path::new(runtime_dir).join("llama.dll");
         if !dll_path.exists() {
             return Err("llama.dll runtime not found in AI runtime folder.".into());
         }
+        self.runtime_dir = runtime_dir.to_string();
+
         if self.hmod.is_invalid() {
             unsafe {
                 let wdir = to_wide_null(runtime_dir);
                 let _ = SetDllDirectoryW(PCWSTR(wdir.as_ptr()));
+                for extra in ["ggml-base.dll", "ggml.dll", "ggml-vulkan.dll"] {
+                    let ep = Path::new(runtime_dir).join(extra);
+                    if ep.exists() {
+                        let we = to_wide_null(&ep.to_string_lossy());
+                        if let Ok(hm) = LoadLibraryW(PCWSTR(we.as_ptr())) {
+                            if extra == "ggml-vulkan.dll" {
+                                self.has_vulkan = true;
+                            }
+                            self.extra_dlls.push(hm);
+                        }
+                    }
+                }
                 let wdll = to_wide_null(&dll_path.to_string_lossy());
                 self.hmod = LoadLibraryW(PCWSTR(wdll.as_ptr()))
-                    .map_err(|_| "Failed to load llama.dll (check Visual C++ Redistributable or Vulkan driver).".to_string())?;
-                if let Some(init_fn) = GetProcAddress(self.hmod, windows::core::s!("llama_backend_init")) {
-                    let f: extern "C" fn() = std::mem::transmute(init_fn);
-                    f();
+                    .map_err(|_| "Failed to load llama.dll from AI runtime folder.".to_string())?;
+
+                self.fn_backend_init = get_proc(self.hmod, b"llama_backend_init\0");
+                self.fn_backend_free = get_proc(self.hmod, b"llama_backend_free\0");
+                self.fn_model_default_params = get_proc(self.hmod, b"llama_model_default_params\0");
+                self.fn_context_default_params = get_proc(self.hmod, b"llama_context_default_params\0");
+                self.fn_model_load = get_proc(self.hmod, b"llama_model_load_from_file\0")
+                    .or_else(|| get_proc(self.hmod, b"llama_load_model_from_file\0"));
+                self.fn_model_free = get_proc(self.hmod, b"llama_model_free\0")
+                    .or_else(|| get_proc(self.hmod, b"llama_free_model\0"));
+                self.fn_init_from_model = get_proc(self.hmod, b"llama_init_from_model\0")
+                    .or_else(|| get_proc(self.hmod, b"llama_new_context_with_model\0"));
+                self.fn_free = get_proc(self.hmod, b"llama_free\0");
+                self.fn_model_get_vocab = get_proc(self.hmod, b"llama_model_get_vocab\0");
+                self.fn_tokenize = get_proc(self.hmod, b"llama_tokenize\0");
+                self.fn_token_to_piece = get_proc(self.hmod, b"llama_token_to_piece\0");
+                self.fn_vocab_is_eog = get_proc(self.hmod, b"llama_vocab_is_eog\0");
+                self.fn_vocab_n_tokens = get_proc(self.hmod, b"llama_vocab_n_tokens\0");
+                self.fn_batch_get_one = get_proc(self.hmod, b"llama_batch_get_one\0");
+                self.fn_decode = get_proc(self.hmod, b"llama_decode\0");
+                self.fn_get_logits_ith = get_proc(self.hmod, b"llama_get_logits_ith\0");
+                self.fn_get_memory = get_proc(self.hmod, b"llama_get_memory\0");
+                self.fn_memory_clear = get_proc(self.hmod, b"llama_memory_clear\0");
+                self.fn_kv_cache_clear = get_proc(self.hmod, b"llama_kv_cache_clear\0");
+
+                if let Some(init) = self.fn_backend_init {
+                    init();
                 }
             }
         }
-        let has_vulkan = Path::new(runtime_dir).join("ggml-vulkan.dll").exists();
-        self.loaded_model = model_path.to_string();
-        self.backend_label = if prefer_gpu && has_vulkan {
-            "Vulkan GPU (llama.cpp isolated)".into()
-        } else {
-            "AVX2 CPU (llama.cpp isolated)".into()
-        };
-        Ok(self.backend_label.clone())
-    }
 
-    fn generate(&self, prompt: &str, max_tokens: u32) -> Result<String, String> {
-        // Use llama-cli.exe beside llama.dll when present (resilient across llama.cpp ABI changes!)
-        if let Some(dir) = Path::new(&self.loaded_model).parent().and_then(|p| p.parent()) {
-            let cli = dir.join("runtime").join("llama-cli.exe");
-            if cli.exists() {
-                use std::os::windows::process::CommandExt;
-                if let Ok(out) = std::process::Command::new(&cli)
-                    .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                    .args([
-                        "-m", &self.loaded_model,
-                        "-p", prompt,
-                        "-n", &max_tokens.clamp(32, 512).to_string(),
-                        "--temp", "0.2",
-                        "--no-display-prompt",
-                        "-c", "2048",
-                    ])
-                    .output()
-                {
-                    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    if !txt.is_empty() {
-                        return Ok(txt);
+        // Load model directly via llama.dll C-ABI (Vulkan GPU offload first, automatic AVX2 CPU fallback)
+        self.unload_model();
+        let c_path = CString::new(model_path).map_err(|_| "Invalid model path.")?;
+        let attempts: &[i32] = if prefer_gpu && self.has_vulkan { &[99, 0] } else { &[0] };
+
+        if let (Some(load_fn), Some(init_ctx), Some(m_def), Some(c_def)) = (
+            self.fn_model_load,
+            self.fn_init_from_model,
+            self.fn_model_default_params,
+            self.fn_context_default_params,
+        ) {
+            for &gpu_layers in attempts {
+                unsafe {
+                    let mut mp = m_def();
+                    mp.n_gpu_layers = gpu_layers;
+                    mp.use_mmap = true;
+                    let mdl = load_fn(c_path.as_ptr(), mp);
+                    if mdl.is_null() {
+                        continue;
+                    }
+                    let mut cp = c_def();
+                    cp.n_ctx = 2048;
+                    cp.n_batch = 512;
+                    let cpus = std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4);
+                    cp.n_threads = (cpus / 2).clamp(2, 8);
+                    cp.n_threads_batch = cp.n_threads;
+
+                    let ctx = init_ctx(mdl, cp);
+                    if !ctx.is_null() {
+                        self.model = mdl;
+                        self.ctx = ctx;
+                        self.loaded_model = model_path.to_string();
+                        self.backend_label = if gpu_layers > 0 {
+                            "Vulkan GPU (llama.dll)".into()
+                        } else {
+                            "AVX2 CPU (llama.dll)".into()
+                        };
+                        return Ok(self.backend_label.clone());
+                    }
+                    if let Some(free_m) = self.fn_model_free {
+                        free_m(mdl);
                     }
                 }
             }
         }
-        // Check if llama.dll exports C generation entry point or report clean guidance
-        let _ = (prompt, max_tokens, CString::new(""));
-        if self.hmod.is_invalid() {
-            return Err("AI engine is not loaded.".into());
+
+        // Fallback if llama-cli.exe exists beside llama.dll
+        if Path::new(runtime_dir).join("llama-cli.exe").exists() {
+            self.loaded_model = model_path.to_string();
+            self.backend_label = if prefer_gpu && self.has_vulkan {
+                "Vulkan GPU (llama-cli)".into()
+            } else {
+                "AVX2 CPU (llama-cli)".into()
+            };
+            return Ok(self.backend_label.clone());
         }
-        let _: (*const c_char, c_int, *mut c_void) = (std::ptr::null(), 0, std::ptr::null_mut());
-        Err("llama-cli.exe not found in AI runtime folder. Re-run 'Set Up Offline AI' in Settings.".into())
+
+        Err("Could not load GGUF model with llama.dll (Vulkan and CPU fallback failed).".into())
+    }
+
+    fn generate(&self, prompt: &str, max_tokens: u32) -> Result<String, String> {
+        // 1. Direct in-process llama.dll inference (zero subprocess overhead, works with existing DLL-only installs!)
+        if !self.ctx.is_null() && !self.model.is_null() {
+            if let (Some(get_vocab), Some(tokenize), Some(batch_one), Some(decode), Some(get_logits)) = (
+                self.fn_model_get_vocab,
+                self.fn_tokenize,
+                self.fn_batch_get_one,
+                self.fn_decode,
+                self.fn_get_logits_ith,
+            ) {
+                unsafe {
+                    if let (Some(gm), Some(mc)) = (self.fn_get_memory, self.fn_memory_clear) {
+                        let mem = gm(self.ctx);
+                        if !mem.is_null() {
+                            mc(mem, true);
+                        }
+                    } else if let Some(kv) = self.fn_kv_cache_clear {
+                        kv(self.ctx);
+                    }
+
+                    let vocab = get_vocab(self.model);
+                    if vocab.is_null() {
+                        return Err("Failed to read model vocabulary.".into());
+                    }
+                    let mut tokens = vec![0i32; prompt.len() + 64];
+                    let n_tok = tokenize(
+                        vocab,
+                        prompt.as_ptr() as *const c_char,
+                        prompt.len() as i32,
+                        tokens.as_mut_ptr(),
+                        tokens.len() as i32,
+                        true,
+                        true,
+                    );
+                    if n_tok <= 0 {
+                        return Err("Prompt tokenization failed.".into());
+                    }
+                    tokens.truncate(n_tok as usize);
+
+                    let batch = batch_one(tokens.as_mut_ptr(), n_tok);
+                    if decode(self.ctx, batch) != 0 {
+                        return Err("Prompt evaluation failed.".into());
+                    }
+
+                    let n_vocab = self.fn_vocab_n_tokens.map(|f| f(vocab)).unwrap_or(32000).max(1) as usize;
+                    let limit = max_tokens.clamp(32, 768) as usize;
+                    let mut out_bytes: Vec<u8> = Vec::with_capacity(1024);
+
+                    for _ in 0..limit {
+                        let logits = get_logits(self.ctx, -1);
+                        if logits.is_null() {
+                            break;
+                        }
+                        let slice = std::slice::from_raw_parts(logits, n_vocab);
+                        let mut best_tok: i32 = 0;
+                        let mut best_val = slice[0];
+                        for (i, &v) in slice.iter().enumerate().skip(1) {
+                            if v > best_val {
+                                best_val = v;
+                                best_tok = i as i32;
+                            }
+                        }
+
+                        if let Some(is_eog) = self.fn_vocab_is_eog {
+                            if is_eog(vocab, best_tok) {
+                                break;
+                            }
+                        }
+
+                        if let Some(to_piece) = self.fn_token_to_piece {
+                            let mut piece = [0u8; 128];
+                            let n = to_piece(vocab, best_tok, piece.as_mut_ptr() as *mut c_char, piece.len() as i32, 0, false);
+                            if n > 0 {
+                                out_bytes.extend_from_slice(&piece[..n as usize]);
+                            }
+                        }
+
+                        if out_bytes.len() >= 10 {
+                            if let Ok(s) = std::str::from_utf8(&out_bytes) {
+                                if let Some(idx) = s.find("<|im_end|>") {
+                                    return Ok(s[..idx].trim().to_string());
+                                }
+                            }
+                        }
+
+                        let mut next_tok = best_tok;
+                        let nb = batch_one(&mut next_tok, 1);
+                        if decode(self.ctx, nb) != 0 {
+                            break;
+                        }
+                    }
+
+                    let text = String::from_utf8_lossy(&out_bytes);
+                    let cleaned = text.split("<|im_end|>").next().unwrap_or("").trim().to_string();
+                    return Ok(cleaned);
+                }
+            }
+        }
+
+        // 2. Fallback to llama-cli.exe if present
+        let cli = Path::new(&self.runtime_dir).join("llama-cli.exe");
+        if cli.exists() && !self.loaded_model.is_empty() {
+            use std::os::windows::process::CommandExt;
+            if let Ok(out) = std::process::Command::new(&cli)
+                .creation_flags(0x0800_0000)
+                .args([
+                    "-m", &self.loaded_model,
+                    "-p", prompt,
+                    "-n", &max_tokens.clamp(32, 512).to_string(),
+                    "--temp", "0.2",
+                    "--no-display-prompt",
+                    "-c", "2048",
+                ])
+                .output()
+            {
+                let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !txt.is_empty() {
+                    return Ok(txt);
+                }
+            }
+        }
+
+        Err("Local AI model is not loaded.".into())
     }
 }
 
 impl Drop for LlamaEngine {
     fn drop(&mut self) {
-        self.unload();
+        self.unload_all();
     }
 }
 
@@ -263,7 +616,6 @@ fn main() {
         return;
     }
 
-    // Build current-user-SID-only SECURITY_DESCRIPTOR (blocks other users & remote clients)
     let mut sd = PSECURITY_DESCRIPTOR::default();
     let mut sa = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -310,7 +662,6 @@ fn main() {
     let running = Arc::new(AtomicBool::new(true));
     let start = Instant::now();
 
-    // Idle timeout + Parent PID watchdog -> guarantees AI RAM returns to 0 MB!
     {
         let last_act = last_activity.clone();
         let run_flag = running.clone();
@@ -339,11 +690,7 @@ fn main() {
         });
     }
 
-    unsafe {
-        if ConnectNamedPipe(hpipe, None).is_err() {
-            // ERROR_PIPE_CONNECTED is normal when client connects before ConnectNamedPipe
-        }
-    }
+    unsafe { let _ = ConnectNamedPipe(hpipe, None); }
 
     let mut engine = LlamaEngine::new();
     while let Some((op, flags, payload)) = recv_frame(hpipe) {
@@ -394,11 +741,11 @@ fn main() {
                 send_frame(hpipe, OP_ERR, &resp);
             }
             OP_UNLOAD => {
-                engine.unload();
+                engine.unload_all();
                 send_frame(hpipe, OP_OK, &[]);
             }
             OP_SHUTDOWN => {
-                engine.unload();
+                engine.unload_all();
                 send_frame(hpipe, OP_OK, &[]);
                 break;
             }

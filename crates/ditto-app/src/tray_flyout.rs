@@ -1,0 +1,332 @@
+//! Native GPU-rendered Fluent Design 2 Tray Flyout Menu (Direct2D + DirectWrite + DWM Mica/Acrylic)
+//! Matches the app's exact Light/Dark theme, Windows Accent color, and rounded geometry.
+
+use crate::d2d::{pt_in_rect, rect, D2dSurface, FontKind, HAlign, VAlign};
+use crate::theme::{apply_dwm_backdrop, FluentTheme};
+use ditto_core::settings::to_wide_null;
+use ditto_core::AppController;
+use std::sync::Arc;
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, EndPaint, GetMonitorInfoW, InvalidateRect, MonitorFromPoint, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, IsWindow,
+    LoadCursorW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, SWP_SHOWWINDOW,
+    SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+#[derive(Clone, Copy)]
+pub enum TrayAction {
+    OpenMain,
+    TogglePause,
+    PasteQueueNext,
+    OpenSettings,
+    OpenOfflineAi,
+    CheckUpdates,
+    TrimRam,
+    Quit,
+}
+
+enum MenuRow {
+    Item {
+        glyph: &'static str,
+        label: String,
+        shortcut: &'static str,
+        action: TrayAction,
+        danger: bool,
+    },
+    Separator,
+}
+
+struct FlyoutState {
+    hwnd: HWND,
+    surface: Option<D2dSurface>,
+    theme: FluentTheme,
+    width: f32,
+    height: f32,
+    dpi: f32,
+    rows: Vec<MenuRow>,
+    hits: Vec<(D2D_RECT_F, TrayAction)>,
+    hover_pt: (f32, f32),
+    on_action: Box<dyn FnOnce(TrayAction)>,
+    action_taken: bool,
+}
+
+static ACTIVE_FLYOUT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+pub fn show_tray_flyout<F>(ctrl: &Arc<AppController>, anchor_screen_pt: POINT, on_action: F)
+where
+    F: FnOnce(TrayAction) + 'static,
+{
+    unsafe {
+        // Close any previous flyout cleanly
+        let prev = ACTIVE_FLYOUT.swap(0, std::sync::atomic::Ordering::SeqCst);
+        if prev != 0 {
+            let ph = HWND(prev as *mut _);
+            if IsWindow(ph).as_bool() {
+                let _ = DestroyWindow(ph);
+            }
+        }
+
+        let (tm, bd, paused) = {
+            let sm = ctrl.settings.lock().unwrap();
+            let s = sm.settings();
+            (s.theme_mode, s.backdrop_mode, s.capture_paused)
+        };
+        let q_len = ctrl.queue_snapshot().len();
+        let theme = FluentTheme::resolve(tm, bd);
+
+        let rows = vec![
+            MenuRow::Item {
+                glyph: "\u{E77F}",
+                label: "Open DittoFluent".into(),
+                shortcut: "Ctrl+`",
+                action: TrayAction::OpenMain,
+                danger: false,
+            },
+            MenuRow::Item {
+                glyph: if paused { "\u{E768}" } else { "\u{E769}" },
+                label: if paused { "Resume Capture".into() } else { "Pause Capture".into() },
+                shortcut: "",
+                action: TrayAction::TogglePause,
+                danger: false,
+            },
+            MenuRow::Item {
+                glyph: "\u{E8FD}",
+                label: if q_len > 0 { format!("Paste Next ({})", q_len) } else { "Paste Queue Next".into() },
+                shortcut: "Ctrl+Alt+V",
+                action: TrayAction::PasteQueueNext,
+                danger: false,
+            },
+            MenuRow::Separator,
+            MenuRow::Item {
+                glyph: "\u{E713}",
+                label: "Settings".into(),
+                shortcut: "Ctrl+,",
+                action: TrayAction::OpenSettings,
+                danger: false,
+            },
+            MenuRow::Item {
+                glyph: "\u{E99A}",
+                label: "Offline AI & OCR".into(),
+                shortcut: "",
+                action: TrayAction::OpenOfflineAi,
+                danger: false,
+            },
+            MenuRow::Item {
+                glyph: "\u{E895}",
+                label: "Check for Updates".into(),
+                shortcut: "",
+                action: TrayAction::CheckUpdates,
+                danger: false,
+            },
+            MenuRow::Item {
+                glyph: "\u{E9D9}",
+                label: "Optimize RAM Now".into(),
+                shortcut: "",
+                action: TrayAction::TrimRam,
+                danger: false,
+            },
+            MenuRow::Separator,
+            MenuRow::Item {
+                glyph: "\u{E7E8}",
+                label: "Quit DittoFluent".into(),
+                shortcut: "",
+                action: TrayAction::Quit,
+                danger: true,
+            },
+        ];
+
+        let logical_w = 248.0f32;
+        let logical_h = 16.0
+            + rows
+                .iter()
+                .map(|r| match r {
+                    MenuRow::Item { .. } => 34.0,
+                    MenuRow::Separator => 11.0,
+                })
+                .sum::<f32>();
+
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide_null("DittoFluentTrayFlyout");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_HREDRAW | CS_VREDRAW,
+            lpfnWndProc: Some(flyout_wnd_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: PCWSTR(cls.as_ptr()),
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&wc);
+
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            logical_w as i32,
+            logical_h as i32,
+            HWND::default(),
+            None,
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
+        if hwnd.0.is_null() {
+            return;
+        }
+
+        apply_dwm_backdrop(hwnd, bd, theme.is_dark);
+
+        let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+        let wpx = (logical_w * dpi / 96.0).round() as i32;
+        let hpx = (logical_h * dpi / 96.0).round() as i32;
+
+        // Position cleanly above the taskbar near the cursor without clipping off-screen
+        let hmon = MonitorFromPoint(anchor_screen_pt, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(hmon, &mut mi);
+        let wa = mi.rcWork;
+        let x = (anchor_screen_pt.x - wpx / 2).clamp(wa.left + 8, (wa.right - wpx - 8).max(wa.left + 8));
+        let y = (anchor_screen_pt.y - hpx - 10).clamp(wa.top + 8, (wa.bottom - hpx - 8).max(wa.top + 8));
+
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, wpx, hpx, SWP_SHOWWINDOW);
+
+        let mut rc = RECT::default();
+        let _ = GetClientRect(hwnd, &mut rc);
+        let cw = (rc.right - rc.left).max(1) as u32;
+        let ch = (rc.bottom - rc.top).max(1) as u32;
+        let surface = D2dSurface::new(hwnd, cw, ch, dpi).ok();
+
+        let state = Box::new(FlyoutState {
+            hwnd,
+            surface,
+            theme,
+            width: cw as f32 * 96.0 / dpi,
+            height: ch as f32 * 96.0 / dpi,
+            dpi,
+            rows,
+            hits: Vec::new(),
+            hover_pt: (-1.0, -1.0),
+            on_action: Box::new(on_action),
+            action_taken: false,
+        });
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
+        ACTIVE_FLYOUT.store(hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
+
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = InvalidateRect(hwnd, None, false);
+    }
+}
+
+impl FlyoutState {
+    fn paint(&mut self) {
+        let Some(mut surf) = self.surface.take() else { return; };
+        self.hits.clear();
+        let t = self.theme;
+        surf.begin_draw(t.window_tint);
+        surf.stroke_rounded_rect(rect(0.5, 0.5, self.width - 1.0, self.height - 1.0), 8.0, 1.0, t.border_card);
+
+        let mut y = 8.0;
+        for row in &self.rows {
+            match row {
+                MenuRow::Separator => {
+                    surf.draw_line(12.0, y + 5.0, self.width - 12.0, y + 5.0, 1.0, t.divider);
+                    y += 11.0;
+                }
+                MenuRow::Item { glyph, label, shortcut, action, danger } => {
+                    let r = rect(6.0, y, self.width - 12.0, 32.0);
+                    let hov = pt_in_rect(self.hover_pt.0, self.hover_pt.1, r);
+                    if hov {
+                        let bg = if *danger { t.danger.with_alpha(0.18) } else { t.surface_card_hover };
+                        surf.fill_rounded_rect(r, 6.0, bg);
+                    }
+                    let fg = if *danger { t.danger } else { t.text_primary };
+                    let ic = if *danger { t.danger } else if hov { t.accent } else { t.text_secondary };
+                    surf.draw_text(glyph, rect(r.left + 8.0, r.top, 22.0, 32.0), FontKind::Icon, 13.5, ic, HAlign::Center, VAlign::Center, false);
+                    let sc_w = if shortcut.is_empty() { 0.0 } else { 64.0 };
+                    surf.draw_text(label, rect(r.left + 36.0, r.top, (r.right - r.left - 44.0 - sc_w).max(60.0), 32.0), FontKind::Regular, 12.5, fg, HAlign::Left, VAlign::Center, false);
+                    if !shortcut.is_empty() {
+                        surf.draw_text(shortcut, rect(r.right - sc_w - 8.0, r.top, sc_w, 32.0), FontKind::Regular, 10.5, t.text_tertiary, HAlign::Right, VAlign::Center, false);
+                    }
+                    self.hits.push((r, *action));
+                    y += 34.0;
+                }
+            }
+        }
+        surf.end_draw();
+        self.surface = Some(surf);
+    }
+}
+
+unsafe extern "system" fn flyout_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FlyoutState;
+    if !ptr.is_null() {
+        let st = &mut *ptr;
+        match msg {
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let _ = BeginPaint(hwnd, &mut ps);
+                st.paint();
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                st.hover_pt = (lx, ly);
+                let _ = InvalidateRect(hwnd, None, false);
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                if let Some(&(_, act)) = st.hits.iter().find(|(r, _)| pt_in_rect(lx, ly, *r)) {
+                    st.action_taken = true;
+                    // Take callback safely by replacing with a no-op before DestroyWindow
+                    let cb = std::mem::replace(&mut st.on_action, Box::new(|_| {}));
+                    let _ = DestroyWindow(hwnd);
+                    cb(act);
+                    return LRESULT(0);
+                }
+            }
+            WM_KEYDOWN if wparam.0 == 0x1B => {
+                let _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            }
+            WM_ACTIVATE => {
+                if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                    let _ = DestroyWindow(hwnd);
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                let _ = DestroyWindow(hwnd);
+                return LRESULT(0);
+            }
+            WM_DESTROY => {
+                let _ = ACTIVE_FLYOUT.compare_exchange(hwnd.0 as isize, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::Relaxed);
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                drop(Box::from_raw(ptr));
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}

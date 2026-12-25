@@ -416,8 +416,30 @@ impl SettingsManager {
     }
 
     pub fn apply_startup_registration(&self, enable: bool, elevated: bool) {
+        use std::os::windows::process::CommandExt;
         let subkey = to_wide_null("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
         let name = to_wide_null("DittoFluent");
+
+        // Handle elevated Task Scheduler registration cleanly when elevated, with automatic HKCU\Run fallback
+        let mut scheduled_ok = false;
+        if enable && elevated {
+            if let Ok(exe) = std::env::current_exe() {
+                let tr = format!("\"{}\" --minimized", exe.to_string_lossy());
+                if let Ok(st) = std::process::Command::new("schtasks.exe")
+                    .creation_flags(0x0800_0000)
+                    .args(["/Create", "/TN", "DittoFluentElevatedStartup", "/TR", &tr, "/SC", "ONLOGON", "/RL", "HIGHEST", "/F"])
+                    .status()
+                {
+                    scheduled_ok = st.success();
+                }
+            }
+        } else if !enable || !elevated {
+            let _ = std::process::Command::new("schtasks.exe")
+                .creation_flags(0x0800_0000)
+                .args(["/Delete", "/TN", "DittoFluentElevatedStartup", "/F"])
+                .status();
+        }
+
         unsafe {
             let mut hkey = HKEY::default();
             if RegCreateKeyExW(
@@ -433,7 +455,7 @@ impl SettingsManager {
             )
             .is_ok()
             {
-                if enable && !elevated {
+                if enable && !scheduled_ok {
                     if let Ok(exe) = std::env::current_exe() {
                         let val = format!("\"{}\" --minimized", exe.to_string_lossy());
                         let wval = to_wide_null(&val);

@@ -1,6 +1,6 @@
 use crate::d2d::{pt_in_rect, rect, D2dSurface, FontKind, HAlign, VAlign};
 use crate::dialogs::{pick_folder, pick_open_file, pick_save_file, show_info_box, show_text_modal, DialogAction};
-use crate::theme::{apply_dwm_backdrop, FluentTheme};
+use crate::theme::{apply_dwm_backdrop, apply_window_icons, enable_dark_mode_menus, load_app_icons, FluentTheme};
 use ditto_core::models::*;
 use ditto_core::settings::to_wide_null;
 use ditto_core::smart_tools::format_bytes_pretty;
@@ -96,11 +96,14 @@ pub fn open_or_focus_settings(
 
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let cls = to_wide_null("DittoFluentSettingsWin");
+        let (hicon_big, hicon_sm) = load_app_icons();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(settings_wnd_proc),
             hInstance: hinst.into(),
+            hIcon: hicon_big,
+            hIconSm: hicon_sm,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: PCWSTR(cls.as_ptr()),
             ..Default::default()
@@ -132,6 +135,8 @@ pub fn open_or_focus_settings(
             (sm.settings().theme_mode, sm.settings().backdrop_mode)
         };
         let theme = FluentTheme::resolve(theme_mode, backdrop);
+        apply_window_icons(hwnd);
+        enable_dark_mode_menus(theme.is_dark);
         apply_dwm_backdrop(hwnd, backdrop, theme.is_dark);
 
         let dpi = GetDpiForWindow(hwnd).max(96) as f32;
@@ -184,6 +189,7 @@ impl SettingsWindowState {
             (sm.settings().theme_mode, sm.settings().backdrop_mode)
         };
         self.theme = FluentTheme::resolve(tm, bd);
+        enable_dark_mode_menus(self.theme.is_dark);
         apply_dwm_backdrop(self.hwnd, bd, self.theme.is_dark);
     }
 
