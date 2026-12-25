@@ -1,0 +1,4 @@
+/target/
+/releases/
+**/*.pdb
+**/*.log
