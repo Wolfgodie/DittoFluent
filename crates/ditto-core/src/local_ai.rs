@@ -576,7 +576,7 @@ impl LocalAiManager {
                 .find_worker_exe()
                 .ok_or("DittoFluentAI.exe worker not found.")?;
             let mut rand_bytes = [0u8; 8];
-            let _ = crate::cloud_sync::fill_random(&mut rand_bytes);
+            crate::cloud_sync::fill_random(&mut rand_bytes)?;
             let rand_hex: String = rand_bytes.iter().map(|b| format!("{:02x}", b)).collect();
             let pipe_name = format!(
                 "\\\\.\\pipe\\DittoFluentAI_{}_{}",

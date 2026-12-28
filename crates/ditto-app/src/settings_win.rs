@@ -74,6 +74,7 @@ pub struct SettingsWindowState {
     scroll_y: f32,
     content_h: f32,
     viewport_h: f32,
+    vp_rect: D2D_RECT_F,
     hover_pt: (f32, f32),
     hover_hit_idx: Option<usize>,
     hover_dd_idx: Option<usize>,
@@ -201,6 +202,7 @@ pub fn open_or_focus_settings(
             scroll_y: 0.0,
             content_h: 600.0,
             viewport_h: (hpx as f32 * 96.0 / dpi - 20.0).max(100.0),
+            vp_rect: rect(220.0, 10.0, 680.0, 660.0),
             hover_pt: (-1.0, -1.0),
             hover_hit_idx: None,
             hover_dd_idx: None,
@@ -607,6 +609,7 @@ impl SettingsWindowState {
         // Right scrollable content viewport
         let vp = rect(vp_left, vp_top, vp_w, (h - vp_top - 10.0).max(100.0));
         self.viewport_h = vp.bottom - vp.top;
+        self.vp_rect = vp;
         surf.push_clip(vp);
 
         let content_x = vp.left + 14.0;
@@ -1180,7 +1183,12 @@ impl SettingsWindowState {
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, h)| pt_in_rect(px, py, h.rect))
+            .find(|(_, h)| {
+                if h.is_content && !pt_in_rect(px, py, self.vp_rect) {
+                    return false;
+                }
+                pt_in_rect(px, py, h.rect)
+            })
             .map(|(i, h)| (i, h.rect, h.action.clone()));
         let Some((hit_idx, hit_rect, action)) = hit_info else { return; };
         self.focused_idx = Some(hit_idx);
@@ -1216,8 +1224,8 @@ impl SettingsWindowState {
                         let en = s.launch_at_startup;
                         let el = s.run_elevated;
                         sm.save();
-                        sm.apply_startup_registration(en, el);
                         drop(sm);
+                        ditto_core::settings::SettingsManager::apply_startup_registration_now(en, el);
                         (self.on_settings_changed)();
                         unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
                         return;
@@ -1227,9 +1235,9 @@ impl SettingsWindowState {
                         let en = s.launch_at_startup;
                         let el = s.run_elevated;
                         sm.save();
-                        sm.apply_startup_registration(en, el);
+                        drop(sm);
+                        ditto_core::settings::SettingsManager::apply_startup_registration_now(en, el);
                         if el && !ditto_core::tray_hotkey::is_current_process_elevated() {
-                            drop(sm);
                             if ditto_core::tray_hotkey::relaunch_elevated(true) {
                                 unsafe { PostQuitMessage(0); }
                             } else {
@@ -1238,6 +1246,9 @@ impl SettingsWindowState {
                             }
                             return;
                         }
+                        (self.on_settings_changed)();
+                        unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                        return;
                     }
                     "start_minimized" => s.start_minimized = !s.start_minimized,
                     "auto_paste_on_select" => s.auto_paste_on_select = !s.auto_paste_on_select,
@@ -1787,7 +1798,12 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
                         let _ = InvalidateRect(hwnd, None, false);
                     }
                 } else {
-                    let new_hit = st.hits.iter().rev().position(|h| pt_in_rect(x, y, h.rect)).map(|r| st.hits.len() - 1 - r);
+                    let new_hit = st.hits.iter().enumerate().rev().find(|(_, h)| {
+                        if h.is_content && !pt_in_rect(x, y, st.vp_rect) {
+                            return false;
+                        }
+                        pt_in_rect(x, y, h.rect)
+                    }).map(|(i, _)| i);
                     if new_hit != st.hover_hit_idx {
                         st.hover_hit_idx = new_hit;
                         let _ = InvalidateRect(hwnd, None, false);

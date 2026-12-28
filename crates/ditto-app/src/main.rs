@@ -134,10 +134,9 @@ fn main() {
                 )
             };
             theme::enable_dark_mode_menus(is_dark);
-            let c_sync = ctrl.clone();
+            let c_sync = (launch, elev);
             std::thread::spawn(move || {
-                let sm = c_sync.settings.lock().unwrap();
-                sm.apply_startup_registration(launch, elev);
+                ditto_core::settings::SettingsManager::apply_startup_registration_now(c_sync.0, c_sync.1);
             });
         }
 

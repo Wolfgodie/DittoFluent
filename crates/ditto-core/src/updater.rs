@@ -355,14 +355,26 @@ pub fn compute_file_sha256(path: &Path) -> Option<String> {
 }
 
 pub fn extract_sha256_for_asset(notes: &str, asset_name: &str) -> String {
+    let find_hex = |line: &str| -> Option<String> {
+        line.split(|c: char| !c.is_ascii_hexdigit())
+            .find(|tok| tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|tok| tok.to_ascii_uppercase())
+    };
     let needle = asset_name.to_ascii_lowercase();
+    if !needle.is_empty() {
+        for line in notes.lines() {
+            if line.to_ascii_lowercase().contains(&needle) {
+                if let Some(h) = find_hex(line) {
+                    return h;
+                }
+            }
+        }
+    }
     for line in notes.lines() {
         let low = line.to_ascii_lowercase();
-        if (!needle.is_empty() && low.contains(&needle)) || low.contains("sha256") || low.contains("sha-256") {
-            for tok in line.split(|c: char| !c.is_ascii_hexdigit()) {
-                if tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return tok.to_ascii_uppercase();
-                }
+        if low.contains("sha256") || low.contains("sha-256") {
+            if let Some(h) = find_hex(line) {
+                return h;
             }
         }
     }

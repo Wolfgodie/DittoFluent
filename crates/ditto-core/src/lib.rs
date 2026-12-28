@@ -792,8 +792,8 @@ mod tests {
         assert!(sentinel.exists());
         assert!(!rt_junk.exists());
 
-        // 10. extract_sha256_for_asset binds hash to asset/sha256 line
-        let notes = "random commit 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nDittoFluent-Setup-v2.0.1-win-x64.exe: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        // 10. extract_sha256_for_asset prefers asset-matched line over earlier generic sha256 line
+        let notes = "OtherFile-sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nDittoFluent-Setup-v2.0.1-win-x64.exe: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
         assert_eq!(
             updater::extract_sha256_for_asset(notes, "DittoFluent-Setup-v2.0.1-win-x64.exe"),
             "DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF"

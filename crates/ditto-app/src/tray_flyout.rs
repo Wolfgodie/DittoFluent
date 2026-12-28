@@ -291,125 +291,128 @@ impl FlyoutState {
         self.surface = Some(surf);
     }
 
-    fn invoke_action(&mut self, hwnd: HWND, act: TrayAction) {
-        let cb = std::mem::replace(&mut self.on_action, Box::new(|_| {}));
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
-        cb(act);
+    fn take_callback(&mut self) -> Box<dyn FnOnce(TrayAction)> {
+        std::mem::replace(&mut self.on_action, Box::new(|_| {}))
     }
 }
 
 unsafe extern "system" fn flyout_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FlyoutState;
     if !ptr.is_null() {
-        let st = &mut *ptr;
-        match msg {
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let _ = BeginPaint(hwnd, &mut ps);
-                st.paint();
-                let _ = EndPaint(hwnd, &ps);
-                return LRESULT(0);
-            }
-            WM_MOUSEMOVE => {
-                if !st.tracking_mouse {
-                    let mut tme = TRACKMOUSEEVENT {
-                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    let _ = TrackMouseEvent(&mut tme);
-                    st.tracking_mouse = true;
-                }
-                let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
-                let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
-                let new_hov = st.hits.iter().position(|(r, _)| pt_in_rect(lx, ly, *r));
-                if new_hov != st.hover_idx {
-                    st.hover_idx = new_hov;
-                    st.focused_idx = None;
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-                return LRESULT(0);
-            }
-            WM_MOUSELEAVE => {
-                st.tracking_mouse = false;
-                if st.hover_idx.is_some() {
-                    st.hover_idx = None;
-                    let _ = InvalidateRect(hwnd, None, false);
-                }
-                return LRESULT(0);
-            }
-            WM_LBUTTONDOWN => {
-                let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
-                let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
-                if let Some(&(_, act)) = st.hits.iter().find(|(r, _)| pt_in_rect(lx, ly, *r)) {
-                    st.invoke_action(hwnd, act);
+        let mut invoke_after: Option<(Box<dyn FnOnce(TrayAction)>, TrayAction)> = None;
+        {
+            let st = &mut *ptr;
+            match msg {
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    let _ = BeginPaint(hwnd, &mut ps);
+                    st.paint();
+                    let _ = EndPaint(hwnd, &ps);
                     return LRESULT(0);
                 }
-            }
-            WM_KEYDOWN => {
-                let count = st.item_count();
-                match wparam.0 {
-                    0x1B => {
-                        let _ = DestroyWindow(hwnd);
-                        return LRESULT(0);
+                WM_MOUSEMOVE => {
+                    if !st.tracking_mouse {
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
+                        let _ = TrackMouseEvent(&mut tme);
+                        st.tracking_mouse = true;
                     }
-                    0x28 if count > 0 => {
-                        st.focused_idx = Some(match st.focused_idx {
-                            Some(i) => (i + 1) % count,
-                            None => 0,
-                        });
+                    let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                    let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                    let new_hov = st.hits.iter().position(|(r, _)| pt_in_rect(lx, ly, *r));
+                    if new_hov != st.hover_idx {
+                        st.hover_idx = new_hov;
+                        st.focused_idx = None;
                         let _ = InvalidateRect(hwnd, None, false);
-                        return LRESULT(0);
                     }
-                    0x26 if count > 0 => {
-                        st.focused_idx = Some(match st.focused_idx {
-                            Some(i) => if i == 0 { count - 1 } else { i - 1 },
-                            None => count - 1,
-                        });
+                    return LRESULT(0);
+                }
+                WM_MOUSELEAVE => {
+                    st.tracking_mouse = false;
+                    if st.hover_idx.is_some() {
+                        st.hover_idx = None;
                         let _ = InvalidateRect(hwnd, None, false);
-                        return LRESULT(0);
                     }
-                    0x24 if count > 0 => {
-                        st.focused_idx = Some(0);
-                        let _ = InvalidateRect(hwnd, None, false);
-                        return LRESULT(0);
+                    return LRESULT(0);
+                }
+                WM_LBUTTONDOWN => {
+                    let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                    let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
+                    if let Some(&(_, act)) = st.hits.iter().find(|(r, _)| pt_in_rect(lx, ly, *r)) {
+                        invoke_after = Some((st.take_callback(), act));
                     }
-                    0x23 if count > 0 => {
-                        st.focused_idx = Some(count - 1);
-                        let _ = InvalidateRect(hwnd, None, false);
-                        return LRESULT(0);
-                    }
-                    0x0D | 0x20 => {
-                        if let Some(idx) = st.focused_idx {
-                            if let Some(&(_, act)) = st.hits.get(idx) {
-                                st.invoke_action(hwnd, act);
-                                return LRESULT(0);
+                }
+                WM_KEYDOWN => {
+                    let count = st.item_count();
+                    match wparam.0 {
+                        0x1B => {
+                            let _ = DestroyWindow(hwnd);
+                            return LRESULT(0);
+                        }
+                        0x28 if count > 0 => {
+                            st.focused_idx = Some(match st.focused_idx {
+                                Some(i) => (i + 1) % count,
+                                None => 0,
+                            });
+                            let _ = InvalidateRect(hwnd, None, false);
+                            return LRESULT(0);
+                        }
+                        0x26 if count > 0 => {
+                            st.focused_idx = Some(match st.focused_idx {
+                                Some(i) => if i == 0 { count - 1 } else { i - 1 },
+                                None => count - 1,
+                            });
+                            let _ = InvalidateRect(hwnd, None, false);
+                            return LRESULT(0);
+                        }
+                        0x24 if count > 0 => {
+                            st.focused_idx = Some(0);
+                            let _ = InvalidateRect(hwnd, None, false);
+                            return LRESULT(0);
+                        }
+                        0x23 if count > 0 => {
+                            st.focused_idx = Some(count - 1);
+                            let _ = InvalidateRect(hwnd, None, false);
+                            return LRESULT(0);
+                        }
+                        0x0D | 0x20 => {
+                            if let Some(idx) = st.focused_idx {
+                                if let Some(&(_, act)) = st.hits.get(idx) {
+                                    invoke_after = Some((st.take_callback(), act));
+                                }
                             }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
-            }
-            WM_ACTIVATE => {
-                if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                WM_ACTIVATE => {
+                    if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+                        let _ = DestroyWindow(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                WM_CLOSE => {
                     let _ = DestroyWindow(hwnd);
+                    return LRESULT(0);
                 }
-                return LRESULT(0);
+                WM_DESTROY => {
+                    let _ = ACTIVE_FLYOUT.compare_exchange(hwnd.0 as isize, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::Relaxed);
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    drop(Box::from_raw(ptr));
+                    return LRESULT(0);
+                }
+                _ => {}
             }
-            WM_CLOSE => {
-                let _ = DestroyWindow(hwnd);
-                return LRESULT(0);
-            }
-            WM_DESTROY => {
-                let _ = ACTIVE_FLYOUT.compare_exchange(hwnd.0 as isize, 0, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::Relaxed);
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                drop(Box::from_raw(ptr));
-                return LRESULT(0);
-            }
-            _ => {}
+        }
+        // DestroyWindow drops FlyoutState in WM_DESTROY, so run outside &mut FlyoutState borrow
+        if let Some((cb, act)) = invoke_after {
+            let _ = DestroyWindow(hwnd);
+            cb(act);
+            return LRESULT(0);
         }
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)

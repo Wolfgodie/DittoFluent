@@ -1161,11 +1161,20 @@ impl Database {
                     e.to_string()
                 })?;
         }
-        let _ = fs::remove_file(&dst);
-        fs::rename(&tmp, &dst).map_err(|e| {
+        let wtmp = crate::settings::to_wide_null(&tmp.to_string_lossy());
+        let wdst = crate::settings::to_wide_null(&dst.to_string_lossy());
+        let moved = unsafe {
+            windows::Win32::Storage::FileSystem::MoveFileExW(
+                windows::core::PCWSTR(wtmp.as_ptr()),
+                windows::core::PCWSTR(wdst.as_ptr()),
+                windows::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+                    | windows::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved.is_err() {
             let _ = fs::remove_file(&tmp);
-            e.to_string()
-        })?;
+            return Err("Failed to atomically replace daily backup snapshot.".into());
+        }
         // Keep only the 3 newest daily snapshots
         let mut files: Vec<PathBuf> = fs::read_dir(backups_dir)
             .ok()

@@ -502,6 +502,10 @@ impl SettingsManager {
     }
 
     pub fn apply_startup_registration(&self, enable: bool, elevated: bool) {
+        Self::apply_startup_registration_now(enable, elevated);
+    }
+
+    pub fn apply_startup_registration_now(enable: bool, elevated: bool) {
         use std::os::windows::process::CommandExt;
         let subkey = to_wide_null("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
         let name = to_wide_null("DittoFluent");
