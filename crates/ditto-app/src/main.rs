@@ -122,15 +122,23 @@ fn main() {
             }
         };
 
-        // Sync Windows auto-startup registration cleanly with user settings
+        // Sync Windows auto-startup registration cleanly with user settings off the UI thread
         {
-            let sm = ctrl.settings.lock().unwrap();
-            let s = sm.settings();
-            let is_dark = theme::FluentTheme::resolve(s.theme_mode, s.backdrop_mode).is_dark;
+            let (launch, elev, is_dark) = {
+                let sm = ctrl.settings.lock().unwrap();
+                let s = sm.settings();
+                (
+                    s.launch_at_startup,
+                    s.run_elevated,
+                    theme::FluentTheme::resolve(s.theme_mode, s.backdrop_mode).is_dark,
+                )
+            };
             theme::enable_dark_mode_menus(is_dark);
-            if s.launch_at_startup {
-                sm.apply_startup_registration(true, s.run_elevated);
-            }
+            let c_sync = ctrl.clone();
+            std::thread::spawn(move || {
+                let sm = c_sync.settings.lock().unwrap();
+                sm.apply_startup_registration(launch, elev);
+            });
         }
 
         // Trigger silent background 3-day rolling backup if enabled
@@ -304,6 +312,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                             }
                             tray_flyout::TrayAction::PasteQueueNext => {
                                 ctrl.paste_next_from_queue();
+                                let _ = PostMessageW(mh, WM_APP_REFRESH_CLIPS, WPARAM(0), LPARAM(0));
                             }
                             tray_flyout::TrayAction::OpenSettings => {
                                 let _ = PostMessageW(mh, WM_APP_OPEN_SETTINGS, WPARAM(0), LPARAM(0));

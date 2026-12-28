@@ -673,4 +673,132 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v201_audit_regressions() {
+        let dir = temp_dir("v201");
+        let ctrl = AppController::with_data_dir(dir.clone()).unwrap();
+
+        // 1. Ephemeral secret expiration must purge ClipsFts plaintext too
+        let past = db::now_epoch() - 10;
+        let eid = ctrl.db.insert_clip(
+            "temp token",
+            "ephemeral_unique_secret_token_987",
+            "TestApp.exe",
+            123456,
+            &[ClipFormatBlob {
+                format_name: "CF_UNICODETEXT".into(),
+                data: "ephemeral_unique_secret_token_987"
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect(),
+            }],
+            0,
+            0,
+            false,
+            true,
+            past,
+            -1,
+        );
+        assert!(eid > 0);
+        // Expired ephemeral clip is hidden immediately from load_all_metadata
+        assert!(!ctrl.db.load_all_metadata().iter().any(|m| m.id == eid));
+        assert!(ctrl.db.enforce_limits(100, 90) >= 1);
+        assert!(ctrl.db.search_full_text_fts("ephemeral_unique_secret_token_987", 10).is_empty());
+
+        // 2. Hyphenated/dotted FTS queries match unicode61 tokens
+        let cid = ctrl.db.insert_manual_snippet("Config", "enable foo-bar.baz setting", ";cfg", "purple");
+        assert!(cid > 0);
+        let hits = ctrl.db.search_full_text_fts("foo-bar.baz", 5);
+        assert!(hits.iter().any(|(id, _)| *id == cid));
+
+        // 3. restore_deleted_clip preserves metadata
+        assert!(ctrl.db.toggle_burn_after_paste(cid));
+        assert!(ctrl.db.set_clip_hotkey(cid, MOD_CONTROL, b'9' as u32));
+        ctrl.reload_index();
+        assert!(ctrl.delete_clip_with_undo(cid).is_some());
+        assert!(ctrl.undo_last_delete());
+        let restored = ctrl.db.load_all_metadata().into_iter().find(|m| m.quick_paste_text == ";cfg").unwrap();
+        assert!(restored.is_pinned && restored.burn_after_paste && restored.hotkey_vk == b'9' as u32);
+        assert_eq!(restored.color_tag, "purple");
+
+        // 4. contains_sensitive_secret matches key-value secret assignments
+        assert!(ocr::contains_sensitive_secret("password=SuperSecretValue!"));
+        assert!(ocr::contains_sensitive_secret("api_key: abcdef123456"));
+        assert!(ocr::contains_sensitive_secret("token=xyz987654"));
+
+        // 5. has_snippet_variables ignores literal JSON/braces and matches known tokens
+        assert!(!transforms::has_snippet_variables(r#"{"a": {{1}}}"#));
+        assert!(!transforms::has_snippet_variables("plain {{unknown}} braces"));
+        assert!(transforms::has_snippet_variables("Today is {{date}}"));
+        assert!(transforms::has_snippet_variables("ID {{uuid}}"));
+
+        // 6. CSPRNG produces distinct encrypted blobs (unique salt/nonce) on rapid calls
+        let c1 = cloud_sync::encrypt_aes256_gcm(b"same", "Pass1234").unwrap();
+        let c2 = cloud_sync::encrypt_aes256_gcm(b"same", "Pass1234").unwrap();
+        assert_ne!(c1, c2);
+
+        // 7. Settings atomic save + multiline escaping + NeuralOcr normalization + enum persistence
+        {
+            let mut sm = ctrl.settings.lock().unwrap();
+            let s = sm.settings_mut();
+            s.theme_mode = AppThemeMode::Dark;
+            s.backdrop_mode = BackdropMode::Acrylic;
+            s.ai_model_tier = AiModelTier::NeuralOcr;
+            s.font_size = 18;
+            s.auto_group_rules = "Code.exe=VS Code\nchrome.exe=Browser".into();
+            s.plain_text_apps = "cmd.exe;powershell.exe".into();
+            sm.save();
+        }
+        let mut sm2 = settings::SettingsManager::with_data_dir(dir.clone());
+        sm2.load();
+        assert_eq!(sm2.settings().theme_mode, AppThemeMode::Dark);
+        assert_eq!(sm2.settings().backdrop_mode, BackdropMode::Acrylic);
+        assert_eq!(sm2.settings().ai_model_tier, AiModelTier::Fast);
+        assert_eq!(sm2.settings().font_size, 18);
+        assert_eq!(sm2.settings().auto_group_rules, "Code.exe=VS Code\nchrome.exe=Browser");
+        assert_eq!(sm2.settings().plain_text_apps, "cmd.exe;powershell.exe");
+
+        // 8. export_portable_backup skips image-only clips
+        let img_id = ctrl.db.insert_clip(
+            "Image 10 × 10",
+            "",
+            "mspaint.exe",
+            999001,
+            &[ClipFormatBlob { format_name: "PNG".into(), data: vec![0x89, b'P', b'N', b'G'] }],
+            10,
+            10,
+            false,
+            false,
+            0,
+            -1,
+        );
+        assert!(img_id > 0);
+        let export_path = dir.join("export_check.dfjson");
+        let n_exp = ctrl.db.export_portable_backup(&export_path, false).unwrap();
+        let exported = fs::read_to_string(&export_path).unwrap();
+        assert!(n_exp >= 1 && !exported.contains("Image 10 × 10"));
+
+        // 9. delete_runtime_and_models never deletes sibling files in ai_root_dir
+        let ai_root = ctrl.ai.ai_root_dir();
+        let sentinel = ai_root.join("keep_me_sentinel.txt");
+        let _ = fs::create_dir_all(&ai_root);
+        fs::write(&sentinel, "do not delete").unwrap();
+        let rt_junk = ctrl.ai.runtime_dir().join("junk.dll");
+        let _ = fs::create_dir_all(ctrl.ai.runtime_dir());
+        fs::write(&rt_junk, "junk").unwrap();
+        ctrl.ai.delete_runtime_and_models().unwrap();
+        assert!(sentinel.exists());
+        assert!(!rt_junk.exists());
+
+        // 10. extract_sha256_for_asset binds hash to asset/sha256 line
+        let notes = "random commit 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nDittoFluent-Setup-v2.0.1-win-x64.exe: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+        assert_eq!(
+            updater::extract_sha256_for_asset(notes, "DittoFluent-Setup-v2.0.1-win-x64.exe"),
+            "DEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEFDEADBEEF"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

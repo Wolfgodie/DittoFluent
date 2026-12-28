@@ -1,6 +1,6 @@
 ; DittoFluent v2.0.0 (Pure Native Rust) — Lean Windows x64 Installer
 #define MyAppName "DittoFluent"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.0.1"
 #define MyAppPublisher "Wolfgodie"
 #define MyAppURL "https://github.com/Wolfgodie/DittoFluent"
 #define MyAppExeName "DittoFluent.exe"
@@ -46,6 +46,7 @@ Name: "startup"; Description: "Launch DittoFluent automatically at Windows sign-
 [Files]
 ; Lean core Pure-Rust binary & icon assets ONLY (AI runtime & models remain 100% opt-in downloads)
 Source: "..\target\release\DittoFluent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\target\release\DittoFluentAI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion
 
 [Icons]
@@ -54,6 +55,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DittoFluent"; ValueData: """{app}\{#MyAppExeName}"" --minimized"; Flags: uninsdeletevalue; Tasks: startup
+
+[UninstallRun]
+Filename: "schtasks.exe"; Parameters: "/Delete /TN ""DittoFluentElevatedStartup"" /F"; Flags: runhidden skipifdoesntexist
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent

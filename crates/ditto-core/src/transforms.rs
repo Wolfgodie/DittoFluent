@@ -247,7 +247,12 @@ pub fn bytes_to_base64_data_uri(png_bytes: &[u8]) -> String {
 }
 
 pub fn has_snippet_variables(text: &str) -> bool {
-    text.contains("{{") && text.contains("}}")
+    text.contains("{{date}}")
+        || text.contains("{{time}}")
+        || text.contains("{{datetime}}")
+        || text.contains("{{uuid}}")
+        || text.contains("{{clipboard}}")
+        || text.contains("{{input:")
 }
 
 pub fn expand_snippet_variables(template: &str, current_clipboard: &str) -> String {

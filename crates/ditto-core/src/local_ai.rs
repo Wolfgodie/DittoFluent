@@ -16,9 +16,10 @@ use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
     FILE_SHARE_NONE, OPEN_EXISTING,
 };
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Threading::{
-    CreateProcessW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
-    BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, PROCESS_INFORMATION,
+    CreateProcessW, GetProcessId, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+    WaitForSingleObject, BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW, PROCESS_INFORMATION,
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -458,15 +459,23 @@ impl LocalAiManager {
                     let dst = this.models_dir().join(asset.file_name);
                     let _ = fs::create_dir_all(this.models_dir());
                     let _ = fs::remove_file(&dst);
-                    if fs::rename(&prog.local_path, &dst).is_err() {
-                        let _ = fs::copy(&prog.local_path, &dst);
-                        let _ = fs::remove_file(&prog.local_path);
-                    }
+                    let moved = fs::rename(&prog.local_path, &dst).is_ok()
+                        || (fs::copy(&prog.local_path, &dst).is_ok()
+                            && fs::remove_file(&prog.local_path).is_ok());
                     this.setup_step_label.lock().unwrap().clear();
-                    let mut sm = this.settings.lock().unwrap();
-                    sm.settings_mut().enable_offline_ai = true;
-                    sm.settings_mut().enable_semantic_search = true;
-                    sm.save();
+                    if moved {
+                        let mut sm = this.settings.lock().unwrap();
+                        sm.settings_mut().enable_offline_ai = true;
+                        sm.settings_mut().enable_semantic_search = true;
+                        sm.save();
+                        cb(prog);
+                    } else {
+                        let mut err_p = prog;
+                        err_p.state = DownloadState::Error;
+                        err_p.status_text = "Failed to move downloaded model into AI models folder.".into();
+                        cb(err_p);
+                    }
+                    return;
                 } else if prog.state == DownloadState::Error || prog.state == DownloadState::Cancelled {
                     this.setup_step_label.lock().unwrap().clear();
                 }
@@ -484,14 +493,17 @@ impl LocalAiManager {
         let tmp_worker = self.settings.lock().unwrap().data_dir().join("_worker_keep.exe");
         let saved = worker_src.exists() && fs::copy(&worker_src, &tmp_worker).is_ok();
 
-        let root = self.ai_root_dir();
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::create_dir_all(self.runtime_dir());
-        let _ = fs::create_dir_all(self.models_dir());
-        *self.downloader.lock().unwrap() = Arc::new(MultiSegmentDownloader::new(root));
+        // Delete ONLY our managed runtime/ and models/ subdirectories — never remove_dir_all(root)!
+        let rt_dir = self.runtime_dir();
+        let models_dir = self.models_dir();
+        let _ = fs::remove_dir_all(&rt_dir);
+        let _ = fs::remove_dir_all(&models_dir);
+        let _ = fs::create_dir_all(&rt_dir);
+        let _ = fs::create_dir_all(&models_dir);
+        *self.downloader.lock().unwrap() = Arc::new(MultiSegmentDownloader::new(self.ai_root_dir()));
 
         if saved {
-            let dst = self.runtime_dir().join("DittoFluentAI.exe");
+            let dst = rt_dir.join("DittoFluentAI.exe");
             let _ = fs::copy(&tmp_worker, &dst);
             let _ = fs::remove_file(&tmp_worker);
         }
@@ -563,10 +575,13 @@ impl LocalAiManager {
             let worker_exe = self
                 .find_worker_exe()
                 .ok_or("DittoFluentAI.exe worker not found.")?;
+            let mut rand_bytes = [0u8; 8];
+            let _ = crate::cloud_sync::fill_random(&mut rand_bytes);
+            let rand_hex: String = rand_bytes.iter().map(|b| format!("{:02x}", b)).collect();
             let pipe_name = format!(
-                "\\\\.\\pipe\\DittoFluentAI_{}_{:x}",
+                "\\\\.\\pipe\\DittoFluentAI_{}_{}",
                 std::process::id(),
-                crate::db::now_epoch()
+                rand_hex
             );
             let idle_sec = self.settings.lock().unwrap().settings().ai_idle_unload_seconds.clamp(30, 300);
             let cmd = format!(
@@ -623,8 +638,18 @@ impl LocalAiManager {
                     )
                 };
                 if let Ok(h) = hp {
-                    connected = h;
-                    break;
+                    let mut srv_pid = 0u32;
+                    let expected_pid = unsafe { GetProcessId(w.process) };
+                    let pid_ok = unsafe { GetNamedPipeServerProcessId(h, &mut srv_pid).is_ok() }
+                        && srv_pid == expected_pid;
+                    if pid_ok {
+                        connected = h;
+                        break;
+                    } else {
+                        unsafe { let _ = CloseHandle(h); }
+                        Self::close_worker_handles(&mut w);
+                        return Err("AI worker pipe server PID mismatch (rejected).".into());
+                    }
                 }
                 thread::sleep(Duration::from_millis(50));
             }
@@ -1088,9 +1113,11 @@ fn build_contextual_prompt(target: &PasteTargetContext, input: &str) -> String {
 }
 
 fn extract_dlls_from_zip(zip_path: &Path, runtime_dir: &Path) -> Result<(), String> {
+    const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
     fs::create_dir_all(runtime_dir).map_err(|e| e.to_string())?;
     let f = File::open(zip_path).map_err(|e| e.to_string())?;
     let mut archive = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    let mut total_written = 0u64;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         if entry.is_dir() {
@@ -1101,8 +1128,24 @@ fn extract_dlls_from_zip(zip_path: &Path, runtime_dir: &Path) -> Result<(), Stri
         };
         let low = fname.to_ascii_lowercase();
         if low.ends_with(".dll") || low == "llama-cli.exe" {
-            let mut out = File::create(runtime_dir.join(fname)).map_err(|e| e.to_string())?;
-            io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            let remaining = MAX_EXTRACTED_BYTES.saturating_sub(total_written);
+            if entry.size() > remaining {
+                let _ = fs::remove_file(zip_path);
+                return Err("AI runtime zip exceeds safe extraction limit (512 MB).".into());
+            }
+            let out_path = runtime_dir.join(fname);
+            let mut out = File::create(&out_path).map_err(|e| e.to_string())?;
+            let mut limited = io::Read::take(&mut entry, remaining + 1);
+            let written = io::copy(&mut limited, &mut out).map_err(|e| {
+                let _ = fs::remove_file(&out_path);
+                e.to_string()
+            })?;
+            total_written = total_written.saturating_add(written);
+            if total_written > MAX_EXTRACTED_BYTES {
+                let _ = fs::remove_file(&out_path);
+                let _ = fs::remove_file(zip_path);
+                return Err("AI runtime zip exceeds safe extraction limit (512 MB).".into());
+            }
         }
     }
     Ok(())

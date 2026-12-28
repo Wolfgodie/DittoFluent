@@ -2,7 +2,10 @@ use ditto_core::settings::to_wide_null;
 use std::path::PathBuf;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_ROUND,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateSolidBrush, DeleteObject, GetStockObject, SetBkColor, SetTextColor,
     DEFAULT_GUI_FONT, HBRUSH, HFONT,
@@ -13,20 +16,19 @@ use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
     OPENFILENAMEW,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileDialog, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
-};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::Shell::{FileOpenDialog, IFileDialog, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindow,
-    MessageBoxW, PostQuitMessage, RegisterClassExW, SendMessageW, SetWindowLongPtrW,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW,
+    IsWindow, MessageBoxW, RegisterClassExW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, TranslateMessage, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CS_HREDRAW,
-    CS_VREDRAW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA,
-    HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MSG, SWP_NOSIZE, SW_SHOW, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_SETFONT, WNDCLASSEXW,
-    WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    CS_VREDRAW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GWLP_USERDATA, HMENU,
+    HWND_TOPMOST, MB_ICONINFORMATION, MB_OK, MSG, SWP_NOSIZE, SW_SHOW, WINDOW_STYLE, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_SETFONT,
+    WNDCLASSEXW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_POPUP,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 pub fn pick_folder(owner: HWND, title: &str) -> Option<PathBuf> {
@@ -77,7 +79,12 @@ pub fn pick_open_file(owner: HWND, filter_pairs: &[(&str, &str)], title: &str) -
     }
 }
 
-pub fn pick_save_file(owner: HWND, default_name: &str, filter_pairs: &[(&str, &str)], def_ext: &str) -> Option<PathBuf> {
+pub fn pick_save_file(
+    owner: HWND,
+    default_name: &str,
+    filter_pairs: &[(&str, &str)],
+    def_ext: &str,
+) -> Option<PathBuf> {
     let mut filter_w: Vec<u16> = Vec::new();
     for (desc, pat) in filter_pairs {
         filter_w.extend(desc.encode_utf16());
@@ -111,11 +118,17 @@ pub fn pick_save_file(owner: HWND, default_name: &str, filter_pairs: &[(&str, &s
     }
 }
 
+#[allow(dead_code)]
 pub fn show_info_box(owner: HWND, title: &str, body: &str) {
     let wt = to_wide_null(title);
     let wb = to_wide_null(body);
     unsafe {
-        let _ = MessageBoxW(owner, PCWSTR(wb.as_ptr()), PCWSTR(wt.as_ptr()), MB_OK | MB_ICONINFORMATION);
+        let _ = MessageBoxW(
+            owner,
+            PCWSTR(wb.as_ptr()),
+            PCWSTR(wt.as_ptr()),
+            MB_OK | MB_ICONINFORMATION,
+        );
     }
 }
 
@@ -124,6 +137,7 @@ pub struct TextDialogResult {
     pub action: DialogAction,
     pub field1: String,
     pub field2: String,
+    pub field3: String,
     pub body: String,
 }
 
@@ -140,13 +154,16 @@ struct ModalState {
     edit_brush: HBRUSH,
     edit1: HWND,
     edit2: HWND,
+    edit3: HWND,
     body_edit: HWND,
     result: Option<TextDialogResult>,
+    done: bool,
 }
 
 const ID_PRIMARY: usize = 1001;
 const ID_SECONDARY: usize = 1002;
 const ID_CANCEL: usize = 1003;
+const ID_WIN_CANCEL: usize = 2; // IDCANCEL emitted by IsDialogMessageW on Esc
 
 fn read_hwnd_text(h: HWND) -> String {
     if h.0.is_null() {
@@ -163,12 +180,7 @@ fn read_hwnd_text(h: HWND) -> String {
     }
 }
 
-/// Reusable dark/light-aware native modal dialog for:
-/// - Edit Clip (Title, Alias, Body)
-/// - New Snippet (Title, Alias, Body)
-/// - New Group (single field)
-/// - Offline AI Result (read/edit body with Paste / Copy / Close)
-/// - Interactive Snippet Prompt input
+#[allow(clippy::too_many_arguments)]
 pub fn show_text_modal(
     owner: HWND,
     dark: bool,
@@ -177,6 +189,40 @@ pub fn show_text_modal(
     init1: &str,
     label2: Option<&str>,
     init2: &str,
+    body_label: Option<&str>,
+    init_body: &str,
+    primary_btn: &str,
+    secondary_btn: Option<&str>,
+) -> TextDialogResult {
+    show_text_modal_4(
+        owner,
+        dark,
+        window_title,
+        label1,
+        init1,
+        label2,
+        init2,
+        None,
+        "",
+        body_label,
+        init_body,
+        primary_btn,
+        secondary_btn,
+    )
+}
+
+/// Reusable dark/light-aware, DPI-scaled native modal dialog with full Tab/Esc/Enter support.
+#[allow(clippy::too_many_arguments)]
+pub fn show_text_modal_4(
+    owner: HWND,
+    dark: bool,
+    window_title: &str,
+    label1: Option<&str>,
+    init1: &str,
+    label2: Option<&str>,
+    init2: &str,
+    label3: Option<&str>,
+    init3: &str,
     body_label: Option<&str>,
     init_body: &str,
     primary_btn: &str,
@@ -195,15 +241,24 @@ pub fn show_text_modal(
         };
         let _ = RegisterClassExW(&wc);
 
-        let has_body = body_label.is_some();
-        let w = 480;
-        let h = 95
-            + if label1.is_some() { 58 } else { 0 }
-            + if label2.is_some() { 58 } else { 0 }
-            + if has_body { 215 } else { 0 };
+        let dpi = if !owner.0.is_null() && IsWindow(owner).as_bool() {
+            GetDpiForWindow(owner).max(96) as i32
+        } else {
+            96
+        };
+        let s = |v: i32| -> i32 { (v * dpi + 48) / 96 };
 
-        let mut x = 220;
-        let mut y = 160;
+        let has_body = body_label.is_some();
+        let w = s(492);
+        let h = s(
+            98 + if label1.is_some() { 60 } else { 0 }
+                + if label2.is_some() { 60 } else { 0 }
+                + if label3.is_some() { 60 } else { 0 }
+                + if has_body { 215 } else { 0 },
+        );
+
+        let mut x = s(220);
+        let mut y = s(160);
         if !owner.0.is_null() && IsWindow(owner).as_bool() {
             let mut rc = RECT::default();
             if GetWindowRect(owner, &mut rc).is_ok() {
@@ -218,8 +273,8 @@ pub fn show_text_modal(
             PCWSTR(cls_name.as_ptr()),
             PCWSTR(wtitle.as_ptr()),
             WS_POPUP | WS_CAPTION | WS_SYSMENU,
-            x.max(40),
-            y.max(40),
+            x.max(24),
+            y.max(24),
             w,
             h,
             owner,
@@ -234,75 +289,166 @@ pub fn show_text_modal(
                 action: DialogAction::Cancelled,
                 field1: String::new(),
                 field2: String::new(),
+                field3: String::new(),
                 body: String::new(),
             };
         }
 
         let dark_i: i32 = if dark { 1 } else { 0 };
         crate::theme::apply_window_icons(hwnd);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_i as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_i as *const _ as *const _,
+            4,
+        );
         let corner = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            4,
+        );
 
-        let bg_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark { 0x0024_201C } else { 0x00FA_F8F6 }));
-        let edit_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark { 0x0030_2B26 } else { 0x00FF_FFFF }));
+        let bg_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark {
+            0x0024_201C
+        } else {
+            0x00FA_F8F6
+        }));
+        let edit_brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark {
+            0x0030_2B26
+        } else {
+            0x00FF_FFFF
+        }));
 
         let font_name = to_wide_null("Segoe UI");
-        let hfont = CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 0, 0, 0, 5, 0, PCWSTR(font_name.as_ptr()));
-        let font_to_use = if hfont.0.is_null() { HFONT(GetStockObject(DEFAULT_GUI_FONT).0) } else { hfont };
+        let hfont = CreateFontW(
+            -s(15),
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            5,
+            0,
+            PCWSTR(font_name.as_ptr()),
+        );
+        let font_to_use = if hfont.0.is_null() {
+            HFONT(GetStockObject(DEFAULT_GUI_FONT).0)
+        } else {
+            hfont
+        };
 
         let apply_font = |ctrl: HWND| {
             let _ = SendMessageW(ctrl, WM_SETFONT, WPARAM(font_to_use.0 as usize), LPARAM(1));
         };
 
-        let mut cy = 14;
+        let pad_x = s(18);
+        let inner_w = w - s(52);
+        let mut cy = s(14);
         let mut edit1 = HWND::default();
         let mut edit2 = HWND::default();
+        let mut edit3 = HWND::default();
         let mut body_edit = HWND::default();
+        let mut first_focus = HWND::default();
 
         let cls_static = to_wide_null("STATIC");
         let cls_edit = to_wide_null("EDIT");
         let cls_btn = to_wide_null("BUTTON");
 
-        if let Some(lbl) = label1 {
+        let make_single_line = |lbl: &str, init: &str, cy_ref: &mut i32, first: &mut HWND| -> HWND {
             let wl = to_wide_null(lbl);
-            let st = CreateWindowExW(Default::default(), PCWSTR(cls_static.as_ptr()), PCWSTR(wl.as_ptr()), WS_CHILD | WS_VISIBLE, 18, cy, w - 52, 20, hwnd, None, hinst, None).unwrap_or_default();
+            let st = CreateWindowExW(
+                Default::default(),
+                PCWSTR(cls_static.as_ptr()),
+                PCWSTR(wl.as_ptr()),
+                WS_CHILD | WS_VISIBLE,
+                pad_x,
+                *cy_ref,
+                inner_w,
+                s(20),
+                hwnd,
+                None,
+                hinst,
+                None,
+            )
+            .unwrap_or_default();
             apply_font(st);
-            cy += 22;
-            let wi = to_wide_null(init1);
-            edit1 = CreateWindowExW(Default::default(), PCWSTR(cls_edit.as_ptr()), PCWSTR(wi.as_ptr()), WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32), 18, cy, w - 52, 28, hwnd, None, hinst, None).unwrap_or_default();
-            apply_font(edit1);
-            cy += 38;
-        }
+            *cy_ref += s(22);
+            let wi = to_wide_null(init);
+            let ed = CreateWindowExW(
+                Default::default(),
+                PCWSTR(cls_edit.as_ptr()),
+                PCWSTR(wi.as_ptr()),
+                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                pad_x,
+                *cy_ref,
+                inner_w,
+                s(28),
+                hwnd,
+                None,
+                hinst,
+                None,
+            )
+            .unwrap_or_default();
+            apply_font(ed);
+            *cy_ref += s(38);
+            if first.0.is_null() {
+                *first = ed;
+            }
+            ed
+        };
 
+        if let Some(lbl) = label1 {
+            edit1 = make_single_line(lbl, init1, &mut cy, &mut first_focus);
+        }
         if let Some(lbl) = label2 {
-            let wl = to_wide_null(lbl);
-            let st = CreateWindowExW(Default::default(), PCWSTR(cls_static.as_ptr()), PCWSTR(wl.as_ptr()), WS_CHILD | WS_VISIBLE, 18, cy, w - 52, 20, hwnd, None, hinst, None).unwrap_or_default();
-            apply_font(st);
-            cy += 22;
-            let wi = to_wide_null(init2);
-            edit2 = CreateWindowExW(Default::default(), PCWSTR(cls_edit.as_ptr()), PCWSTR(wi.as_ptr()), WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(ES_AUTOHSCROLL as u32), 18, cy, w - 52, 28, hwnd, None, hinst, None).unwrap_or_default();
-            apply_font(edit2);
-            cy += 38;
+            edit2 = make_single_line(lbl, init2, &mut cy, &mut first_focus);
+        }
+        if let Some(lbl) = label3 {
+            edit3 = make_single_line(lbl, init3, &mut cy, &mut first_focus);
         }
 
         if let Some(lbl) = body_label {
             let wl = to_wide_null(lbl);
-            let st = CreateWindowExW(Default::default(), PCWSTR(cls_static.as_ptr()), PCWSTR(wl.as_ptr()), WS_CHILD | WS_VISIBLE, 18, cy, w - 52, 20, hwnd, None, hinst, None).unwrap_or_default();
+            let st = CreateWindowExW(
+                Default::default(),
+                PCWSTR(cls_static.as_ptr()),
+                PCWSTR(wl.as_ptr()),
+                WS_CHILD | WS_VISIBLE,
+                pad_x,
+                cy,
+                inner_w,
+                s(20),
+                hwnd,
+                None,
+                hinst,
+                None,
+            )
+            .unwrap_or_default();
             apply_font(st);
-            cy += 22;
+            cy += s(22);
             let crlf = init_body.replace("\r\n", "\n").replace('\n', "\r\n");
             let wi = to_wide_null(&crlf);
             body_edit = CreateWindowExW(
                 Default::default(),
                 PCWSTR(cls_edit.as_ptr()),
                 PCWSTR(wi.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | WS_VSCROLL
-                    | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32),
-                18,
+                WS_CHILD
+                    | WS_VISIBLE
+                    | WS_BORDER
+                    | WS_TABSTOP
+                    | WS_VSCROLL
+                    | WINDOW_STYLE((ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32),
+                pad_x,
                 cy,
-                w - 52,
-                178,
+                inner_w,
+                s(178),
                 hwnd,
                 None,
                 hinst,
@@ -310,26 +456,72 @@ pub fn show_text_modal(
             )
             .unwrap_or_default();
             apply_font(body_edit);
-            cy += 190;
+            cy += s(190);
+            if first_focus.0.is_null() {
+                first_focus = body_edit;
+            }
         }
 
         // Action buttons right-aligned
-        let mut bx = w - 34;
+        let mut bx = w - s(34);
+        let btn_h = s(30);
         let wcancel = to_wide_null("Cancel");
-        bx -= 86;
-        let b_cancel = CreateWindowExW(Default::default(), PCWSTR(cls_btn.as_ptr()), PCWSTR(wcancel.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32), bx, cy + 4, 86, 30, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_CANCEL as _), hinst, None).unwrap_or_default();
+        bx -= s(86);
+        let b_cancel = CreateWindowExW(
+            Default::default(),
+            PCWSTR(cls_btn.as_ptr()),
+            PCWSTR(wcancel.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            bx,
+            cy + s(4),
+            s(86),
+            btn_h,
+            hwnd,
+            HMENU(ID_CANCEL as _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
         apply_font(b_cancel);
 
         if let Some(sec) = secondary_btn {
             let wsec = to_wide_null(sec);
-            bx -= 96;
-            let b_sec = CreateWindowExW(Default::default(), PCWSTR(cls_btn.as_ptr()), PCWSTR(wsec.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32), bx, cy + 4, 88, 30, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_SECONDARY as _), hinst, None).unwrap_or_default();
+            bx -= s(96);
+            let b_sec = CreateWindowExW(
+                Default::default(),
+                PCWSTR(cls_btn.as_ptr()),
+                PCWSTR(wsec.as_ptr()),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+                bx,
+                cy + s(4),
+                s(88),
+                btn_h,
+                hwnd,
+                HMENU(ID_SECONDARY as _),
+                hinst,
+                None,
+            )
+            .unwrap_or_default();
             apply_font(b_sec);
         }
 
         let wpri = to_wide_null(primary_btn);
-        bx -= 104;
-        let b_pri = CreateWindowExW(Default::default(), PCWSTR(cls_btn.as_ptr()), PCWSTR(wpri.as_ptr()), WS_CHILD | WS_VISIBLE | WS_TABSTOP | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32), bx, cy + 4, 96, 30, hwnd, windows::Win32::UI::WindowsAndMessaging::HMENU(ID_PRIMARY as _), hinst, None).unwrap_or_default();
+        bx -= s(108);
+        let b_pri = CreateWindowExW(
+            Default::default(),
+            PCWSTR(cls_btn.as_ptr()),
+            PCWSTR(wpri.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            bx,
+            cy + s(4),
+            s(100),
+            btn_h,
+            hwnd,
+            HMENU(ID_PRIMARY as _),
+            hinst,
+            None,
+        )
+        .unwrap_or_default();
         apply_font(b_pri);
 
         let mut state = Box::new(ModalState {
@@ -338,8 +530,10 @@ pub fn show_text_modal(
             edit_brush,
             edit1,
             edit2,
+            edit3,
             body_edit,
             result: None,
+            done: false,
         });
         let state_ptr = &mut *state as *mut ModalState;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
@@ -347,17 +541,23 @@ pub fn show_text_modal(
         if !owner.0.is_null() {
             let _ = EnableWindow(owner, false);
         }
-        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x.max(40), y.max(40), 0, 0, SWP_NOSIZE);
+        let _ = SetWindowPos(hwnd, HWND_TOPMOST, x.max(24), y.max(24), 0, 0, SWP_NOSIZE);
         let _ = ShowWindow(hwnd, SW_SHOW);
-
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        if !first_focus.0.is_null() {
+            let _ = SetFocus(first_focus);
         }
 
-        if !owner.0.is_null() {
+        let mut msg = MSG::default();
+        while !state.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+            if !IsDialogMessageW(hwnd, &msg).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        if !owner.0.is_null() && IsWindow(owner).as_bool() {
             let _ = EnableWindow(owner, true);
+            let _ = SetForegroundWindow(owner);
         }
         let _ = DeleteObject(bg_brush);
         let _ = DeleteObject(edit_brush);
@@ -369,31 +569,66 @@ pub fn show_text_modal(
             action: DialogAction::Cancelled,
             field1: String::new(),
             field2: String::new(),
+            field3: String::new(),
             body: String::new(),
         })
     }
 }
 
-unsafe extern "system" fn modal_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn modal_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ModalState;
     if !ptr.is_null() {
         let st = &mut *ptr;
         match msg {
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as _);
-                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(if st.dark { 0x00F2_F4F8 } else { 0x001C_1E24 }));
-                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(if st.dark { 0x0024_201C } else { 0x00FA_F8F6 }));
+                SetTextColor(
+                    hdc,
+                    windows::Win32::Foundation::COLORREF(if st.dark {
+                        0x00F2_F4F8
+                    } else {
+                        0x001C_1E24
+                    }),
+                );
+                SetBkColor(
+                    hdc,
+                    windows::Win32::Foundation::COLORREF(if st.dark {
+                        0x0024_201C
+                    } else {
+                        0x00FA_F8F6
+                    }),
+                );
                 return LRESULT(st.bg_brush.0 as isize);
             }
             WM_CTLCOLOREDIT => {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as _);
-                SetTextColor(hdc, windows::Win32::Foundation::COLORREF(if st.dark { 0x00F5_F7FA } else { 0x0018_1B22 }));
-                SetBkColor(hdc, windows::Win32::Foundation::COLORREF(if st.dark { 0x0030_2B26 } else { 0x00FF_FFFF }));
+                SetTextColor(
+                    hdc,
+                    windows::Win32::Foundation::COLORREF(if st.dark {
+                        0x00F5_F7FA
+                    } else {
+                        0x0018_1B22
+                    }),
+                );
+                SetBkColor(
+                    hdc,
+                    windows::Win32::Foundation::COLORREF(if st.dark {
+                        0x0030_2B26
+                    } else {
+                        0x00FF_FFFF
+                    }),
+                );
                 return LRESULT(st.edit_brush.0 as isize);
             }
             WM_COMMAND => {
                 let id = wparam.0 & 0xFFFF;
-                if id == ID_PRIMARY || id == ID_SECONDARY || id == ID_CANCEL {
+                if id == ID_PRIMARY || id == ID_SECONDARY || id == ID_CANCEL || id == ID_WIN_CANCEL
+                {
                     st.result = Some(TextDialogResult {
                         action: match id {
                             ID_PRIMARY => DialogAction::Primary,
@@ -402,6 +637,18 @@ unsafe extern "system" fn modal_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                         },
                         field1: read_hwnd_text(st.edit1),
                         field2: read_hwnd_text(st.edit2),
+                        field3: read_hwnd_text(st.edit3),
+                        body: read_hwnd_text(st.body_edit).replace("\r\n", "\n"),
+                    });
+                    let _ = DestroyWindow(hwnd);
+                    return LRESULT(0);
+                }
+                if id == 1 /* IDOK emitted by IsDialogMessageW on Enter */ {
+                    st.result = Some(TextDialogResult {
+                        action: DialogAction::Primary,
+                        field1: read_hwnd_text(st.edit1),
+                        field2: read_hwnd_text(st.edit2),
+                        field3: read_hwnd_text(st.edit3),
                         body: read_hwnd_text(st.body_edit).replace("\r\n", "\n"),
                     });
                     let _ = DestroyWindow(hwnd);
@@ -413,7 +660,7 @@ unsafe extern "system" fn modal_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, l
                 return LRESULT(0);
             }
             WM_DESTROY => {
-                PostQuitMessage(0);
+                st.done = true;
                 return LRESULT(0);
             }
             _ => {}

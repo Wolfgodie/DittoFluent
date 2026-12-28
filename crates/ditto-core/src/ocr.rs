@@ -187,7 +187,7 @@ pub fn contains_sensitive_secret(text: &str) -> bool {
     static RE_SECRET: OnceLock<Regex> = OnceLock::new();
     let re = RE_SECRET.get_or_init(|| {
         Regex::new(
-            r"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}|sk-[A-Za-z0-9_\-]{18,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{25,}|xox[baprs]-[0-9A-Za-z\-]{15,}|\b\d{3}-\d{2}-\d{4}\b)",
+            r"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}|sk-[A-Za-z0-9_\-]{18,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{25,}|xox[baprs]-[0-9A-Za-z\-]{15,}|\b\d{3}-\d{2}-\d{4}\b|\b(?:password|passwd|pwd|secret|token|api_key)\s*[:=]\s*\S+)",
         )
         .unwrap()
     });
@@ -209,43 +209,48 @@ pub fn redact_pii_and_secrets(text: &str) -> (String, usize) {
     let mut count = 0usize;
     let mut out = text.to_string();
 
-    let patterns: &[(&str, &str)] = &[
-        (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
-        (r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}", "[REDACTED_JWT]"),
-        (r"\b(?:sk-[A-Za-z0-9_\-]{18,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{25,}|xox[baprs]-[0-9A-Za-z\-]{15,})\b", "[REDACTED_API_KEY]"),
-        (r"(?i)\b(password|passwd|pwd|secret|token|api_key)\s*[:=]\s*\S+", "$1=[REDACTED_SECRET]"),
-        (r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED_SSN]"),
-        (r"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", "[REDACTED_EMAIL]"),
-        (r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b", "[REDACTED_PHONE]"),
-        (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[REDACTED_IP]"),
-    ];
+    static RE_PATTERNS: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    let compiled = RE_PATTERNS.get_or_init(|| {
+        let specs: &[(&str, &str)] = &[
+            (r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED_PRIVATE_KEY]"),
+            (r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}", "[REDACTED_JWT]"),
+            (r"\b(?:sk-[A-Za-z0-9_\-]{18,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_\-]{25,}|xox[baprs]-[0-9A-Za-z\-]{15,})\b", "[REDACTED_API_KEY]"),
+            (r"(?i)\b(password|passwd|pwd|secret|token|api_key)\s*[:=]\s*\S+", "$1=[REDACTED_SECRET]"),
+            (r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED_SSN]"),
+            (r"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", "[REDACTED_EMAIL]"),
+            (r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b", "[REDACTED_PHONE]"),
+            (r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[REDACTED_IP]"),
+        ];
+        specs
+            .iter()
+            .filter_map(|&(pat, rep)| Regex::new(pat).ok().map(|r| (r, rep)))
+            .collect()
+    });
 
-    for &(pat, rep) in patterns {
-        if let Ok(re) = Regex::new(pat) {
-            let hits = re.find_iter(&out).count();
-            if hits > 0 {
-                count += hits;
-                out = re.replace_all(&out, rep).into_owned();
-            }
+    for (re, rep) in compiled {
+        let hits = re.find_iter(&out).count();
+        if hits > 0 {
+            count += hits;
+            out = re.replace_all(&out, *rep).into_owned();
         }
     }
 
     // Luhn-verified credit card redaction
-    if let Ok(re_card) = Regex::new(r"\b(?:\d[ -]*?){13,19}\b") {
-        let mut rebuilt = String::with_capacity(out.len());
-        let mut last = 0;
-        for m in re_card.find_iter(&out) {
-            if luhn_valid(m.as_str()) {
-                rebuilt.push_str(&out[last..m.start()]);
-                rebuilt.push_str("[REDACTED_CARD]");
-                last = m.end();
-                count += 1;
-            }
+    static RE_CARD: OnceLock<Regex> = OnceLock::new();
+    let re_card = RE_CARD.get_or_init(|| Regex::new(r"\b(?:\d[ -]*?){13,19}\b").unwrap());
+    let mut rebuilt = String::with_capacity(out.len());
+    let mut last = 0;
+    for m in re_card.find_iter(&out) {
+        if luhn_valid(m.as_str()) {
+            rebuilt.push_str(&out[last..m.start()]);
+            rebuilt.push_str("[REDACTED_CARD]");
+            last = m.end();
+            count += 1;
         }
-        if last > 0 {
-            rebuilt.push_str(&out[last..]);
-            out = rebuilt;
-        }
+    }
+    if last > 0 {
+        rebuilt.push_str(&out[last..]);
+        out = rebuilt;
     }
 
     (out, count)

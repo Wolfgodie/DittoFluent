@@ -213,14 +213,14 @@ dependencies = [
 
 [[package]]
 name = "ditto-ai-worker"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "ditto-app"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "ditto-core",
  "image",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "ditto-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "aes-gcm",
  "base64",

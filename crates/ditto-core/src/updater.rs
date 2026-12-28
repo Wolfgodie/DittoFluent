@@ -15,8 +15,8 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
     URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
     WINHTTP_ADDREQ_FLAG_REPLACE, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_QUERY_CONTENT_LENGTH,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,8 +104,11 @@ fn crack_url(url: &str) -> Option<ParsedUrl> {
 
 pub fn winhttp_get_string(url: &str, accept: &str) -> Result<String, String> {
     let parsed = crack_url(url).ok_or("Invalid URL")?;
+    if !parsed.https {
+        return Err("Refusing non-HTTPS URL.".into());
+    }
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0");
+        let ua = to_wide_null("DittoFluent/2.0.1");
         let h_sess = WinHttpOpen(
             PCWSTR(ua.as_ptr()),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -117,7 +120,7 @@ pub fn winhttp_get_string(url: &str, accept: &str) -> Result<String, String> {
             return Err("WinHttpOpen failed".into());
         }
         let _ = WinHttpSetTimeouts(h_sess, 8000, 10000, 10000, 15000);
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
         let _ = WinHttpSetOption(
             Some(h_sess),
             WINHTTP_OPTION_REDIRECT_POLICY,
@@ -207,14 +210,17 @@ fn winhttp_head_content_length(url: &str) -> (u64, bool) {
     let Some(parsed) = crack_url(url) else {
         return (0, false);
     };
+    if !parsed.https {
+        return (0, false);
+    }
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0");
+        let ua = to_wide_null("DittoFluent/2.0.1");
         let h_sess = WinHttpOpen(PCWSTR(ua.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if h_sess.is_null() {
             return (0, false);
         }
         let _ = WinHttpSetTimeouts(h_sess, 8000, 10000, 10000, 15000);
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
         let _ = WinHttpSetOption(Some(h_sess), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_le_bytes()));
         let whost = to_wide_null(&parsed.host);
         let h_conn = WinHttpConnect(h_sess, PCWSTR(whost.as_ptr()), parsed.port, 0);
@@ -348,10 +354,16 @@ pub fn compute_file_sha256(path: &Path) -> Option<String> {
     Some(digest.iter().map(|b| format!("{:02X}", b)).collect())
 }
 
-pub fn extract_sha256_from_text(notes: &str) -> String {
-    for tok in notes.split(|c: char| !c.is_ascii_hexdigit()) {
-        if tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return tok.to_ascii_uppercase();
+pub fn extract_sha256_for_asset(notes: &str, asset_name: &str) -> String {
+    let needle = asset_name.to_ascii_lowercase();
+    for line in notes.lines() {
+        let low = line.to_ascii_lowercase();
+        if (!needle.is_empty() && low.contains(&needle)) || low.contains("sha256") || low.contains("sha-256") {
+            for tok in line.split(|c: char| !c.is_ascii_hexdigit()) {
+                if tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return tok.to_ascii_uppercase();
+                }
+            }
         }
     }
     String::new()
@@ -417,7 +429,7 @@ pub fn check_latest_github_release() -> ReleaseInfo {
         check_succeeded: true,
         update_available: is_newer_version(&tag, APP_VERSION),
         latest_version: tag.trim_start_matches(['v', 'V']).to_string(),
-        expected_sha256: extract_sha256_from_text(&notes),
+        expected_sha256: extract_sha256_for_asset(&notes, &asset_name),
         release_notes: notes,
         release_url: html_url,
         asset_name,
@@ -484,6 +496,15 @@ impl MultiSegmentDownloader {
     ) where
         F: Fn(DownloadProgress) + Send + Sync + 'static,
     {
+        {
+            let cur_state = self.progress.lock().unwrap().state;
+            if matches!(
+                cur_state,
+                DownloadState::Downloading | DownloadState::Paused | DownloadState::Verifying
+            ) {
+                return;
+            }
+        }
         self.cancelled.store(false, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
 
@@ -692,6 +713,9 @@ fn download_range_segment(
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
     let parsed = crack_url(url).ok_or("Invalid download URL")?;
+    if !parsed.https {
+        return Err("Refusing non-HTTPS download URL.".into());
+    }
     let mut file = OpenOptions::new()
         .write(true)
         .open(part_path)
@@ -699,13 +723,13 @@ fn download_range_segment(
     file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
 
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0");
+        let ua = to_wide_null("DittoFluent/2.0.1");
         let h_sess = WinHttpOpen(PCWSTR(ua.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if h_sess.is_null() {
             return Err("WinHttpOpen failed".into());
         }
         let _ = WinHttpSetTimeouts(h_sess, 10000, 15000, 15000, 30000);
-        let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        let policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
         let _ = WinHttpSetOption(Some(h_sess), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_le_bytes()));
         let whost = to_wide_null(&parsed.host);
         let h_conn = WinHttpConnect(h_sess, PCWSTR(whost.as_ptr()), parsed.port, 0);
@@ -742,7 +766,8 @@ fn download_range_segment(
                 std::ptr::null_mut(),
             );
         }
-        if !ok || (status != 200 && status != 206) {
+        let status_ok = if use_range { status == 206 } else { status == 200 || status == 206 };
+        if !ok || !status_ok {
             let _ = WinHttpCloseHandle(h_req);
             let _ = WinHttpCloseHandle(h_conn);
             let _ = WinHttpCloseHandle(h_sess);
@@ -750,6 +775,7 @@ fn download_range_segment(
         }
 
         let mut buf = vec![0u8; 65536];
+        let mut seg_bytes = 0u64;
         loop {
             if cancelled.load(Ordering::Relaxed) {
                 break;
@@ -771,12 +797,23 @@ fn download_range_segment(
                 break;
             }
             file.write_all(&buf[..read as usize]).map_err(|e| e.to_string())?;
+            seg_bytes += read as u64;
             downloaded.fetch_add(read as u64, Ordering::Relaxed);
         }
 
         let _ = WinHttpCloseHandle(h_req);
         let _ = WinHttpCloseHandle(h_conn);
         let _ = WinHttpCloseHandle(h_sess);
+
+        if !cancelled.load(Ordering::Relaxed) && use_range {
+            let expected = end.saturating_sub(start) + 1;
+            if seg_bytes != expected {
+                return Err(format!(
+                    "Incomplete segment download ({} of {} bytes)",
+                    seg_bytes, expected
+                ));
+            }
+        }
     }
     Ok(())
 }

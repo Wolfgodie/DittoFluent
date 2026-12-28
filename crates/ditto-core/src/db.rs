@@ -238,7 +238,10 @@ impl Database {
         ] {
             Self::ensure_column(conn, "Clips", col, def);
         }
-        let _ = conn.execute_batch("PRAGMA user_version = 5;");
+        let _ = conn.execute_batch(
+            "DELETE FROM ClipsFts WHERE rowid NOT IN (SELECT id FROM Clips);
+             PRAGMA user_version = 5;",
+        );
         Ok(())
     }
 
@@ -274,16 +277,18 @@ impl Database {
             return Vec::new();
         };
         let mut out = Vec::new();
+        let now = now_epoch();
         let sql = "SELECT id, created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned,
                           is_locked, burn_after_paste, crc, clip_order, sticky_order, total_bytes,
                           image_width, image_height, title, quick_paste, formats_summary, source_app,
                           is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk, color_tag, ocr_text
                    FROM Clips
+                   WHERE is_ephemeral = 0 OR expires_at_epoch = 0 OR expires_at_epoch > ?1
                    ORDER BY is_group DESC, is_pinned DESC, sticky_order DESC, clip_order DESC;";
         let Ok(mut stmt) = conn.prepare(sql) else {
             return out;
         };
-        let Ok(rows) = stmt.query_map([], |r| {
+        let Ok(rows) = stmt.query_map(params![now], |r| {
             let is_group = r.get::<_, i64>(4)? != 0;
             let title: String = r.get(14)?;
             let quick_paste: String = r.get(15)?;
@@ -382,7 +387,10 @@ impl Database {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let tx_ok = conn.execute(
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return -1;
+        };
+        let tx_ok = tx.execute(
             "INSERT INTO Clips (created_epoch, parent_id, is_group, crc, clip_order, total_bytes, image_width, image_height, title, formats_summary, source_app, is_ephemeral, expires_at_epoch)
              VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12);",
             params![
@@ -403,15 +411,23 @@ impl Database {
         if tx_ok.is_err() {
             return -1;
         }
-        let id = conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
         for f in formats {
-            let _ = conn.execute(
-                "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, ?2, ?3);",
-                params![id, f.format_name, f.data],
-            );
+            if tx
+                .execute(
+                    "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, ?2, ?3);",
+                    params![id, f.format_name, f.data],
+                )
+                .is_err()
+            {
+                return -1;
+            }
         }
         let body = if full_text.is_empty() { title } else { full_text };
-        Self::upsert_fts(conn, id, title, body, "", source_app);
+        Self::upsert_fts(&tx, id, title, body, "", source_app);
+        if tx.commit().is_err() {
+            return -1;
+        }
         id
     }
 
@@ -432,7 +448,10 @@ impl Database {
         } else {
             title.trim().to_string()
         };
-        if conn
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return -1;
+        };
+        if tx
             .execute(
                 "INSERT INTO Clips (created_epoch, parent_id, is_group, is_pinned, crc, clip_order, sticky_order, total_bytes, title, quick_paste, formats_summary, source_app, color_tag)
                  VALUES (?1, -1, 0, 1, ?2, ?3, ?4, ?5, ?6, ?7, 'CF_UNICODETEXT', 'DittoFluent', ?8);",
@@ -442,12 +461,20 @@ impl Database {
         {
             return -1;
         }
-        let id = conn.last_insert_rowid();
-        let _ = conn.execute(
-            "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
-            params![id, utf16],
-        );
-        Self::upsert_fts(conn, id, &disp, body, alias, "DittoFluent");
+        let id = tx.last_insert_rowid();
+        if tx
+            .execute(
+                "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
+                params![id, utf16],
+            )
+            .is_err()
+        {
+            return -1;
+        }
+        Self::upsert_fts(&tx, id, &disp, body, alias, "DittoFluent");
+        if tx.commit().is_err() {
+            return -1;
+        }
         id
     }
 
@@ -485,7 +512,10 @@ impl Database {
             .chain(std::iter::once(0))
             .flat_map(|u| u.to_le_bytes())
             .collect();
-        if conn
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return false;
+        };
+        if tx
             .execute(
                 "INSERT INTO Clips (created_epoch, parent_id, is_group, is_pinned, crc, clip_order, sticky_order, total_bytes, title, quick_paste, formats_summary, source_app, color_tag)
                  VALUES (?1, -1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'CF_UNICODETEXT', ?9, ?10);",
@@ -506,13 +536,18 @@ impl Database {
         {
             return false;
         }
-        let id = conn.last_insert_rowid();
-        let _ = conn.execute(
-            "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
-            params![id, utf16],
-        );
-        Self::upsert_fts(conn, id, title, body, alias, source_app);
-        true
+        let id = tx.last_insert_rowid();
+        if tx
+            .execute(
+                "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
+                params![id, utf16],
+            )
+            .is_err()
+        {
+            return false;
+        }
+        Self::upsert_fts(&tx, id, title, body, alias, source_app);
+        tx.commit().is_ok()
     }
 
     pub fn get_clip_formats(&self, clip_id: i64) -> Vec<ClipFormatBlob> {
@@ -603,16 +638,31 @@ impl Database {
         };
         let crc = compute_crc32(png);
         let title = format!("Image {} × {}", w, h);
-        let _ = conn.execute("DELETE FROM ClipData WHERE clip_id = ?1 AND format_name IN ('PNG', 'CF_DIB');", params![clip_id]);
-        let _ = conn.execute(
-            "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'PNG', ?2);",
-            params![clip_id, png],
-        );
-        conn.execute(
-            "UPDATE Clips SET title = ?1, image_width = ?2, image_height = ?3, total_bytes = ?4, crc = ?5, formats_summary = 'PNG' WHERE id = ?6;",
-            params![title, w, h, png.len() as i64, crc as i64, clip_id],
-        )
-        .is_ok()
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return false;
+        };
+        if tx
+            .execute(
+                "DELETE FROM ClipData WHERE clip_id = ?1 AND format_name IN ('PNG', 'CF_DIB');",
+                params![clip_id],
+            )
+            .is_err()
+            || tx
+                .execute(
+                    "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'PNG', ?2);",
+                    params![clip_id, png],
+                )
+                .is_err()
+            || tx
+                .execute(
+                    "UPDATE Clips SET title = ?1, image_width = ?2, image_height = ?3, total_bytes = ?4, crc = ?5, formats_summary = 'PNG' WHERE id = ?6;",
+                    params![title, w, h, png.len() as i64, crc as i64, clip_id],
+                )
+                .is_err()
+        {
+            return false;
+        }
+        tx.commit().is_ok()
     }
 
     pub fn set_clip_ocr_text(&self, clip_id: i64, ocr_text: &str) -> bool {
@@ -631,7 +681,31 @@ impl Database {
             params![clip_id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
         ) {
-            Self::upsert_fts(conn, clip_id, &title, ocr_text, &qp, &app);
+            // Combine existing text body (if any) with OCR text so FTS never clobbers plain text
+            let existing_text: String = conn
+                .query_row(
+                    "SELECT payload FROM ClipData WHERE clip_id = ?1 AND format_name = 'CF_UNICODETEXT' LIMIT 1;",
+                    params![clip_id],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .ok()
+                .map(|b| {
+                    let u16s: Vec<u16> = b
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .take_while(|&u| u != 0)
+                        .collect();
+                    String::from_utf16_lossy(&u16s)
+                })
+                .unwrap_or_default();
+            let combined = if existing_text.is_empty() {
+                ocr_text.to_string()
+            } else if ocr_text.is_empty() {
+                existing_text
+            } else {
+                format!("{}\n{}", existing_text, ocr_text)
+            };
+            Self::upsert_fts(conn, clip_id, &title, &combined, &qp, &app);
         }
         true
     }
@@ -641,16 +715,11 @@ impl Database {
         let Some(conn) = guard.as_ref() else {
             return Vec::new();
         };
+        // Split on non-alphanumeric separators so "foo-bar" or "a.b" match unicode61 tokens
         let tokens: Vec<String> = query
-            .split_whitespace()
-            .filter_map(|tok| {
-                let clean: String = tok.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
-                if clean.is_empty() {
-                    None
-                } else {
-                    Some(format!("\"{}\"*", clean))
-                }
-            })
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|tok| !tok.is_empty())
+            .map(|tok| format!("\"{}\"*", tok))
             .collect();
         if tokens.is_empty() {
             return Vec::new();
@@ -746,24 +815,44 @@ impl Database {
         } else {
             title.trim().to_string()
         };
-        let _ = conn.execute(
-            "DELETE FROM ClipData WHERE clip_id = ?1 AND format_name IN ('CF_UNICODETEXT', 'CF_TEXT');",
-            params![clip_id],
-        );
-        let _ = conn.execute(
-            "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
-            params![clip_id, utf16],
-        );
-        let ok = conn
-            .execute(
-                "UPDATE Clips SET title = ?1, quick_paste = ?2, crc = ?3, total_bytes = ?4 WHERE id = ?5;",
-                params![disp, alias, crc as i64, utf16.len() as i64, clip_id],
+        let (existing_app, existing_ocr): (String, String) = conn
+            .query_row(
+                "SELECT source_app, ocr_text FROM Clips WHERE id = ?1;",
+                params![clip_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .is_ok();
-        if ok {
-            Self::upsert_fts(conn, clip_id, &disp, full_text, alias, "");
+            .unwrap_or_default();
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return false;
+        };
+        if tx
+            .execute(
+                "DELETE FROM ClipData WHERE clip_id = ?1 AND format_name IN ('CF_UNICODETEXT', 'CF_TEXT');",
+                params![clip_id],
+            )
+            .is_err()
+            || tx
+                .execute(
+                    "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, 'CF_UNICODETEXT', ?2);",
+                    params![clip_id, utf16],
+                )
+                .is_err()
+            || tx
+                .execute(
+                    "UPDATE Clips SET title = ?1, quick_paste = ?2, crc = ?3, total_bytes = ?4 WHERE id = ?5;",
+                    params![disp, alias, crc as i64, utf16.len() as i64, clip_id],
+                )
+                .is_err()
+        {
+            return false;
         }
-        ok
+        let combined = if existing_ocr.is_empty() {
+            full_text.to_string()
+        } else {
+            format!("{}\n{}", full_text, existing_ocr)
+        };
+        Self::upsert_fts(&tx, clip_id, &disp, &combined, alias, &existing_app);
+        tx.commit().is_ok()
     }
 
     pub fn delete_clip(&self, clip_id: i64, respect_lock: bool) -> bool {
@@ -777,14 +866,26 @@ impl Database {
                 return false;
             }
         }
-        let _ = conn.execute("DELETE FROM ClipsFts WHERE rowid = ?1;", params![clip_id]);
-        let _ = conn.execute("DELETE FROM ClipEmbeddings WHERE clip_id = ?1;", params![clip_id]);
-        conn.execute("DELETE FROM Clips WHERE id = ?1;", params![clip_id])
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return false;
+        };
+        let _ = tx.execute("DELETE FROM ClipsFts WHERE rowid = ?1;", params![clip_id]);
+        let _ = tx.execute("DELETE FROM ClipEmbeddings WHERE clip_id = ?1;", params![clip_id]);
+        let deleted = tx
+            .execute("DELETE FROM Clips WHERE id = ?1;", params![clip_id])
             .map(|n| n > 0)
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if !deleted {
+            return false;
+        }
+        tx.commit().is_ok()
     }
 
     pub fn restore_deleted_clip(&self, backup: &DeletedClipBackup) -> i64 {
+        let guard = self.conn.lock().unwrap();
+        let Some(conn) = guard.as_ref() else {
+            return -1;
+        };
         let m = &backup.meta;
         let full = backup
             .formats
@@ -800,26 +901,61 @@ impl Database {
                 String::from_utf16_lossy(&u16s)
             })
             .unwrap_or_else(|| m.title.clone());
-        let id = self.insert_clip(
-            &m.title,
-            &full,
-            &m.source_app,
-            m.crc,
-            &backup.formats,
-            m.image_width,
-            m.image_height,
-            false,
-            m.is_ephemeral,
-            m.expires_at_epoch,
-            m.parent_id,
+        let total_bytes: i64 = backup.formats.iter().map(|f| f.data.len() as i64).sum();
+        let Ok(tx) = conn.unchecked_transaction() else {
+            return -1;
+        };
+        let ins_ok = tx.execute(
+            "INSERT INTO Clips (created_epoch, last_pasted_epoch, parent_id, is_group, is_pinned, is_locked, burn_after_paste, crc, clip_order, sticky_order, total_bytes, image_width, image_height, title, quick_paste, formats_summary, source_app, is_ephemeral, expires_at_epoch, hotkey_mods, hotkey_vk, color_tag, ocr_text)
+             VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22);",
+            params![
+                m.created_epoch,
+                m.last_pasted_epoch,
+                m.parent_id,
+                if m.is_pinned { 1 } else { 0 },
+                if m.is_locked { 1 } else { 0 },
+                if m.burn_after_paste { 1 } else { 0 },
+                m.crc as i64,
+                m.clip_order,
+                m.sticky_order,
+                total_bytes,
+                m.image_width,
+                m.image_height,
+                m.title,
+                m.quick_paste_text,
+                m.formats_summary,
+                m.source_app,
+                if m.is_ephemeral { 1 } else { 0 },
+                m.expires_at_epoch,
+                m.hotkey_mods as i64,
+                m.hotkey_vk as i64,
+                m.color_tag,
+                m.ocr_text,
+            ],
         );
-        if id > 0 {
-            if m.is_pinned {
-                self.toggle_pin(id);
+        if ins_ok.is_err() {
+            return -1;
+        }
+        let id = tx.last_insert_rowid();
+        for f in &backup.formats {
+            if tx
+                .execute(
+                    "INSERT INTO ClipData (clip_id, format_name, payload) VALUES (?1, ?2, ?3);",
+                    params![id, f.format_name, f.data],
+                )
+                .is_err()
+            {
+                return -1;
             }
-            if !m.color_tag.is_empty() {
-                self.set_clip_color_tag(id, &m.color_tag);
-            }
+        }
+        let body = if m.ocr_text.is_empty() {
+            full
+        } else {
+            format!("{}\n{}", full, m.ocr_text)
+        };
+        Self::upsert_fts(&tx, id, &m.title, &body, &m.quick_paste_text, &m.source_app);
+        if tx.commit().is_err() {
+            return -1;
         }
         id
     }
@@ -942,6 +1078,11 @@ impl Database {
                 )
                 .unwrap_or(0);
         }
+        // Always purge orphaned FTS entries (including expired ephemeral secrets!)
+        if removed > 0 {
+            let _ = conn.execute("DELETE FROM ClipsFts WHERE rowid NOT IN (SELECT id FROM Clips);", []);
+            let _ = conn.execute("DELETE FROM ClipEmbeddings WHERE clip_id NOT IN (SELECT id FROM Clips);", []);
+        }
         removed
     }
 
@@ -1003,19 +1144,28 @@ impl Database {
         }
     }
 
-    // 3-Day Rolling Crash-Safe Online Backups (VACUUM INTO)
+    // 3-Day Rolling Crash-Safe Online Backups (VACUUM INTO tmp -> atomic replace)
     pub fn create_rolling_backup(&self, backups_dir: &Path) -> Result<PathBuf, String> {
         fs::create_dir_all(backups_dir).map_err(|e| e.to_string())?;
         let (y, m, d, _, _, _) = crate::transforms::epoch_to_utc_ymd_hms(now_epoch());
         let dst = backups_dir.join(format!("clips_backup_{:04}-{:02}-{:02}.db", y, m, d));
-        let _ = fs::remove_file(&dst);
+        let tmp = backups_dir.join(format!("clips_backup_{:04}-{:02}-{:02}.db.tmp", y, m, d));
+        let _ = fs::remove_file(&tmp);
         {
             let guard = self.conn.lock().unwrap();
             let conn = guard.as_ref().ok_or("Database not open")?;
-            let escaped = dst.to_string_lossy().replace('\'', "''");
+            let escaped = tmp.to_string_lossy().replace('\'', "''");
             conn.execute_batch(&format!("VACUUM INTO '{}';", escaped))
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    e.to_string()
+                })?;
         }
+        let _ = fs::remove_file(&dst);
+        fs::rename(&tmp, &dst).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            e.to_string()
+        })?;
         // Keep only the 3 newest daily snapshots
         let mut files: Vec<PathBuf> = fs::read_dir(backups_dir)
             .ok()
@@ -1037,26 +1187,68 @@ impl Database {
         if !backup_path.exists() {
             return Err("Backup file does not exist.".into());
         }
+        // Validate backup integrity read-only BEFORE closing live DB
+        let chk_conn = Connection::open_with_flags(
+            backup_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|e| format!("Invalid backup DB: {}", e))?;
+        let ok: String = chk_conn
+            .query_row("PRAGMA quick_check;", [], |r| r.get(0))
+            .map_err(|e| format!("Backup integrity check failed: {}", e))?;
+        drop(chk_conn);
+        if !ok.eq_ignore_ascii_case("ok") {
+            return Err(format!("Backup integrity check failed: {}", ok));
+        }
+
         let target = self.path.lock().unwrap().clone();
+        let stage = target.with_extension("db.restore_tmp");
+        fs::copy(backup_path, &stage).map_err(|e| e.to_string())?;
+        let prev = target.with_extension("db.prev_tmp");
         self.close();
-        fs::copy(backup_path, &target).map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&prev);
+        let moved_prev = target.exists() && fs::rename(&target, &prev).is_ok();
+        if let Err(e) = fs::rename(&stage, &target) {
+            if moved_prev {
+                let _ = fs::rename(&prev, &target);
+            }
+            let _ = fs::remove_file(&stage);
+            let _ = self.open(&target);
+            return Err(format!("Failed to swap restored DB: {}", e));
+        }
         let _ = fs::remove_file(target.with_extension("db-wal"));
         let _ = fs::remove_file(target.with_extension("db-shm"));
-        self.open(&target)
+        match self.open(&target) {
+            Ok(()) => {
+                let _ = fs::remove_file(&prev);
+                Ok(())
+            }
+            Err(e) => {
+                if moved_prev {
+                    let _ = fs::remove_file(&target);
+                    let _ = fs::rename(&prev, &target);
+                    let _ = self.open(&target);
+                }
+                Err(e)
+            }
+        }
     }
 
-    // Classic Ditto.db Importer
+    // Classic Ditto.db Importer (read-only)
     pub fn import_classic_ditto(&self, ditto_db_path: &Path) -> ImportStats {
         let mut stats = ImportStats::default();
         if !ditto_db_path.exists() {
             stats.error_message = "Classic Ditto database not found.".into();
             return stats;
         }
-        let Ok(src) = Connection::open(ditto_db_path) else {
+        let Ok(src) = Connection::open_with_flags(
+            ditto_db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) else {
             stats.error_message = "Could not open Classic Ditto database.".into();
             return stats;
         };
-        let Ok(mut stmt) = src.prepare("SELECT lID, mText, lDate, CRC, bIsGroup, QuickPasteText FROM Main ORDER BY lDate DESC LIMIT 2000;") else {
+        let Ok(mut stmt) = src.prepare("SELECT lID, mText, lDate, CRC, bIsGroup, QuickPasteText FROM Main ORDER BY lDate DESC LIMIT 5000;") else {
             stats.error_message = "Unrecognized Classic Ditto schema.".into();
             return stats;
         };
@@ -1070,20 +1262,41 @@ impl Database {
                 r.get::<_, String>(5).unwrap_or_default(),
             ))
         });
-        if let Ok(iter) = rows {
-            for item in iter.flatten() {
-                let (_lid, text, epoch, crc, is_grp, qp) = item;
-                if is_grp {
-                    self.find_or_create_group_by_name(&text);
-                    stats.groups_imported += 1;
-                } else if !text.is_empty() {
-                    let title = make_preview_title(&text, 220);
-                    if self.insert_synced_text_clip(&title, &text, &qp, "Classic Ditto", "", false, crc, epoch) {
-                        stats.clips_imported += 1;
-                    } else {
-                        stats.skipped_duplicates += 1;
+        match rows {
+            Ok(iter) => {
+                for row_res in iter {
+                    match row_res {
+                        Ok((_lid, text, epoch, crc, is_grp, qp)) => {
+                            if is_grp {
+                                self.find_or_create_group_by_name(&text);
+                                stats.groups_imported += 1;
+                            } else if !text.is_empty() {
+                                let title = make_preview_title(&text, 220);
+                                if self.insert_synced_text_clip(
+                                    &title,
+                                    &text,
+                                    &qp,
+                                    "Classic Ditto",
+                                    "",
+                                    false,
+                                    crc,
+                                    epoch,
+                                ) {
+                                    stats.clips_imported += 1;
+                                } else {
+                                    stats.skipped_duplicates += 1;
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            stats.error_message = format!("Row read error: {}", e);
+                            break;
+                        }
                     }
                 }
+            }
+            Err(e) => {
+                stats.error_message = format!("Query failed: {}", e);
             }
         }
         stats
@@ -1105,7 +1318,11 @@ impl Database {
         let metas = self.load_all_metadata();
         let mut entries = Vec::new();
         for m in metas {
-            if m.is_group || m.is_ephemeral {
+            if m.is_group
+                || m.is_ephemeral
+                || m.kind == ClipKind::Image
+                || m.kind == ClipKind::Files
+            {
                 continue;
             }
             let text = self.get_clip_plain_text(m.id);
@@ -1133,7 +1350,7 @@ impl Database {
         } else {
             json
         };
-        fs::write(file_path, payload).map_err(|e| e.to_string())?;
+        crate::settings::atomic_write_file(file_path, &payload).map_err(|e| e.to_string())?;
         Ok(count)
     }
 
@@ -1164,7 +1381,17 @@ impl Database {
         let entries: Vec<BackupEntry> = serde_json::from_slice(&json).map_err(|e| e.to_string())?;
         let (mut imported, mut skipped) = (0usize, 0usize);
         for e in entries {
-            let crc = if e.crc != 0 { e.crc } else { compute_crc32(e.plain_text.as_bytes()) };
+            let crc = if e.crc != 0 {
+                e.crc
+            } else {
+                let utf16: Vec<u8> = e
+                    .plain_text
+                    .encode_utf16()
+                    .chain(std::iter::once(0))
+                    .flat_map(|u| u.to_le_bytes())
+                    .collect();
+                compute_crc32(&utf16)
+            };
             if self.insert_synced_text_clip(
                 &e.title,
                 &e.plain_text,

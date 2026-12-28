@@ -109,7 +109,24 @@ impl ClipboardEngine {
         false
     }
 
-    fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
+fn trim_utf16_null(mut bytes: Vec<u8>) -> Vec<u8> {
+    if bytes.len() < 2 {
+        return bytes;
+    }
+    let mut end = bytes.len() & !1;
+    let mut i = 0;
+    while i + 1 < end {
+        if bytes[i] == 0 && bytes[i + 1] == 0 {
+            end = i + 2;
+            break;
+        }
+        i += 2;
+    }
+    bytes.truncate(end);
+    bytes
+}
+
+fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
         unsafe {
             let h = GetClipboardData(fmt).ok()?;
             let hg = HGLOBAL(h.0);
@@ -149,13 +166,13 @@ impl ClipboardEngine {
     pub fn capture_current_clipboard(&self, listener_hwnd: HWND) -> Option<i64> {
         let seq = unsafe { GetClipboardSequenceNumber() };
         {
-            let mut last = self.last_seq.lock().unwrap();
+            let last = self.last_seq.lock().unwrap();
             if seq == *last {
                 return None;
             }
-            *last = seq;
         }
         if self.suppress_next_capture.swap(false, Ordering::SeqCst) {
+            *self.last_seq.lock().unwrap() = seq;
             return None;
         }
 
@@ -173,6 +190,7 @@ impl ClipboardEngine {
             )
         };
         if paused {
+            *self.last_seq.lock().unwrap() = seq;
             return None;
         }
 
@@ -182,12 +200,14 @@ impl ClipboardEngine {
         };
         let source_app = Self::get_process_name_for_window(source_hwnd);
         if self.settings.lock().unwrap().is_process_excluded(&source_app) {
+            *self.last_seq.lock().unwrap() = seq;
             return None;
         }
 
         if !Self::open_clipboard_retry(listener_hwnd) {
             return None;
         }
+        *self.last_seq.lock().unwrap() = seq;
 
         // Honor Windows / password-manager privacy clipboard formats
         if honor_privacy {
@@ -219,7 +239,8 @@ impl ClipboardEngine {
         }
 
         if unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() } {
-            if let Some(b) = Self::read_format_bytes(CF_UNICODETEXT) {
+            if let Some(raw_b) = Self::read_format_bytes(CF_UNICODETEXT) {
+                let b = Self::trim_utf16_null(raw_b);
                 if b.len() <= max_bytes {
                     let u16s: Vec<u16> = b
                         .chunks_exact(2)
@@ -356,6 +377,7 @@ impl ClipboardEngine {
             if ok {
                 *self.last_seq.lock().unwrap() = GetClipboardSequenceNumber();
             }
+            self.suppress_next_capture.store(false, Ordering::SeqCst);
             ok
         }
     }
@@ -379,6 +401,7 @@ impl ClipboardEngine {
             if ok {
                 *self.last_seq.lock().unwrap() = GetClipboardSequenceNumber();
             }
+            self.suppress_next_capture.store(false, Ordering::SeqCst);
             ok
         }
     }
@@ -485,6 +508,7 @@ impl ClipboardEngine {
             if wrote_any {
                 *self.last_seq.lock().unwrap() = GetClipboardSequenceNumber();
             }
+            self.suppress_next_capture.store(false, Ordering::SeqCst);
         }
         if !wrote_any {
             return (false, false);

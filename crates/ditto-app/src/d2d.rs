@@ -205,14 +205,16 @@ impl D2dSurface {
         if w == self.width_px && h == self.height_px && (dpi - self.dpi).abs() < 0.1 {
             return;
         }
-        self.width_px = w;
-        self.height_px = h;
-        self.dpi = dpi;
         unsafe {
             self.ctx.SetTarget(None);
             if self.swap_chain.ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG(0)).is_ok() {
+                self.width_px = w;
+                self.height_px = h;
+                self.dpi = dpi;
                 let _ = self.bind_backbuffer();
                 let _ = self.dcomp.Commit();
+            } else {
+                let _ = self.bind_backbuffer();
             }
         }
     }
@@ -287,10 +289,23 @@ impl D2dSurface {
         }
     }
 
-    pub fn end_draw(&self) {
+    pub fn end_draw(&self) -> bool {
         unsafe {
-            let _ = self.ctx.EndDraw(None, None);
-            let _ = self.swap_chain.Present(1, DXGI_PRESENT(0));
+            let end_res = self.ctx.EndDraw(None, None);
+            let pres_res = self.swap_chain.Present(1, DXGI_PRESENT(0));
+            if let Err(e) = end_res {
+                let code = e.code().0 as u32;
+                if code == 0x8899_000C /* D2DERR_RECREATE_TARGET */ {
+                    return false;
+                }
+            }
+            let pres_code = pres_res.0 as u32;
+            if pres_code == 0x887A_0005 /* DXGI_ERROR_DEVICE_REMOVED */
+                || pres_code == 0x887A_0007 /* DXGI_ERROR_DEVICE_RESET */
+            {
+                return false;
+            }
+            true
         }
     }
 

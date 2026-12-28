@@ -9,10 +9,15 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Security::Cryptography::{
+    BCryptGenRandom, BCRYPT_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+};
+
 const MAGIC: &[u8; 4] = b"DFS1";
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const PBKDF2_ITERS: u32 = 100_000;
+const MAX_REMOTE_DELTA_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Default)]
 pub struct CloudSyncResult {
@@ -41,20 +46,21 @@ struct SyncDelta {
     clips: Vec<SyncClipItem>,
 }
 
-fn fill_random(buf: &mut [u8]) {
-    let mut seed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0xCAFE_BABE)
-        ^ (std::process::id() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for chunk in buf.chunks_mut(8) {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        let bytes = seed.to_le_bytes();
-        for (dst, &src) in chunk.iter_mut().zip(bytes.iter()) {
-            *dst = src;
-        }
+pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    let status = unsafe {
+        BCryptGenRandom(
+            BCRYPT_ALG_HANDLE::default(),
+            buf,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status.is_ok() {
+        Ok(())
+    } else {
+        Err(format!("OS CSPRNG (BCryptGenRandom) failed: {:?}", status))
     }
 }
 
@@ -64,8 +70,8 @@ pub fn encrypt_aes256_gcm(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>,
     }
     let mut salt = [0u8; SALT_LEN];
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    fill_random(&mut salt);
-    fill_random(&mut nonce_bytes);
+    fill_random(&mut salt)?;
+    fill_random(&mut nonce_bytes)?;
 
     let mut key = [0u8; 32];
     let _ = pbkdf2::<Hmac<Sha256>>(passphrase.as_bytes(), &salt, PBKDF2_ITERS, &mut key);
@@ -120,11 +126,17 @@ pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudS
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
-    // 1. Export recent non-ephemeral, non-burn text clips into device delta file
+    // 1. Export recent non-ephemeral, non-burn, non-locked text clips into device delta file
     let all = db.load_all_metadata();
     let mut export_items = Vec::new();
     for m in all.iter().take(120) {
-        if m.is_group || m.is_ephemeral || m.burn_after_paste || m.kind == crate::models::ClipKind::Image || m.kind == crate::models::ClipKind::Files {
+        if m.is_group
+            || m.is_ephemeral
+            || m.burn_after_paste
+            || m.is_locked
+            || m.kind == crate::models::ClipKind::Image
+            || m.kind == crate::models::ClipKind::Files
+        {
             continue;
         }
         let text = db.get_clip_plain_text(m.id);
@@ -153,8 +165,10 @@ pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudS
         Err(e) => return CloudSyncResult { ok: false, message: e, ..Default::default() },
     };
 
-    let own_file = folder.join(format!("delta_{}.dfsync", device.replace(|c: char| !c.is_alphanumeric(), "_")));
-    if fs::write(&own_file, enc).is_err() {
+    let dev_hash = crc32fast::hash(device.as_bytes());
+    let dev_safe = device.replace(|c: char| !c.is_alphanumeric(), "_");
+    let own_file = folder.join(format!("delta_{}_{:08x}.dfsync", dev_safe, dev_hash));
+    if crate::settings::atomic_write_file(&own_file, &enc).is_err() {
         return CloudSyncResult { ok: false, message: "Failed to write encrypted sync delta.".into(), ..Default::default() };
     }
 
@@ -165,6 +179,11 @@ pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudS
             let path = ent.path();
             if path == own_file || path.extension().and_then(|s| s.to_str()) != Some("dfsync") {
                 continue;
+            }
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.len() > MAX_REMOTE_DELTA_BYTES {
+                    continue;
+                }
             }
             if let Ok(raw) = fs::read(&path) {
                 if let Ok(plain) = decrypt_aes256_gcm(&raw, passphrase) {

@@ -7,6 +7,9 @@ use windows::Win32::Foundation::LocalFree;
 use windows::Win32::Security::Cryptography::{
     CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
+use windows::Win32::Storage::FileSystem::{
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -16,6 +19,67 @@ pub struct SettingsManager {
     data_dir: PathBuf,
     portable: bool,
     settings: AppSettings,
+    preserved_sync_pass_enc: String,
+}
+
+fn escape_ini_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn unescape_ini_value(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = target.with_extension(format!(
+        "{}.tmp",
+        target
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("dat")
+    ));
+    fs::write(&tmp, bytes)?;
+    let wtmp = to_wide_null(&tmp.to_string_lossy());
+    let wtgt = to_wide_null(&target.to_string_lossy());
+    let moved = unsafe {
+        MoveFileExW(
+            PCWSTR(wtmp.as_ptr()),
+            PCWSTR(wtgt.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err(std::io::Error::other("atomic MoveFileExW replace failed"));
+    }
+    Ok(())
 }
 
 impl SettingsManager {
@@ -38,6 +102,7 @@ impl SettingsManager {
             data_dir,
             portable,
             settings: AppSettings::default(),
+            preserved_sync_pass_enc: String::new(),
         };
         mgr.detect_classic_ditto_db();
         mgr
@@ -49,6 +114,7 @@ impl SettingsManager {
             data_dir: dir,
             portable: true,
             settings: AppSettings::default(),
+            preserved_sync_pass_enc: String::new(),
         }
     }
 
@@ -181,17 +247,26 @@ impl SettingsManager {
                 "autoExpireSecrets" => s.auto_expire_secrets = as_bool(),
                 "secretExpireSeconds" => s.secret_expire_seconds = as_i32(120).clamp(15, 3600),
                 "pasteDelayMs" => s.paste_delay_ms = as_i32(35).clamp(10, 300),
-                "excludedApps" => s.excluded_apps = val.to_string(),
-                "shiftInsertApps" => s.shift_insert_apps = val.to_string(),
-                "plainTextApps" => s.plain_text_apps = val.to_string(),
-                "autoGroupRules" => s.auto_group_rules = val.to_string(),
+                "excludedApps" => s.excluded_apps = unescape_ini_value(val),
+                "shiftInsertApps" => s.shift_insert_apps = unescape_ini_value(val),
+                "plainTextApps" => s.plain_text_apps = unescape_ini_value(val),
+                "autoGroupRules" => s.auto_group_rules = unescape_ini_value(val),
                 "hasOfferedDittoImport" => s.has_offered_ditto_import = as_bool(),
                 "enableAutoBackups" => s.enable_auto_backups = as_bool(),
                 "enableCloudSync" => s.enable_cloud_sync = as_bool(),
-                "syncFolderPath" => s.sync_folder_path = val.to_string(),
-                "syncPassphraseEnc" => s.sync_passphrase = dpapi_unprotect_b64(val),
-                "customTransformsRaw" => s.custom_transforms_raw = val.to_string(),
-                "recentSymbols" => s.recent_symbols = val.to_string(),
+                "syncFolderPath" => s.sync_folder_path = unescape_ini_value(val),
+                "syncPassphraseEnc" => {
+                    let dec = dpapi_unprotect_b64(val);
+                    if dec.is_empty() && !val.is_empty() {
+                        // Preserve undecryptable DPAPI blob across saves (e.g. portable move across PCs)
+                        self.preserved_sync_pass_enc = val.to_string();
+                    } else {
+                        self.preserved_sync_pass_enc.clear();
+                    }
+                    s.sync_passphrase = dec;
+                }
+                "customTransformsRaw" => s.custom_transforms_raw = unescape_ini_value(val),
+                "recentSymbols" => s.recent_symbols = unescape_ini_value(val),
                 "enableEnhancedOcr" => s.enable_enhanced_ocr = as_bool(),
                 "enableAutoOcrIndex" => s.enable_auto_ocr_index = as_bool(),
                 "ocrLanguageTag" => s.ocr_language_tag = val.to_string(),
@@ -199,11 +274,18 @@ impl SettingsManager {
                 "enableSemanticSearch" => s.enable_semantic_search = as_bool(),
                 "previewBeforeSmartPaste" => s.preview_before_smart_paste = as_bool(),
                 "preferGpuAcceleration" => s.prefer_gpu_acceleration = as_bool(),
-                "aiModelTier" => s.ai_model_tier = AiModelTier::from_i32(as_i32(1)),
+                "aiModelTier" => {
+                    let parsed = AiModelTier::from_i32(as_i32(1));
+                    s.ai_model_tier = if parsed == AiModelTier::NeuralOcr {
+                        AiModelTier::Fast
+                    } else {
+                        parsed
+                    };
+                }
                 "aiIdleUnloadSeconds" => s.ai_idle_unload_seconds = as_i32(75).clamp(30, 300),
-                "aiStoragePath" => s.ai_storage_path = val.to_string(),
-                "customGgufPath" => s.custom_gguf_path = val.to_string(),
-                "dittoSourceDbPath" if !val.is_empty() => s.ditto_source_db_path = val.to_string(),
+                "aiStoragePath" => s.ai_storage_path = unescape_ini_value(val),
+                "customGgufPath" => s.custom_gguf_path = unescape_ini_value(val),
+                "dittoSourceDbPath" if !val.is_empty() => s.ditto_source_db_path = unescape_ini_value(val),
                 _ => {}
             }
         }
@@ -277,17 +359,21 @@ impl SettingsManager {
             ("autoExpireSecrets", b(s.auto_expire_secrets).into()),
             ("secretExpireSeconds", s.secret_expire_seconds.to_string()),
             ("pasteDelayMs", s.paste_delay_ms.to_string()),
-            ("excludedApps", s.excluded_apps.clone()),
-            ("shiftInsertApps", s.shift_insert_apps.clone()),
-            ("plainTextApps", s.plain_text_apps.clone()),
-            ("autoGroupRules", s.auto_group_rules.clone()),
+            ("excludedApps", escape_ini_value(&s.excluded_apps)),
+            ("shiftInsertApps", escape_ini_value(&s.shift_insert_apps)),
+            ("plainTextApps", escape_ini_value(&s.plain_text_apps)),
+            ("autoGroupRules", escape_ini_value(&s.auto_group_rules)),
             ("hasOfferedDittoImport", b(s.has_offered_ditto_import).into()),
             ("enableAutoBackups", b(s.enable_auto_backups).into()),
             ("enableCloudSync", b(s.enable_cloud_sync).into()),
-            ("syncFolderPath", s.sync_folder_path.clone()),
-            ("syncPassphraseEnc", dpapi_protect_b64(&s.sync_passphrase)),
-            ("customTransformsRaw", s.custom_transforms_raw.clone()),
-            ("recentSymbols", s.recent_symbols.clone()),
+            ("syncFolderPath", escape_ini_value(&s.sync_folder_path)),
+            ("syncPassphraseEnc", if s.sync_passphrase.is_empty() && !self.preserved_sync_pass_enc.is_empty() {
+                self.preserved_sync_pass_enc.clone()
+            } else {
+                dpapi_protect_b64(&s.sync_passphrase)
+            }),
+            ("customTransformsRaw", escape_ini_value(&s.custom_transforms_raw)),
+            ("recentSymbols", escape_ini_value(&s.recent_symbols)),
             ("enableEnhancedOcr", b(s.enable_enhanced_ocr).into()),
             ("enableAutoOcrIndex", b(s.enable_auto_ocr_index).into()),
             ("ocrLanguageTag", s.ocr_language_tag.clone()),
@@ -297,9 +383,9 @@ impl SettingsManager {
             ("preferGpuAcceleration", b(s.prefer_gpu_acceleration).into()),
             ("aiModelTier", (s.ai_model_tier as i32).to_string()),
             ("aiIdleUnloadSeconds", s.ai_idle_unload_seconds.to_string()),
-            ("aiStoragePath", s.ai_storage_path.clone()),
-            ("customGgufPath", s.custom_gguf_path.clone()),
-            ("dittoSourceDbPath", s.ditto_source_db_path.clone()),
+            ("aiStoragePath", escape_ini_value(&s.ai_storage_path)),
+            ("customGgufPath", escape_ini_value(&s.custom_gguf_path)),
+            ("dittoSourceDbPath", escape_ini_value(&s.ditto_source_db_path)),
         ];
 
         for (k, v) in lines {
@@ -308,7 +394,7 @@ impl SettingsManager {
             out.push_str(&v);
             out.push('\n');
         }
-        let _ = fs::write(self.settings_path(), out);
+        let _ = atomic_write_file(&self.settings_path(), out.as_bytes());
     }
 
     pub fn is_process_in_list(list: &str, process_name: &str) -> bool {

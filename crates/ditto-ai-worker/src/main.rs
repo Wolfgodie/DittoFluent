@@ -489,8 +489,8 @@ impl LlamaEngine {
                     if vocab.is_null() {
                         return Err("Failed to read model vocabulary.".into());
                     }
-                    let mut tokens = vec![0i32; prompt.len() + 64];
-                    let n_tok = tokenize(
+                    let mut tokens = vec![0i32; prompt.len().saturating_add(64)];
+                    let mut n_tok = tokenize(
                         vocab,
                         prompt.as_ptr() as *const c_char,
                         prompt.len() as i32,
@@ -499,17 +499,37 @@ impl LlamaEngine {
                         true,
                         true,
                     );
+                    if n_tok < 0 {
+                        let needed = (-n_tok) as usize + 8;
+                        tokens.resize(needed, 0);
+                        n_tok = tokenize(
+                            vocab,
+                            prompt.as_ptr() as *const c_char,
+                            prompt.len() as i32,
+                            tokens.as_mut_ptr(),
+                            tokens.len() as i32,
+                            true,
+                            true,
+                        );
+                    }
                     if n_tok <= 0 {
                         return Err("Prompt tokenization failed.".into());
                     }
                     tokens.truncate(n_tok as usize);
 
-                    let batch = batch_one(tokens.as_mut_ptr(), n_tok);
-                    if decode(self.ctx, batch) != 0 {
-                        return Err("Prompt evaluation failed.".into());
+                    // Chunk prompt decode into <= 512-token batches matching n_batch
+                    const BATCH_CHUNK: usize = 512;
+                    for chunk in tokens.chunks_mut(BATCH_CHUNK) {
+                        let batch = batch_one(chunk.as_mut_ptr(), chunk.len() as i32);
+                        if decode(self.ctx, batch) != 0 {
+                            return Err("Prompt evaluation failed.".into());
+                        }
                     }
 
-                    let n_vocab = self.fn_vocab_n_tokens.map(|f| f(vocab)).unwrap_or(32000).max(1) as usize;
+                    let Some(vocab_n_fn) = self.fn_vocab_n_tokens else {
+                        return Err("llama.dll missing llama_vocab_n_tokens export.".into());
+                    };
+                    let n_vocab = vocab_n_fn(vocab).max(1) as usize;
                     let limit = max_tokens.clamp(32, 768) as usize;
                     let mut out_bytes: Vec<u8> = Vec::with_capacity(1024);
 
@@ -535,8 +555,15 @@ impl LlamaEngine {
                         }
 
                         if let Some(to_piece) = self.fn_token_to_piece {
-                            let mut piece = [0u8; 128];
-                            let n = to_piece(vocab, best_tok, piece.as_mut_ptr() as *mut c_char, piece.len() as i32, 0, false);
+                            let mut piece = vec![0u8; 128];
+                            let mut n = to_piece(vocab, best_tok, piece.as_mut_ptr() as *mut c_char, piece.len() as i32, 0, false);
+                            if n < 0 {
+                                let needed = (-n) as usize;
+                                if needed <= 4096 {
+                                    piece.resize(needed, 0);
+                                    n = to_piece(vocab, best_tok, piece.as_mut_ptr() as *mut c_char, piece.len() as i32, 0, false);
+                                }
+                            }
                             if n > 0 {
                                 out_bytes.extend_from_slice(&piece[..n as usize]);
                             }
@@ -622,21 +649,24 @@ fn main() {
         lpSecurityDescriptor: std::ptr::null_mut(),
         bInheritHandle: false.into(),
     };
-    if let Some(sddl) = build_user_sid_sddl() {
-        let wsddl = to_wide_null(&sddl);
-        unsafe {
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                PCWSTR(wsddl.as_ptr()),
-                SDDL_REVISION_1,
-                &mut sd,
-                None,
-            )
-            .is_ok()
-            {
-                sa.lpSecurityDescriptor = sd.0;
-            }
-        }
+    let Some(sddl) = build_user_sid_sddl() else {
+        // Fail closed rather than exposing an unauthenticated default pipe DACL
+        return;
+    };
+    let wsddl = to_wide_null(&sddl);
+    let sd_ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            PCWSTR(wsddl.as_ptr()),
+            SDDL_REVISION_1,
+            &mut sd,
+            None,
+        )
+        .is_ok()
+    };
+    if !sd_ok || sd.0.is_null() {
+        return;
     }
+    sa.lpSecurityDescriptor = sd.0;
 
     let wpipe = to_wide_null(&pipe_name);
     let hpipe = unsafe {
@@ -648,23 +678,23 @@ fn main() {
             65536,
             65536,
             0,
-            if sa.lpSecurityDescriptor.is_null() { None } else { Some(&sa) },
+            Some(&sa),
         )
     };
-    if !sd.0.is_null() {
-        unsafe { let _ = LocalFree(HLOCAL(sd.0)); }
-    }
+    unsafe { let _ = LocalFree(HLOCAL(sd.0)); }
     if hpipe == INVALID_HANDLE_VALUE {
         return;
     }
 
     let last_activity = Arc::new(AtomicU64::new(0));
     let running = Arc::new(AtomicBool::new(true));
+    let op_active = Arc::new(AtomicBool::new(false));
     let start = Instant::now();
 
     {
         let last_act = last_activity.clone();
         let run_flag = running.clone();
+        let busy_flag = op_active.clone();
         thread::spawn(move || {
             let parent_handle = if parent_pid != 0 {
                 unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, parent_pid).ok() }
@@ -677,6 +707,10 @@ fn main() {
                     if unsafe { WaitForSingleObject(hp, 0) == WAIT_OBJECT_0 } {
                         std::process::exit(0);
                     }
+                }
+                if busy_flag.load(Ordering::Relaxed) {
+                    last_act.store(start.elapsed().as_secs(), Ordering::Relaxed);
+                    continue;
                 }
                 let now_s = start.elapsed().as_secs();
                 let last_s = last_act.load(Ordering::Relaxed);
@@ -694,6 +728,7 @@ fn main() {
 
     let mut engine = LlamaEngine::new();
     while let Some((op, flags, payload)) = recv_frame(hpipe) {
+        op_active.store(true, Ordering::Relaxed);
         last_activity.store(start.elapsed().as_secs(), Ordering::Relaxed);
         match op {
             OP_PING => {
@@ -755,6 +790,8 @@ fn main() {
                 send_frame(hpipe, OP_ERR, &resp);
             }
         }
+        last_activity.store(start.elapsed().as_secs(), Ordering::Relaxed);
+        op_active.store(false, Ordering::Relaxed);
     }
 
     running.store(false, Ordering::SeqCst);

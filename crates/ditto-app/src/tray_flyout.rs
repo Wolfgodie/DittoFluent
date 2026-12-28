@@ -3,7 +3,7 @@
 
 use crate::d2d::{pt_in_rect, rect, D2dSurface, FontKind, HAlign, VAlign};
 use crate::theme::{apply_dwm_backdrop, FluentTheme};
-use ditto_core::settings::to_wide_null;
+use ditto_core::settings::{to_wide_null, SettingsManager};
 use ditto_core::AppController;
 use std::sync::Arc;
 use windows::core::PCWSTR;
@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, IsWindow,
     LoadCursorW, RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
@@ -22,6 +23,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN,
     WM_MOUSEMOVE, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[derive(Clone, Copy)]
 pub enum TrayAction {
@@ -39,7 +42,7 @@ enum MenuRow {
     Item {
         glyph: &'static str,
         label: String,
-        shortcut: &'static str,
+        shortcut: String,
         action: TrayAction,
         danger: bool,
     },
@@ -47,7 +50,6 @@ enum MenuRow {
 }
 
 struct FlyoutState {
-    hwnd: HWND,
     surface: Option<D2dSurface>,
     theme: FluentTheme,
     width: f32,
@@ -55,9 +57,10 @@ struct FlyoutState {
     dpi: f32,
     rows: Vec<MenuRow>,
     hits: Vec<(D2D_RECT_F, TrayAction)>,
-    hover_pt: (f32, f32),
+    hover_idx: Option<usize>,
+    focused_idx: Option<usize>,
+    tracking_mouse: bool,
     on_action: Box<dyn FnOnce(TrayAction)>,
-    action_taken: bool,
 }
 
 static ACTIVE_FLYOUT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -76,10 +79,16 @@ where
             }
         }
 
-        let (tm, bd, paused) = {
+        let (tm, bd, paused, open_sc, queue_sc) = {
             let sm = ctrl.settings.lock().unwrap();
             let s = sm.settings();
-            (s.theme_mode, s.backdrop_mode, s.capture_paused)
+            (
+                s.theme_mode,
+                s.backdrop_mode,
+                s.capture_paused,
+                SettingsManager::format_hotkey_display(s.hotkey_modifiers, s.hotkey_vk),
+                SettingsManager::format_hotkey_display(s.queue_paste_modifiers, s.queue_paste_vk),
+            )
         };
         let q_len = ctrl.queue_snapshot().len();
         let theme = FluentTheme::resolve(tm, bd);
@@ -88,21 +97,21 @@ where
             MenuRow::Item {
                 glyph: "\u{E77F}",
                 label: "Open DittoFluent".into(),
-                shortcut: "Ctrl+`",
+                shortcut: open_sc,
                 action: TrayAction::OpenMain,
                 danger: false,
             },
             MenuRow::Item {
                 glyph: if paused { "\u{E768}" } else { "\u{E769}" },
                 label: if paused { "Resume Capture".into() } else { "Pause Capture".into() },
-                shortcut: "",
+                shortcut: String::new(),
                 action: TrayAction::TogglePause,
                 danger: false,
             },
             MenuRow::Item {
                 glyph: "\u{E8FD}",
                 label: if q_len > 0 { format!("Paste Next ({})", q_len) } else { "Paste Queue Next".into() },
-                shortcut: "Ctrl+Alt+V",
+                shortcut: queue_sc,
                 action: TrayAction::PasteQueueNext,
                 danger: false,
             },
@@ -110,28 +119,28 @@ where
             MenuRow::Item {
                 glyph: "\u{E713}",
                 label: "Settings".into(),
-                shortcut: "Ctrl+,",
+                shortcut: "Ctrl+,".into(),
                 action: TrayAction::OpenSettings,
                 danger: false,
             },
             MenuRow::Item {
                 glyph: "\u{E99A}",
                 label: "Offline AI & OCR".into(),
-                shortcut: "",
+                shortcut: String::new(),
                 action: TrayAction::OpenOfflineAi,
                 danger: false,
             },
             MenuRow::Item {
                 glyph: "\u{E895}",
                 label: "Check for Updates".into(),
-                shortcut: "",
+                shortcut: String::new(),
                 action: TrayAction::CheckUpdates,
                 danger: false,
             },
             MenuRow::Item {
                 glyph: "\u{E9D9}",
                 label: "Optimize RAM Now".into(),
-                shortcut: "",
+                shortcut: String::new(),
                 action: TrayAction::TrimRam,
                 danger: false,
             },
@@ -139,13 +148,13 @@ where
             MenuRow::Item {
                 glyph: "\u{E7E8}",
                 label: "Quit DittoFluent".into(),
-                shortcut: "",
+                shortcut: String::new(),
                 action: TrayAction::Quit,
                 danger: true,
             },
         ];
 
-        let logical_w = 248.0f32;
+        let logical_w = 256.0f32;
         let logical_h = 16.0
             + rows
                 .iter()
@@ -213,7 +222,6 @@ where
         let surface = D2dSurface::new(hwnd, cw, ch, dpi).ok();
 
         let state = Box::new(FlyoutState {
-            hwnd,
             surface,
             theme,
             width: cw as f32 * 96.0 / dpi,
@@ -221,9 +229,10 @@ where
             dpi,
             rows,
             hits: Vec::new(),
-            hover_pt: (-1.0, -1.0),
+            hover_idx: None,
+            focused_idx: None,
+            tracking_mouse: false,
             on_action: Box::new(on_action),
-            action_taken: false,
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
         ACTIVE_FLYOUT.store(hwnd.0 as isize, std::sync::atomic::Ordering::SeqCst);
@@ -235,6 +244,10 @@ where
 }
 
 impl FlyoutState {
+    fn item_count(&self) -> usize {
+        self.rows.iter().filter(|r| matches!(r, MenuRow::Item { .. })).count()
+    }
+
     fn paint(&mut self) {
         let Some(mut surf) = self.surface.take() else { return; };
         self.hits.clear();
@@ -243,6 +256,7 @@ impl FlyoutState {
         surf.stroke_rounded_rect(rect(0.5, 0.5, self.width - 1.0, self.height - 1.0), 8.0, 1.0, t.border_card);
 
         let mut y = 8.0;
+        let mut item_idx = 0usize;
         for row in &self.rows {
             match row {
                 MenuRow::Separator => {
@@ -251,26 +265,38 @@ impl FlyoutState {
                 }
                 MenuRow::Item { glyph, label, shortcut, action, danger } => {
                     let r = rect(6.0, y, self.width - 12.0, 32.0);
-                    let hov = pt_in_rect(self.hover_pt.0, self.hover_pt.1, r);
+                    let hov = self.hover_idx == Some(item_idx) || self.focused_idx == Some(item_idx);
                     if hov {
                         let bg = if *danger { t.danger.with_alpha(0.18) } else { t.surface_card_hover };
                         surf.fill_rounded_rect(r, 6.0, bg);
                     }
+                    if self.focused_idx == Some(item_idx) {
+                        surf.stroke_rounded_rect(r, 6.0, 1.2, t.accent.with_alpha(0.75));
+                    }
                     let fg = if *danger { t.danger } else { t.text_primary };
                     let ic = if *danger { t.danger } else if hov { t.accent } else { t.text_secondary };
                     surf.draw_text(glyph, rect(r.left + 8.0, r.top, 22.0, 32.0), FontKind::Icon, 13.5, ic, HAlign::Center, VAlign::Center, false);
-                    let sc_w = if shortcut.is_empty() { 0.0 } else { 64.0 };
+                    let sc_w = if shortcut.is_empty() { 0.0 } else { 78.0 };
                     surf.draw_text(label, rect(r.left + 36.0, r.top, (r.right - r.left - 44.0 - sc_w).max(60.0), 32.0), FontKind::Regular, 12.5, fg, HAlign::Left, VAlign::Center, false);
                     if !shortcut.is_empty() {
                         surf.draw_text(shortcut, rect(r.right - sc_w - 8.0, r.top, sc_w, 32.0), FontKind::Regular, 10.5, t.text_tertiary, HAlign::Right, VAlign::Center, false);
                     }
                     self.hits.push((r, *action));
+                    item_idx += 1;
                     y += 34.0;
                 }
             }
         }
-        surf.end_draw();
+        let _ = surf.end_draw();
         self.surface = Some(surf);
+    }
+
+    fn invoke_action(&mut self, hwnd: HWND, act: TrayAction) {
+        let cb = std::mem::replace(&mut self.on_action, Box::new(|_| {}));
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        cb(act);
     }
 }
 
@@ -287,27 +313,85 @@ unsafe extern "system" fn flyout_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, 
                 return LRESULT(0);
             }
             WM_MOUSEMOVE => {
+                if !st.tracking_mouse {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut tme);
+                    st.tracking_mouse = true;
+                }
                 let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
                 let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
-                st.hover_pt = (lx, ly);
-                let _ = InvalidateRect(hwnd, None, false);
+                let new_hov = st.hits.iter().position(|(r, _)| pt_in_rect(lx, ly, *r));
+                if new_hov != st.hover_idx {
+                    st.hover_idx = new_hov;
+                    st.focused_idx = None;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_MOUSELEAVE => {
+                st.tracking_mouse = false;
+                if st.hover_idx.is_some() {
+                    st.hover_idx = None;
+                    let _ = InvalidateRect(hwnd, None, false);
+                }
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN => {
                 let lx = (lparam.0 & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
                 let ly = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 * 96.0 / st.dpi;
                 if let Some(&(_, act)) = st.hits.iter().find(|(r, _)| pt_in_rect(lx, ly, *r)) {
-                    st.action_taken = true;
-                    // Take callback safely by replacing with a no-op before DestroyWindow
-                    let cb = std::mem::replace(&mut st.on_action, Box::new(|_| {}));
-                    let _ = DestroyWindow(hwnd);
-                    cb(act);
+                    st.invoke_action(hwnd, act);
                     return LRESULT(0);
                 }
             }
-            WM_KEYDOWN if wparam.0 == 0x1B => {
-                let _ = DestroyWindow(hwnd);
-                return LRESULT(0);
+            WM_KEYDOWN => {
+                let count = st.item_count();
+                match wparam.0 {
+                    0x1B => {
+                        let _ = DestroyWindow(hwnd);
+                        return LRESULT(0);
+                    }
+                    0x28 if count > 0 => {
+                        st.focused_idx = Some(match st.focused_idx {
+                            Some(i) => (i + 1) % count,
+                            None => 0,
+                        });
+                        let _ = InvalidateRect(hwnd, None, false);
+                        return LRESULT(0);
+                    }
+                    0x26 if count > 0 => {
+                        st.focused_idx = Some(match st.focused_idx {
+                            Some(i) => if i == 0 { count - 1 } else { i - 1 },
+                            None => count - 1,
+                        });
+                        let _ = InvalidateRect(hwnd, None, false);
+                        return LRESULT(0);
+                    }
+                    0x24 if count > 0 => {
+                        st.focused_idx = Some(0);
+                        let _ = InvalidateRect(hwnd, None, false);
+                        return LRESULT(0);
+                    }
+                    0x23 if count > 0 => {
+                        st.focused_idx = Some(count - 1);
+                        let _ = InvalidateRect(hwnd, None, false);
+                        return LRESULT(0);
+                    }
+                    0x0D | 0x20 => {
+                        if let Some(idx) = st.focused_idx {
+                            if let Some(&(_, act)) = st.hits.get(idx) {
+                                st.invoke_action(hwnd, act);
+                                return LRESULT(0);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
             WM_ACTIVATE => {
                 if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {

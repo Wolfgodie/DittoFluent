@@ -14,7 +14,7 @@ use ditto_core::smart_tools::{
 };
 use ditto_core::transforms::{apply_interactive_prompts, find_interactive_prompts, friendly_app_name};
 use ditto_core::{tray_hotkey, AppController};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use windows::core::PCWSTR;
@@ -126,12 +126,15 @@ pub struct PendingAiOutcome {
     pub direct_paste: bool,
 }
 
+const WM_SETTINGCHANGE_MSG: u32 = 0x001A;
+const WM_DWMCOLORIZATIONCOLORCHANGED_MSG: u32 = 0x0320;
+
 pub struct MainWindowState {
     pub hwnd: HWND,
     pub ctrl: Arc<AppController>,
     pub settings_hwnd_slot: Arc<Mutex<Option<isize>>>,
     pub pending_toast: Arc<Mutex<Option<(String, bool)>>>,
-    pub pending_ai: Arc<Mutex<Option<PendingAiOutcome>>>,
+    pub pending_ai: Arc<Mutex<VecDeque<PendingAiOutcome>>>,
     surface: Option<D2dSurface>,
     theme: FluentTheme,
     width: f32,
@@ -248,7 +251,7 @@ pub fn create_main_window(
             ctrl,
             settings_hwnd_slot,
             pending_toast: Arc::new(Mutex::new(None)),
-            pending_ai: Arc::new(Mutex::new(None)),
+            pending_ai: Arc::new(Mutex::new(VecDeque::new())),
             surface,
             theme,
             width: wpx as f32 * 96.0 / dpi,
@@ -847,8 +850,17 @@ impl MainWindowState {
             }
         }
 
-        surf.end_draw();
-        self.surface = Some(surf);
+        if surf.end_draw() {
+            self.surface = Some(surf);
+        } else {
+            let mut rc = RECT::default();
+            unsafe {
+                let _ = GetClientRect(self.hwnd, &mut rc);
+            }
+            let wpx = (rc.right - rc.left).max(1) as u32;
+            let hpx = (rc.bottom - rc.top).max(1) as u32;
+            self.surface = D2dSurface::new(self.hwnd, wpx, hpx, self.dpi).ok();
+        }
     }
 
     fn paint_symbols_view(&mut self, surf: &mut D2dSurface, vp: D2D_RECT_F) {
@@ -1261,10 +1273,22 @@ impl MainWindowState {
                 self.exit_search_focus(false);
                 if ok_all {
                     let filled = apply_interactive_prompts(&raw, &vals);
-                    let auto_p = self.ctrl.settings.lock().unwrap().settings().auto_paste_on_select;
+                    let (auto_p, pinned) = {
+                        let sm = self.ctrl.settings.lock().unwrap();
+                        (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
+                    };
                     let (_, elev) = self.ctrl.paste_plain_text_directly(&filled, auto_p);
-                    if elev { self.show_toast("Target app is Administrator — enable Elevated Mode in Settings.", false); }
-                    if !self.ctrl.settings.lock().unwrap().settings().keep_open_pinned {
+                    if elev {
+                        self.show_toast("Target app is Administrator — enable Elevated Mode in Settings.", false);
+                    }
+                    if let Some(meta) = self.ctrl.find_meta(clip_id) {
+                        if meta.burn_after_paste && !meta.is_locked {
+                            self.ctrl.db.delete_clip(clip_id, true);
+                            self.ctrl.reload_index();
+                            self.refresh_list();
+                        }
+                    }
+                    if !pinned {
                         hide_main_window(self.hwnd);
                     }
                 }
@@ -1340,7 +1364,7 @@ impl MainWindowState {
         std::thread::spawn(move || {
             let plain = ctrl.db.get_clip_plain_text(clip_id);
             let res = ctrl.ai.run_ai_action(action, &meta, &plain);
-            *pending.lock().unwrap() = Some(PendingAiOutcome {
+            pending.lock().unwrap().push_back(PendingAiOutcome {
                 title,
                 backend: res.backend_used,
                 output_text: res.output_text,
@@ -1368,7 +1392,7 @@ impl MainWindowState {
         std::thread::spawn(move || {
             let plain = ctrl.db.get_clip_plain_text(clip_id);
             let res = ctrl.ai.run_contextual_paste(&meta, &plain, &target_ctx);
-            *pending.lock().unwrap() = Some(PendingAiOutcome {
+            pending.lock().unwrap().push_back(PendingAiOutcome {
                 title: format!("Smart Paste · {}", target_ctx.friendly_app_name),
                 backend: format!("{} · {}", res.backend_used, target_ctx.profile_label),
                 output_text: res.output_text,
@@ -1381,7 +1405,7 @@ impl MainWindowState {
     }
 
     fn handle_ai_outcome(&mut self) {
-        let outcome = self.pending_ai.lock().unwrap().take();
+        let outcome = self.pending_ai.lock().unwrap().pop_front();
         let Some(o) = outcome else { return; };
         if !o.error_message.is_empty() && o.output_text.is_empty() {
             self.show_toast(
@@ -1626,7 +1650,7 @@ impl MainWindowState {
                         let hwnd_raw = self.hwnd.0 as isize;
                         std::thread::spawn(move || {
                             let res = ctrl.ai.run_multi_clip_synthesis(&metas, &texts);
-                            *pending.lock().unwrap() = Some(PendingAiOutcome {
+                            pending.lock().unwrap().push_back(PendingAiOutcome {
                                 title: "Multi-Clip Synthesis".into(),
                                 backend: res.backend_used,
                                 output_text: res.output_text,
@@ -1975,7 +1999,25 @@ impl MainWindowState {
                 if !self.clips.is_empty() {
                     let cur_idx = self.selected_id.and_then(|id| self.clips.iter().position(|c| c.id == id)).unwrap_or(0);
                     let next = if vk == 0x26 { cur_idx.saturating_sub(1) } else { (cur_idx + 1).min(self.clips.len() - 1) };
-                    self.selected_id = Some(self.clips[next].id);
+                    let sel_id = self.clips[next].id;
+                    self.selected_id = Some(sel_id);
+                    // Scroll selected row into view using row stride estimate
+                    let row_h = match self.ctrl.settings.lock().unwrap().settings().card_density {
+                        CardDensity::UltraCompact => 30.0,
+                        CardDensity::Compact => 48.0,
+                        CardDensity::Comfortable => 62.0,
+                        CardDensity::Cozy => 78.0,
+                    };
+                    let vp_h = (self.height - 150.0).max(row_h);
+                    let row_pos = self.rows.iter().position(|r| matches!(r, ListRow::Clip(c, _) if c.id == sel_id)).unwrap_or(next);
+                    let approx_top = row_pos as f32 * row_h;
+                    let approx_bot = approx_top + row_h;
+                    let max_s = (self.content_h - vp_h).max(0.0);
+                    if approx_top < self.scroll_y {
+                        self.scroll_y = approx_top.clamp(0.0, max_s);
+                    } else if approx_bot > self.scroll_y + vp_h {
+                        self.scroll_y = (approx_bot - vp_h).clamp(0.0, max_s);
+                    }
                     self.invalidate();
                 }
             }
@@ -2074,10 +2116,16 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             WM_EXITSIZEMOVE => {
                 let mut rc = RECT::default();
                 if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    let scale = 96.0 / st.dpi.max(96.0);
+                    let logical_w = ((rc.right - rc.left) as f32 * scale).round() as i32;
+                    let logical_h = ((rc.bottom - rc.top) as f32 * scale).round() as i32;
                     let mut sm = st.ctrl.settings.lock().unwrap();
-                    sm.settings_mut().window_x = rc.left;
-                    sm.settings_mut().window_y = rc.top;
-                    sm.settings_mut().window_height = (rc.bottom - rc.top).clamp(360, 1200);
+                    let s = sm.settings_mut();
+                    s.window_x = rc.left;
+                    s.window_y = rc.top;
+                    let list_w = if st.preview_open { logical_w - s.preview_pane_width } else { logical_w };
+                    s.window_width = list_w.clamp(360, 1280);
+                    s.window_height = logical_h.clamp(360, 1200);
                     sm.save();
                 }
                 if !st.search_focused {
@@ -2098,8 +2146,30 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 return LRESULT(0);
             }
             WM_DPICHANGED => {
-                st.dpi = (wparam.0 & 0xFFFF).max(96) as f32;
+                let new_dpi = (wparam.0 & 0xFFFF).max(96) as f32;
+                let suggested = &*(lparam.0 as *const RECT);
+                st.dpi = new_dpi;
+                let wpx = (suggested.right - suggested.left).max(1);
+                let hpx = (suggested.bottom - suggested.top).max(1);
+                let _ = SetWindowPos(hwnd, None, suggested.left, suggested.top, wpx, hpx, SWP_NOACTIVATE);
+                let mut rc = RECT::default();
+                let _ = GetClientRect(hwnd, &mut rc);
+                let cw = (rc.right - rc.left).max(1) as u32;
+                let ch = (rc.bottom - rc.top).max(1) as u32;
+                st.width = cw as f32 * 96.0 / new_dpi;
+                st.height = ch as f32 * 96.0 / new_dpi;
+                if let Some(surf) = st.surface.as_mut() {
+                    surf.resize(cw, ch, new_dpi);
+                }
                 st.invalidate();
+                return LRESULT(0);
+            }
+            WM_SETTINGCHANGE_MSG | WM_DWMCOLORIZATIONCOLORCHANGED_MSG => {
+                let tm = st.ctrl.settings.lock().unwrap().settings().theme_mode;
+                if tm == AppThemeMode::System {
+                    st.refresh_theme();
+                    st.invalidate();
+                }
                 return LRESULT(0);
             }
             WM_PAINT => {
@@ -2226,6 +2296,7 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             WM_APP_REFRESH_CLIPS => {
                 if wparam.0 == 1 {
                     st.refresh_theme();
+                    st.sync_outside_click_hook();
                 }
                 st.refresh_list();
                 return LRESULT(0);
