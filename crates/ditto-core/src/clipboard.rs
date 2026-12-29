@@ -109,22 +109,22 @@ impl ClipboardEngine {
         false
     }
 
-fn trim_utf16_null(mut bytes: Vec<u8>) -> Vec<u8> {
-    if bytes.len() < 2 {
-        return bytes;
-    }
-    let mut end = bytes.len() & !1;
-    let mut i = 0;
-    while i + 1 < end {
-        if bytes[i] == 0 && bytes[i + 1] == 0 {
-            end = i + 2;
-            break;
+    fn trim_utf16_null(mut bytes: Vec<u8>) -> Vec<u8> {
+        if bytes.len() < 2 {
+            return bytes;
         }
-        i += 2;
+        let mut end = bytes.len() & !1;
+        let mut i = 0;
+        while i + 1 < end {
+            if bytes[i] == 0 && bytes[i + 1] == 0 {
+                end = i + 2;
+                break;
+            }
+            i += 2;
+        }
+        bytes.truncate(end);
+        bytes
     }
-    bytes.truncate(end);
-    bytes
-}
 
 fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
         unsafe {
@@ -144,19 +144,23 @@ fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
         }
     }
 
+    fn decode_unicode(bytes: &[u8]) -> String {
+        let units = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .take_while(|&unit| unit != 0)
+            .collect::<Vec<_>>();
+        String::from_utf16_lossy(&units)
+    }
+
     pub fn read_current_clipboard_text() -> String {
         if !Self::open_clipboard_retry(HWND::default()) {
             return String::new();
         }
         let text = Self::read_format_bytes(CF_UNICODETEXT)
-            .map(|b| {
-                let u16s: Vec<u16> = b
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                    .take_while(|&u| u != 0)
-                    .collect();
-                String::from_utf16_lossy(&u16s)
-            })
+            .map(|b| Self::decode_unicode(&b))
             .unwrap_or_default();
         unsafe { let _ = CloseClipboard(); }
         text
@@ -242,12 +246,7 @@ fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
             if let Some(raw_b) = Self::read_format_bytes(CF_UNICODETEXT) {
                 let b = Self::trim_utf16_null(raw_b);
                 if b.len() <= max_bytes {
-                    let u16s: Vec<u16> = b
-                        .chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                        .take_while(|&u| u != 0)
-                        .collect();
-                    plain_text = String::from_utf16_lossy(&u16s);
+                    plain_text = Self::decode_unicode(&b);
                     if !plain_text.is_empty() {
                         formats.push(ClipFormatBlob { format_name: "CF_UNICODETEXT".into(), data: b });
                     }
@@ -562,8 +561,10 @@ fn read_format_bytes(fmt: u32) -> Option<Vec<u8>> {
             return (true, true);
         }
 
-        send_paste_keys(use_shift_ins);
-        (true, false)
+        // Focus may have changed while modifiers were being released.
+        let foreground = unsafe { GetForegroundWindow() };
+        let sent = deliver_if_focused(target_hwnd, foreground, || send_paste_keys(use_shift_ins));
+        (sent, false)
     }
 }
 
@@ -588,7 +589,39 @@ unsafe fn put_hglobal(fmt: u32, data: &[u8]) -> bool {
     true
 }
 
-fn send_paste_keys(use_shift_insert: bool) {
+#[test]
+fn synthetic_filename_payload_and_focus_loss() {
+    let name = "Audit-\u{1f4cb}-2026";
+    let bytes = format!("{name}\0ignored")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let payload = ClipboardEngine::trim_utf16_null(bytes);
+    assert_eq!(ClipboardEngine::decode_unicode(&payload), name);
+    let target = HWND(std::ptr::dangling_mut::<u8>().cast());
+    let mut edit = String::from("old");
+    assert!(!deliver_if_focused(target, HWND::default(), || panic!(
+        "focus lost"
+    )));
+    assert!(!deliver_if_focused(
+        HWND::default(),
+        HWND::default(),
+        || panic!("no target")
+    ));
+    assert_eq!(edit, "old");
+    assert!(deliver_if_focused(target, target, || {
+        edit = ClipboardEngine::decode_unicode(&payload);
+        true
+    }));
+    assert_eq!(edit, name);
+    assert!(!deliver_if_focused(target, target, || false));
+}
+
+fn deliver_if_focused(target: HWND, foreground: HWND, send: impl FnOnce() -> bool) -> bool {
+    !target.0.is_null() && target == foreground && send()
+}
+
+fn send_paste_keys(use_shift_insert: bool) -> bool {
     let make_key = |vk: VIRTUAL_KEY, up: bool, ext: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -624,6 +657,6 @@ fn send_paste_keys(use_shift_insert: bool) {
         seq.push(make_key(VK_CONTROL, true, false));
     }
     unsafe {
-        let _ = SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+        SendInput(&seq, std::mem::size_of::<INPUT>() as i32) as usize == seq.len()
     }
 }

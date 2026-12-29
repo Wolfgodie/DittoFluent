@@ -1,11 +1,12 @@
 //! Isolated 100% offline child worker process (`DittoFluentAI.exe`).
 //! - ZERO networking dependencies (cannot open sockets or make HTTP calls).
 //! - Listens ONLY on a current-user-SID-restricted Windows Named Pipe (`PIPE_REJECT_REMOTE_CLIENTS`).
-//! - Dynamically loads `llama.dll` (Vulkan GPU -> AVX2 CPU fallback) directly via C-ABI so existing
-//!   downloaded `.gguf` models and `llama.dll` / `ggml-vulkan.dll` run with ZERO re-download.
+//! - Accepts verified llama.cpp b13751 native files and reuses existing GGUF models.
 //! - Auto-exits cleanly after `--idle-sec` inactivity or parent PID exit so AI RAM returns to 0 MB.
 
 #![windows_subsystem = "windows"]
+
+mod runtime_identity;
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::Path;
@@ -26,7 +27,7 @@ use windows::Win32::Security::{
     TOKEN_USER,
 };
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW, SetDllDirectoryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, SetDllDirectoryW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
@@ -46,7 +47,9 @@ const OP_SHUTDOWN: u32 = 6;
 const OP_OK: u32 = 100;
 const OP_ERR: u32 = 101;
 
-// Minimal C-ABI structs matching llama.cpp `llama.h`
+// llama.cpp b13751, commit 126f6a93c9b2d0350522780dc2dd9430c2822c9c.
+// Win64 MSVC. Verify the entire runtime before loading any native code.
+// Unused callback pointers are pointer-sized opaque values, never invoked by Rust.
 type LlamaToken = i32;
 type LlamaPos = i32;
 type LlamaSeqId = i32;
@@ -58,29 +61,34 @@ struct LlamaModelParams {
     tensor_buft_overrides: *mut c_void,
     n_gpu_layers: i32,
     split_mode: i32,
+    load_mode: i32,
+    lazy_mode: i32,
     main_gpu: i32,
     tensor_split: *const f32,
     progress_callback: *const c_void,
     progress_callback_user_data: *mut c_void,
-    kv_overrides: *mut c_void,
-    vocab_only: bool,
-    use_mmap: bool,
-    use_mlock: bool,
-    check_tensors: bool,
-    use_extra_bufts: bool,
-    no_host: bool,
-    _pad: [u8; 32],
+    kv_overrides: *const c_void,
+    vocab_only: u8,
+    check_tensors: u8,
+    use_extra_bufts: u8,
+    no_host: u8,
+    no_alloc: u8,
+    load_mtp: u8,
 }
 
-#[repr(C)]
+#[repr(C, align(8))]
 #[derive(Clone, Copy)]
 struct LlamaContextParams {
     n_ctx: u32,
     n_batch: u32,
     n_ubatch: u32,
     n_seq_max: u32,
+    n_rs_seq: u32,
+    n_outputs_max: u32,
+    n_outputs_max_per_seq: u32,
     n_threads: i32,
     n_threads_batch: i32,
+    ctx_type: i32,
     rope_scaling_type: i32,
     pooling_type: i32,
     attention_type: i32,
@@ -92,20 +100,25 @@ struct LlamaContextParams {
     yarn_beta_fast: f32,
     yarn_beta_slow: f32,
     yarn_orig_ctx: u32,
-    defrag_thold: f32,
     cb_eval: *const c_void,
     cb_eval_user_data: *mut c_void,
     type_k: i32,
     type_v: i32,
+    type_act: i32,
+    moe_cache_size: usize,
+    moe_cache_cpu_share: f32,
+    kv_offload_dir: *const c_char,
     abort_callback: *const c_void,
     abort_callback_data: *mut c_void,
-    embeddings: bool,
-    offload_kqv: bool,
-    no_perf: bool,
-    op_offload: bool,
-    swa_full: bool,
-    kv_unified: bool,
-    _pad: [u8; 48],
+    embeddings: u8,
+    offload_kqv: u8,
+    no_perf: u8,
+    op_offload: u8,
+    swa_full: u8,
+    kv_unified: u8,
+    samplers: *mut c_void,
+    n_samplers: usize,
+    ctx_other: *mut c_void,
 }
 
 #[repr(C)]
@@ -119,6 +132,16 @@ struct LlamaBatch {
     seq_id: *mut *mut LlamaSeqId,
     logits: *mut i8,
 }
+
+#[cfg(target_arch = "x86_64")]
+const _: () = {
+    assert!(std::mem::size_of::<LlamaModelParams>() == 80);
+    assert!(std::mem::offset_of!(LlamaModelParams, n_gpu_layers) == 16);
+    assert!(std::mem::size_of::<LlamaContextParams>() == 192);
+    assert!(std::mem::offset_of!(LlamaContextParams, n_threads) == 28);
+    assert!(std::mem::offset_of!(LlamaContextParams, n_threads_batch) == 32);
+    assert!(std::mem::size_of::<LlamaBatch>() == 56);
+};
 
 type FnVoid = unsafe extern "C" fn();
 type FnModelDefaultParams = unsafe extern "C" fn() -> LlamaModelParams;
@@ -245,6 +268,9 @@ unsafe fn get_proc<T>(hmod: HMODULE, name: &[u8]) -> Option<T> {
 }
 
 struct LlamaEngine {
+    cli_gpu: bool,
+    cli_verified: bool,
+    runtime_files: Vec<std::fs::File>,
     hmod: HMODULE,
     extra_dlls: Vec<HMODULE>,
     has_vulkan: bool,
@@ -278,6 +304,9 @@ struct LlamaEngine {
 impl LlamaEngine {
     fn new() -> Self {
         Self {
+            cli_gpu: false,
+            cli_verified: false,
+            runtime_files: Vec::new(),
             hmod: HMODULE::default(),
             extra_dlls: Vec::new(),
             has_vulkan: false,
@@ -340,6 +369,9 @@ impl LlamaEngine {
                 let _ = FreeLibrary(dll);
             }
         }
+        self.has_vulkan = false;
+        self.cli_verified = false;
+        self.runtime_files.clear();
         self.backend_label = "Isolated Worker Ready (0 MB model loaded)".into();
     }
 
@@ -357,23 +389,38 @@ impl LlamaEngine {
         self.runtime_dir = runtime_dir.to_string();
 
         if self.hmod.is_invalid() {
+            // ggml also honors a backend override outside its search directory.
+            if std::env::var_os("GGML_BACKEND_PATH").is_some() {
+                return Err("External GGML backend overrides are not supported.".into());
+            }
+            (self.runtime_files, self.cli_verified) = runtime_identity::verify(Path::new(runtime_dir))?;
+            let backend_dir = CString::new(runtime_dir).map_err(|_| "Invalid runtime path.")?;
             unsafe {
                 let wdir = to_wide_null(runtime_dir);
-                let _ = SetDllDirectoryW(PCWSTR(wdir.as_ptr()));
+                SetDllDirectoryW(PCWSTR(wdir.as_ptr())).map_err(|_| "Cannot set runtime directory.")?;
                 for extra in ["ggml-base.dll", "ggml.dll", "ggml-vulkan.dll"] {
                     let ep = Path::new(runtime_dir).join(extra);
                     if ep.exists() {
                         let we = to_wide_null(&ep.to_string_lossy());
-                        if let Ok(hm) = LoadLibraryW(PCWSTR(we.as_ptr())) {
+                        if let Ok(hm) = LoadLibraryExW(PCWSTR(we.as_ptr()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) {
+                            if extra == "ggml.dll" {
+                                // The official Windows builds ship CPU/Vulkan backends as plugins.
+                                type LoadBackends = unsafe extern "C" fn(*const c_char);
+                                let load: LoadBackends = get_proc(hm, b"ggml_backend_load_all_from_path\0")
+                                    .ok_or("Missing ggml backend loader.")?;
+                                load(backend_dir.as_ptr());
+                            }
                             if extra == "ggml-vulkan.dll" {
                                 self.has_vulkan = true;
                             }
                             self.extra_dlls.push(hm);
+                        } else if extra != "ggml-vulkan.dll" {
+                            return Err(format!("Unable to load verified {extra}."));
                         }
                     }
                 }
                 let wdll = to_wide_null(&dll_path.to_string_lossy());
-                self.hmod = LoadLibraryW(PCWSTR(wdll.as_ptr()))
+                self.hmod = LoadLibraryExW(PCWSTR(wdll.as_ptr()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
                     .map_err(|_| "Failed to load llama.dll from AI runtime folder.".to_string())?;
 
                 self.fn_backend_init = get_proc(self.hmod, b"llama_backend_init\0");
@@ -420,7 +467,6 @@ impl LlamaEngine {
                 unsafe {
                     let mut mp = m_def();
                     mp.n_gpu_layers = gpu_layers;
-                    mp.use_mmap = true;
                     let mdl = load_fn(c_path.as_ptr(), mp);
                     if mdl.is_null() {
                         continue;
@@ -452,12 +498,13 @@ impl LlamaEngine {
         }
 
         // Fallback if llama-cli.exe exists beside llama.dll
-        if Path::new(runtime_dir).join("llama-cli.exe").exists() {
+        if self.cli_verified {
+            self.cli_gpu = prefer_gpu && self.has_vulkan;
             self.loaded_model = model_path.to_string();
             self.backend_label = if prefer_gpu && self.has_vulkan {
-                "Vulkan GPU (llama-cli)".into()
+                "llama-cli (Vulkan requested)".into()
             } else {
-                "AVX2 CPU (llama-cli)".into()
+                "llama-cli (CPU requested)".into()
             };
             return Ok(self.backend_label.clone());
         }
@@ -593,28 +640,124 @@ impl LlamaEngine {
 
         // 2. Fallback to llama-cli.exe if present
         let cli = Path::new(&self.runtime_dir).join("llama-cli.exe");
-        if cli.exists() && !self.loaded_model.is_empty() {
-            use std::os::windows::process::CommandExt;
-            if let Ok(out) = std::process::Command::new(&cli)
-                .creation_flags(0x0800_0000)
-                .args([
-                    "-m", &self.loaded_model,
-                    "-p", prompt,
-                    "-n", &max_tokens.clamp(32, 512).to_string(),
-                    "--temp", "0.2",
-                    "--no-display-prompt",
-                    "-c", "2048",
-                ])
-                .output()
-            {
-                let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !txt.is_empty() {
-                    return Ok(txt);
-                }
-            }
+        if self.cli_verified && cli.exists() && !self.loaded_model.is_empty() {
+            return generate_cli(&cli, &self.loaded_model, prompt, max_tokens, self.cli_gpu);
         }
 
         Err("Local AI model is not loaded.".into())
+    }
+}
+
+fn cli_response(stdout: &[u8]) -> Result<String, String> {
+    // b13751 prints a banner and an exit line even with --no-display-prompt.
+    let text = String::from_utf8_lossy(stdout).replace("\r\n", "\n");
+    let answer = text
+        .split_once("\n> ")
+        .and_then(|(_, body)| body.trim_end().strip_suffix("\nExiting..."))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing llama-cli response.")?;
+    Ok(answer.to_owned())
+}
+
+fn generate_cli(
+    cli: &Path,
+    model: &str,
+    prompt: &str,
+    max_tokens: u32,
+    gpu: bool,
+) -> Result<String, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    // Do not expose clipboard text in process arguments or let an interactive
+    // slash command be interpreted as a local file request.
+    if prompt.trim_start().starts_with('/') || prompt.trim().is_empty() {
+        return Err("Expected a non-command prompt.".into());
+    }
+    let mut child = Command::new(cli)
+        .creation_flags(0x0800_0000)
+        .args([
+            "--offline",
+            "--single-turn",
+            "--simple-io",
+            "--multiline-input",
+            "--no-escape",
+            "--color",
+            "off",
+            "--no-show-timings",
+            "--no-display-prompt",
+            "-m",
+            model,
+            "-ngl",
+            if gpu { "99" } else { "0" },
+            "-n",
+            &max_tokens.clamp(32, 512).to_string(),
+            "--temp",
+            "0.2",
+            "-c",
+            "2048",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "Could not start verified llama-cli.")?;
+    let mut input = child.stdin.take().ok_or("No CLI input pipe.")?;
+    let output = thread::scope(|scope| {
+        let writer = scope.spawn(move || writeln!(input, "{prompt}"));
+        let result = child.wait_with_output().map_err(|_| "CLI wait failed.")?;
+        writer
+            .join()
+            .map_err(|_| "CLI input failed.")?
+            .map_err(|_| "CLI input closed.")?;
+        Ok::<_, String>(result)
+    })?;
+    if !output.status.success() {
+        return Err("llama-cli failed. Check the local model and runtime.".into());
+    }
+    cli_response(&output.stdout)
+}
+
+#[test]
+fn cli_output_requires_a_complete_answer() {
+    assert!(cli_response(b"Loading model...").is_err());
+    assert!(cli_response(b"banner\n> \nExiting...\n").is_err());
+    assert_eq!(
+        cli_response(b"banner\r\n> answer\r\n\r\nExiting...\r\n").unwrap(),
+        "answer"
+    );
+}
+
+#[test]
+#[ignore = "Requires the verified tiny synthetic inference fixture and b13751 archives"]
+fn verified_cli_inference() {
+    use sha2::{Digest, Sha256};
+    let model = std::env::var("DITTO_TEST_GGUF").unwrap();
+    let bytes = std::fs::read(&model).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "270cba1bd5109f42d03350f60406024560464db173c0e387d91f0426d3bd256d"
+    );
+    for kind in ["cpu", "vulkan"] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/abi-b13751")
+            .join(kind)
+            .canonicalize()
+            .unwrap();
+        let (_guards, has_cli) = runtime_identity::verify(&dir).unwrap();
+        assert!(has_cli);
+        let answer = generate_cli(
+            &dir.join("llama-cli.exe"),
+            &model,
+            "Once upon a time",
+            32,
+            kind == "vulkan",
+        )
+        .unwrap();
+        assert!(!answer.contains("available commands:") && !answer.contains("Exiting..."));
+        println!("{kind}: {answer}");
     }
 }
 
@@ -627,19 +770,21 @@ impl Drop for LlamaEngine {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut pipe_name = String::new();
+    let mut runtime_dir = String::new();
     let mut idle_sec: u64 = 75;
     let mut parent_pid: u32 = 0;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--runtime-dir" if i + 1 < args.len() => { runtime_dir = args[i + 1].clone(); i += 2; }
             "--pipe" if i + 1 < args.len() => { pipe_name = args[i + 1].clone(); i += 2; }
             "--idle-sec" if i + 1 < args.len() => { idle_sec = args[i + 1].parse().unwrap_or(75).clamp(15, 300); i += 2; }
             "--parent-pid" if i + 1 < args.len() => { parent_pid = args[i + 1].parse().unwrap_or(0); i += 2; }
             _ => { i += 1; }
         }
     }
-    if pipe_name.is_empty() {
+    if pipe_name.is_empty() || parent_pid == 0 || runtime_dir.is_empty() {
         return;
     }
 
@@ -726,6 +871,12 @@ fn main() {
 
     unsafe { let _ = ConnectNamedPipe(hpipe, None); }
 
+    let mut client = 0;
+    if unsafe { windows::Win32::System::Pipes::GetNamedPipeClientProcessId(hpipe, &mut client) }.is_err()
+        || client != parent_pid
+    {
+        return;
+    }
     let mut engine = LlamaEngine::new();
     while let Some((op, flags, payload)) = recv_frame(hpipe) {
         op_active.store(true, Ordering::Relaxed);
@@ -740,8 +891,7 @@ fn main() {
             OP_LOAD_MODEL => {
                 let mut pos = 0;
                 let model = unpack_str(&payload, &mut pos).unwrap_or_default();
-                let rt = unpack_str(&payload, &mut pos).unwrap_or_default();
-                match engine.load_runtime_and_model(&model, &rt, flags != 0) {
+                match engine.load_runtime_and_model(&model, &runtime_dir, flags != 0) {
                     Ok(bk) => {
                         let mut resp = Vec::new();
                         pack_str(&mut resp, &bk);

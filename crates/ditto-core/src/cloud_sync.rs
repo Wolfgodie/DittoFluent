@@ -104,7 +104,7 @@ pub fn decrypt_aes256_gcm(blob: &[u8], passphrase: &str) -> Result<Vec<u8>, Stri
         .map_err(|_| "Decryption failed (wrong passphrase or corrupted file)".into())
 }
 
-pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudSyncResult {
+pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str, excluded: &str) -> CloudSyncResult {
     if folder.as_os_str().is_empty() || passphrase.len() < 4 {
         return CloudSyncResult {
             ok: false,
@@ -130,7 +130,8 @@ pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudS
     let all = db.load_all_metadata();
     let mut export_items = Vec::new();
     for m in all.iter().take(120) {
-        if m.is_group
+        if crate::settings::SettingsManager::is_process_in_list(excluded, &m.source_app)
+            || m.is_group
             || m.is_ephemeral
             || m.burn_after_paste
             || m.is_locked
@@ -189,6 +190,11 @@ pub fn sync_folder_now(db: &Database, folder: &Path, passphrase: &str) -> CloudS
                 if let Ok(plain) = decrypt_aes256_gcm(&raw, passphrase) {
                     if let Ok(remote) = serde_json::from_slice::<SyncDelta>(&plain) {
                         for item in remote.clips {
+                            if crate::settings::SettingsManager::is_process_in_list(excluded, &item.source_app)
+                                || crate::ocr::contains_sensitive_secret(&item.plain_text)
+                            {
+                                continue;
+                            }
                             if db.insert_synced_text_clip(
                                 &item.title,
                                 &item.plain_text,

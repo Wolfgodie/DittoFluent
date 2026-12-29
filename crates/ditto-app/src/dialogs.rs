@@ -156,8 +156,8 @@ struct ModalState {
     edit2: HWND,
     edit3: HWND,
     body_edit: HWND,
-    result: Option<TextDialogResult>,
-    done: bool,
+    result: std::cell::Cell<Option<TextDialogResult>>,
+    done: std::cell::Cell<bool>,
 }
 
 const ID_PRIMARY: usize = 1001;
@@ -524,7 +524,7 @@ pub fn show_text_modal_4(
         .unwrap_or_default();
         apply_font(b_pri);
 
-        let mut state = Box::new(ModalState {
+        let state = Box::new(ModalState {
             dark,
             bg_brush,
             edit_brush,
@@ -532,10 +532,10 @@ pub fn show_text_modal_4(
             edit2,
             edit3,
             body_edit,
-            result: None,
-            done: false,
+            result: std::cell::Cell::new(None),
+            done: std::cell::Cell::new(false),
         });
-        let state_ptr = &mut *state as *mut ModalState;
+        let state_ptr = &*state as *const ModalState;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
 
         if !owner.0.is_null() {
@@ -548,7 +548,24 @@ pub fn show_text_modal_4(
         }
 
         let mut msg = MSG::default();
-        while !state.done && GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+        while !state.done.get() {
+            let status = GetMessageW(&mut msg, HWND::default(), 0, 0).0;
+            if status <= 0 {
+                if status == 0 {
+                    windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(msg.wParam.0 as i32);
+                }
+                if !state.done.get() {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                    let _ = DestroyWindow(hwnd);
+                }
+                break;
+            }
+            // GetMessageW may itself dispatch a synchronous destruction.
+            if state.done.get() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                break;
+            }
             if !IsDialogMessageW(hwnd, &msg).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -565,7 +582,7 @@ pub fn show_text_modal_4(
             let _ = DeleteObject(hfont);
         }
 
-        state.result.unwrap_or(TextDialogResult {
+        state.result.take().unwrap_or(TextDialogResult {
             action: DialogAction::Cancelled,
             field1: String::new(),
             field2: String::new(),
@@ -581,9 +598,10 @@ unsafe extern "system" fn modal_wnd_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut ModalState;
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const ModalState;
     if !ptr.is_null() {
-        let st = &mut *ptr;
+        // Shared access is safe across synchronous control messages.
+        let st = &*ptr;
         match msg {
             WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as _);
@@ -629,7 +647,7 @@ unsafe extern "system" fn modal_wnd_proc(
                 let id = wparam.0 & 0xFFFF;
                 if id == ID_PRIMARY || id == ID_SECONDARY || id == ID_CANCEL || id == ID_WIN_CANCEL
                 {
-                    st.result = Some(TextDialogResult {
+                    st.result.set(Some(TextDialogResult {
                         action: match id {
                             ID_PRIMARY => DialogAction::Primary,
                             ID_SECONDARY => DialogAction::Secondary,
@@ -639,19 +657,19 @@ unsafe extern "system" fn modal_wnd_proc(
                         field2: read_hwnd_text(st.edit2),
                         field3: read_hwnd_text(st.edit3),
                         body: read_hwnd_text(st.body_edit).replace("\r\n", "\n"),
-                    });
-                    let _ = DestroyWindow(hwnd);
+                    }));
+                    if !st.done.get() { let _ = DestroyWindow(hwnd); }
                     return LRESULT(0);
                 }
                 if id == 1 /* IDOK emitted by IsDialogMessageW on Enter */ {
-                    st.result = Some(TextDialogResult {
+                    st.result.set(Some(TextDialogResult {
                         action: DialogAction::Primary,
                         field1: read_hwnd_text(st.edit1),
                         field2: read_hwnd_text(st.edit2),
                         field3: read_hwnd_text(st.edit3),
                         body: read_hwnd_text(st.body_edit).replace("\r\n", "\n"),
-                    });
-                    let _ = DestroyWindow(hwnd);
+                    }));
+                    if !st.done.get() { let _ = DestroyWindow(hwnd); }
                     return LRESULT(0);
                 }
             }
@@ -660,7 +678,8 @@ unsafe extern "system" fn modal_wnd_proc(
                 return LRESULT(0);
             }
             WM_DESTROY => {
-                st.done = true;
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                st.done.set(true);
                 return LRESULT(0);
             }
             _ => {}

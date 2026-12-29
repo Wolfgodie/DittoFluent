@@ -123,6 +123,12 @@ pub struct Database {
     path: Mutex<PathBuf>,
 }
 
+impl Default for Database {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Database {
     pub fn new() -> Self {
         Self {
@@ -584,7 +590,7 @@ impl Database {
             .optional()
         {
             let u16s: Vec<u16> = blob
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .take_while(|&u| u != 0)
                 .collect();
@@ -691,7 +697,7 @@ impl Database {
                 .ok()
                 .map(|b| {
                     let u16s: Vec<u16> = b
-                        .chunks_exact(2)
+                        .as_chunks::<2>().0.iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .take_while(|&u| u != 0)
                         .collect();
@@ -894,7 +900,7 @@ impl Database {
             .map(|f| {
                 let u16s: Vec<u16> = f
                     .data
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))
                     .take_while(|&u| u != 0)
                     .collect();
@@ -1127,7 +1133,7 @@ impl Database {
             let id: i64 = r.get(0)?;
             let raw: Vec<u8> = r.get(1)?;
             let vec: Vec<f32> = raw
-                .chunks_exact(4)
+                .as_chunks::<4>().0.iter()
                 .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                 .collect();
             Ok((id, vec))

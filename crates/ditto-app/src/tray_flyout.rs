@@ -299,7 +299,8 @@ impl FlyoutState {
 unsafe extern "system" fn flyout_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut FlyoutState;
     if !ptr.is_null() {
-        let mut invoke_after: Option<(Box<dyn FnOnce(TrayAction)>, TrayAction)> = None;
+        type PendingAction = (Box<dyn FnOnce(TrayAction)>, TrayAction);
+        let mut invoke_after: Option<PendingAction> = None;
         {
             let st = &mut *ptr;
             match msg {

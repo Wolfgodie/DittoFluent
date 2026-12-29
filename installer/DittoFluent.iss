@@ -4,6 +4,9 @@
 #define MyAppPublisher "Wolfgodie"
 #define MyAppURL "https://github.com/Wolfgodie/DittoFluent"
 #define MyAppExeName "DittoFluent.exe"
+#ifndef VCRedistDir
+  #error "Pass /DVCRedistDir=<Visual Studio x64 Microsoft.VC143.CRT redistributable directory>."
+#endif
 
 [Setup]
 AppId={{8E9E4E4B-5C12-4A42-9A56-D1770F10E972}
@@ -44,7 +47,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startup"; Description: "Launch DittoFluent automatically at Windows sign-in"; GroupDescription: "Startup:"
 
 [Files]
-; Lean core Pure-Rust binary & icon assets ONLY (AI runtime & models remain 100% opt-in downloads)
+; Bundled Microsoft MSVC app-local runtime is required on clean Windows.
+; AI runtime & models remain opt-in downloads.
+Source: "{#VCRedistDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\DittoFluent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\DittoFluentAI.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Assets\app.ico"; DestDir: "{app}\Assets"; Flags: ignoreversion

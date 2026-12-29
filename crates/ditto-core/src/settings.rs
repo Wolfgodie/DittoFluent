@@ -82,6 +82,12 @@ pub(crate) fn atomic_write_file(target: &Path, bytes: &[u8]) -> std::io::Result<
     Ok(())
 }
 
+impl Default for SettingsManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SettingsManager {
     pub fn new() -> Self {
         let exe_dir = std::env::current_exe()

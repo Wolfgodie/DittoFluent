@@ -395,7 +395,7 @@ pub fn parse_hdrop_files(data: &[u8]) -> Vec<(String, bool)> {
     let mut seen = HashSet::new();
     if is_wide {
         let u16s: Vec<u16> = body
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         for slice in u16s.split(|&c| c == 0) {

@@ -3,6 +3,7 @@
 mod d2d;
 mod dialogs;
 mod main_window;
+mod picker_keyboard;
 mod settings_win;
 mod theme;
 mod tray_flyout;
@@ -10,7 +11,7 @@ mod tray_flyout;
 use ditto_core::settings::to_wide_null;
 use ditto_core::{tray_hotkey, AppController};
 use main_window::{
-    create_main_window, hide_main_window, show_main_window, toggle_main_window,
+    create_main_window, hide_main_window, show_main_window, toggle_main_window, toggle_hotkey_main_window,
     WM_APP_OPEN_SETTINGS, WM_APP_REFRESH_CLIPS,
 };
 use std::sync::{Arc, Mutex};
@@ -92,6 +93,42 @@ fn remove_tray_icon(hwnd: HWND) {
     unsafe { let _ = Shell_NotifyIconW(NIM_DELETE, &nid); }
 }
 
+fn acquire_instance(
+    name: &[u16],
+    handoff: bool,
+) -> windows::core::Result<Option<windows::Win32::Foundation::HANDLE>> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        unsafe {
+            let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr()))?;
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return Ok(Some(handle));
+            }
+            // A duplicate handle would keep the old mutex alive.
+            windows::Win32::Foundation::CloseHandle(handle)?;
+        }
+        if !handoff || std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn instance_handoff_releases_duplicate_handles() {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    let name = to_wide_null(&format!("DittoAuditMutex_{}", std::process::id()));
+    let first = acquire_instance(&name, false).unwrap().unwrap().0 as usize;
+    assert!(acquire_instance(&name, false).unwrap().is_none());
+    let old = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        unsafe { CloseHandle(HANDLE(first as _)).unwrap() };
+    });
+    let next = acquire_instance(&name, true).unwrap().unwrap();
+    old.join().unwrap();
+    unsafe { CloseHandle(next).unwrap() };
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let start_minimized = args.iter().any(|a| a == "--minimized");
@@ -102,8 +139,12 @@ fn main() {
         let act_name = to_wide_null("DittoFluent_ActivateExisting_Msg");
         let activate_msg = RegisterWindowMessageW(PCWSTR(act_name.as_ptr()));
         let mutex_name = to_wide_null("Local\\DittoFluent_SingleInstance_Mutex");
-        let _mutex = CreateMutexW(None, false, PCWSTR(mutex_name.as_ptr()));
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        let handoff = args.iter().any(|arg| arg == "--elevated-handoff");
+        let Ok(instance) = acquire_instance(&mutex_name, handoff) else {
+            CoUninitialize();
+            return;
+        };
+        let Some(_mutex) = instance else {
             let cls = to_wide_null("DittoFluentTrayHost");
             if let Ok(existing) = FindWindowW(PCWSTR(cls.as_ptr()), PCWSTR::null()) {
                 if !existing.0.is_null() {
@@ -112,7 +153,7 @@ fn main() {
             }
             CoUninitialize();
             return;
-        }
+        };
 
         let ctrl = match AppController::new() {
             Ok(c) => c,
@@ -275,7 +316,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             }
             WM_HOTKEY => {
                 match wparam.0 as i32 {
-                    HK_OPEN => toggle_main_window(st.main_hwnd),
+                    HK_OPEN => toggle_hotkey_main_window(st.main_hwnd),
                     HK_PLAIN => {
                         let txt = ditto_core::clipboard::ClipboardEngine::read_current_clipboard_text();
                         if !txt.is_empty() {

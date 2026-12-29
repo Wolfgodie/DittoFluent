@@ -287,10 +287,10 @@ pub fn load_app_icons() -> (windows::Win32::UI::WindowsAndMessaging::HICON, wind
             }
         }
         let hinst = GetModuleHandleW(None).unwrap_or_default();
-        let big = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, 32, 32, Default::default())
+        let big = LoadImageW(hinst, PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, 32, 32, Default::default())
             .map(|h| HICON(h.0))
             .unwrap_or_default();
-        let small = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, 16, 16, Default::default())
+        let small = LoadImageW(hinst, PCWSTR(std::ptr::without_provenance(1)), IMAGE_ICON, 16, 16, Default::default())
             .map(|h| HICON(h.0))
             .unwrap_or(big);
         (big, small)

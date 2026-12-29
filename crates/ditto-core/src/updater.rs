@@ -354,31 +354,41 @@ pub fn compute_file_sha256(path: &Path) -> Option<String> {
     Some(digest.iter().map(|b| format!("{:02X}", b)).collect())
 }
 
+pub(crate) fn asset_digest(asset: &serde_json::Value) -> Option<&str> {
+    asset
+        .get("digest")?
+        .as_str()?
+        .strip_prefix("sha256:")
+        .filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn digest_matches(path: &Path, expected: &str) -> bool {
+    compute_file_sha256(path).is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+}
+
+fn requires_digest(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".exe") || lower.ends_with(".zip")
+}
+
 pub fn extract_sha256_for_asset(notes: &str, asset_name: &str) -> String {
     let find_hex = |line: &str| -> Option<String> {
         line.split(|c: char| !c.is_ascii_hexdigit())
             .find(|tok| tok.len() == 64 && tok.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(|tok| tok.to_ascii_uppercase())
     };
-    let needle = asset_name.to_ascii_lowercase();
-    if !needle.is_empty() {
-        for line in notes.lines() {
-            if line.to_ascii_lowercase().contains(&needle) {
-                if let Some(h) = find_hex(line) {
-                    return h;
-                }
-            }
-        }
+    if notes.trim().len() == 64 {
+        return find_hex(notes.trim()).unwrap_or_default();
     }
-    for line in notes.lines() {
-        let low = line.to_ascii_lowercase();
-        if low.contains("sha256") || low.contains("sha-256") {
-            if let Some(h) = find_hex(line) {
-                return h;
-            }
-        }
-    }
-    String::new()
+    notes
+        .lines()
+        .find_map(|line| {
+            let matches = line
+                .split(|c: char| !c.is_ascii_alphanumeric() && !".-_".contains(c))
+                .any(|name| !name.is_empty() && name.eq_ignore_ascii_case(asset_name));
+            matches.then(|| find_hex(line)).flatten()
+        })
+        .unwrap_or_default()
 }
 
 pub fn is_newer_version(latest: &str, current: &str) -> bool {
@@ -425,11 +435,13 @@ pub fn check_latest_github_release() -> ReleaseInfo {
     let mut asset_name = String::new();
     let mut asset_url = String::new();
     let mut asset_size = 0u64;
+    let mut digest = None;
     if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
         for a in assets {
             let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
             if name.to_ascii_lowercase().ends_with(".exe") {
                 asset_name = name.to_string();
+                digest = asset_digest(a);
                 asset_url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string();
                 asset_size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
                 break;
@@ -441,7 +453,7 @@ pub fn check_latest_github_release() -> ReleaseInfo {
         check_succeeded: true,
         update_available: is_newer_version(&tag, APP_VERSION),
         latest_version: tag.trim_start_matches(['v', 'V']).to_string(),
-        expected_sha256: extract_sha256_for_asset(&notes, &asset_name),
+        expected_sha256: digest.map(str::to_ascii_uppercase).unwrap_or_else(|| extract_sha256_for_asset(&notes, &asset_name)),
         release_notes: notes,
         release_url: html_url,
         asset_name,
@@ -516,6 +528,18 @@ impl MultiSegmentDownloader {
             ) {
                 return;
             }
+        }
+        if requires_digest(&file_name)
+            && (expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            let error = DownloadProgress {
+                state: DownloadState::Error,
+                status_text: "Missing or invalid SHA-256. Download blocked.".into(),
+                ..Default::default()
+            };
+            *self.progress.lock().unwrap() = error.clone();
+            on_update(error);
+            return;
         }
         self.cancelled.store(false, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
@@ -602,7 +626,7 @@ impl MultiSegmentDownloader {
             };
 
             let mut workers = Vec::new();
-            let chunk_size = if seg_count > 1 { (total + seg_count as u64 - 1) / seg_count as u64 } else { total };
+            let chunk_size = if seg_count > 1 { total.div_ceil(seg_count as u64) } else { total };
             for i in 0..seg_count {
                 let s_start = i as u64 * chunk_size;
                 let s_end = if seg_count == 1 {
@@ -625,8 +649,7 @@ impl MultiSegmentDownloader {
                     if let Err(e) = download_range_segment(
                         &url,
                         &part,
-                        s_start,
-                        s_end,
+                        s_start..=s_end,
                         seg_count > 1,
                         &downloaded,
                         &paused,
@@ -673,7 +696,15 @@ impl MultiSegmentDownloader {
                 cb(p.clone());
             }
 
-            let _ = fs::remove_file(&dest);
+            if !expected_sha256.is_empty() && !digest_matches(&part, &expected_sha256) {
+                let _ = fs::remove_file(&part);
+                let mut p = prog.lock().unwrap();
+                p.state = DownloadState::Error;
+                p.status_text = "Downloaded file failed SHA-256 verification.".into();
+                cb(p.clone());
+                return;
+            }
+
             if fs::rename(&part, &dest).is_err() {
                 let _ = fs::remove_file(&part);
                 let mut p = prog.lock().unwrap();
@@ -692,17 +723,6 @@ impl MultiSegmentDownloader {
                 return;
             }
 
-            if !expected_sha256.is_empty() {
-                let actual = compute_file_sha256(&dest).unwrap_or_default();
-                if !actual.eq_ignore_ascii_case(&expected_sha256) {
-                    let _ = fs::remove_file(&dest);
-                    let mut p = prog.lock().unwrap();
-                    p.state = DownloadState::Error;
-                    p.status_text = "Downloaded file failed SHA-256 verification.".into();
-                    cb(p.clone());
-                    return;
-                }
-            }
 
             let mut p = prog.lock().unwrap();
             p.state = DownloadState::ReadyToInstall;
@@ -717,13 +737,13 @@ impl MultiSegmentDownloader {
 fn download_range_segment(
     url: &str,
     part_path: &Path,
-    start: u64,
-    end: u64,
+    range: std::ops::RangeInclusive<u64>,
     use_range: bool,
     downloaded: &AtomicU64,
     paused: &AtomicBool,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    let (start, end) = range.into_inner();
     let parsed = crack_url(url).ok_or("Invalid download URL")?;
     if !parsed.https {
         return Err("Refusing non-HTTPS download URL.".into());
@@ -828,4 +848,41 @@ fn download_range_segment(
         }
     }
     Ok(())
+}
+
+#[test]
+fn digest_is_bound_to_selected_installer() {
+    let hash = "A".repeat(64);
+    assert_eq!(extract_sha256_for_asset(&hash, "app.exe"), hash);
+    assert!(
+        extract_sha256_for_asset(&format!("sha256 other-app.exe {hash}"), "app.exe").is_empty()
+    );
+}
+
+#[test]
+fn block_unverified_executables_before_network_access() {
+    let downloader =
+        MultiSegmentDownloader::new(std::env::temp_dir().join("DittoAuditNoDownloads"));
+    for name in ["update.EXE", "runtime.zip"] {
+        for bad in ["", "invalid"] {
+            downloader.start_download(String::new(), name.into(), 0, bad.into(), 1, |p| {
+                assert_eq!(p.state, DownloadState::Error);
+            });
+            assert_eq!(
+                downloader.progress.lock().unwrap().state,
+                DownloadState::Error
+            );
+        }
+    }
+    assert!(asset_digest(&serde_json::json!({"digest": "sha256:bad"})).is_none());
+    let file = std::env::temp_dir().join(format!("ditto-digest-{}.test", std::process::id()));
+    std::fs::write(&file, b"abc").unwrap();
+    let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert!(digest_matches(&file, hash));
+    std::fs::write(&file, b"changed").unwrap();
+    assert!(!digest_matches(&file, hash));
+    std::fs::remove_file(&file).unwrap();
+    assert!(!digest_matches(&file, hash));
+    let valid = format!("sha256:{}", "b".repeat(64));
+    assert!(asset_digest(&serde_json::json!({"digest": valid})).is_some());
 }

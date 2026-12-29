@@ -3,10 +3,11 @@ use crate::db::Database;
 use crate::models::*;
 use crate::ocr::{contains_sensitive_secret, redact_pii_and_secrets};
 use crate::settings::{to_wide_null, SettingsManager};
-use crate::updater::{winhttp_get_string, DownloadProgress, DownloadState, MultiSegmentDownloader};
+use crate::updater::{DownloadProgress, DownloadState, MultiSegmentDownloader};
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -78,8 +79,49 @@ pub struct LocalAiManager {
     db: Arc<Database>,
     settings: Arc<Mutex<SettingsManager>>,
     worker: Mutex<WorkerState>,
+    cancellation: AtomicU64,
     downloader: Mutex<Arc<MultiSegmentDownloader>>,
     setup_step_label: Arc<Mutex<String>>,
+}
+
+// Only the owned worker holds the other end of this local pipe. Killing that
+// process releases a synchronous read or write. Join before releasing its handle.
+fn bounded_request<T>(
+    process: HANDLE,
+    timeout: Duration,
+    cancellation: &AtomicU64,
+    generation: u64,
+    exchange: impl FnOnce() -> Option<T>,
+) -> Result<T, &'static str> {
+    let raw = process.0 as usize;
+    thread::scope(|scope| {
+        let (done, wait) = std::sync::mpsc::channel();
+        let guard = scope.spawn(move || {
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                match wait.recv_timeout(remaining.min(Duration::from_millis(50))) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => return Ok(()),
+                }
+                let cancelled = cancellation.load(Ordering::Acquire) != generation;
+                if cancelled || std::time::Instant::now() >= deadline {
+                    unsafe {
+                        let _ = TerminateProcess(HANDLE(raw as _), 1);
+                    }
+                    return Err(if cancelled {
+                        "AI request cancelled."
+                    } else {
+                        "AI worker timed out."
+                    });
+                }
+            }
+        });
+        let response = exchange();
+        let _ = done.send(());
+        guard.join().map_err(|_| "AI watchdog failed.")??;
+        response.ok_or("AI worker disconnected.")
+    })
 }
 
 impl LocalAiManager {
@@ -90,10 +132,15 @@ impl LocalAiManager {
         Self {
             db,
             settings,
+            cancellation: AtomicU64::new(0),
             worker: Mutex::new(WorkerState::default()),
             downloader: Mutex::new(Arc::new(MultiSegmentDownloader::new(root))),
             setup_step_label: Arc::new(Mutex::new(String::new())),
         }
+    }
+
+    pub fn legacy_runtime_present(&self) -> bool {
+        self.runtime_dir().join("llama.dll").is_file() && !self.pinned_dir().join("llama.dll").is_file()
     }
 
     fn compute_root_dir(sm: &SettingsManager) -> PathBuf {
@@ -129,7 +176,7 @@ impl LocalAiManager {
             },
             AiAssetInfo {
                 id: "tier_embed",
-                display_name: "Smart Search Only (~110 MB)",
+                display_name: "Embedding model (unused)",
                 file_name: "nomic-embed-text-v1.5.Q4_K_M.gguf",
                 download_url: "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf",
                 approx_bytes: 84 * 1024 * 1024,
@@ -189,7 +236,7 @@ impl LocalAiManager {
 
     pub fn is_asset_installed(&self, asset_id: &str) -> bool {
         if asset_id == "runtime_llama" {
-            return self.runtime_dir().join("llama.dll").exists();
+            return self.active_runtime().join("llama.dll").is_file();
         }
         Self::catalog()
             .into_iter()
@@ -199,18 +246,20 @@ impl LocalAiManager {
     }
 
     pub fn is_tier_ready(&self, tier: AiModelTier) -> bool {
+        if tier == AiModelTier::SearchOnly {
+            return self.settings.lock().unwrap().settings().enable_semantic_search;
+        }
         if !self.is_asset_installed("runtime_llama") {
             return false;
         }
         match tier {
-            AiModelTier::SearchOnly => self.is_asset_installed("tier_embed"),
             AiModelTier::Fast => self.is_asset_installed("tier_fast"),
             AiModelTier::Quality => self.is_asset_installed("tier_quality"),
             AiModelTier::CustomGguf => {
                 let p = self.settings.lock().unwrap().settings().custom_gguf_path.clone();
                 !p.is_empty() && Path::new(&p).exists()
             }
-            AiModelTier::NeuralOcr => false,
+            AiModelTier::SearchOnly | AiModelTier::NeuralOcr => false,
         }
     }
 
@@ -252,7 +301,7 @@ impl LocalAiManager {
         let active_name = if let Some(p) = &chat {
             p.file_name().and_then(|s| s.to_str()).unwrap_or("Local Model").to_string()
         } else if self.is_asset_installed("tier_embed") {
-            "Smart Search Model".into()
+            "Embedding model (unused)".into()
         } else {
             "Not installed".into()
         };
@@ -296,41 +345,38 @@ impl LocalAiManager {
         self.setup_step_label.lock().unwrap().clear();
     }
 
-    pub fn resolve_latest_llama_runtime_url(prefer_vulkan: bool) -> Option<(String, String, u64)> {
-        let body = winhttp_get_string(
-            "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5",
-            "application/vnd.github+json",
-        )
-        .ok()?;
-        let releases: serde_json::Value = serde_json::from_str(&body).ok()?;
-        let arr = releases.as_array()?;
-        let mut vulkan_match: Option<(String, String, u64)> = None;
-        let mut cpu_match: Option<(String, String, u64)> = None;
-        for rel in arr {
-            if let Some(assets) = rel.get("assets").and_then(|v| v.as_array()) {
-                for a in assets {
-                    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                    let low = name.to_ascii_lowercase();
-                    if !low.ends_with(".zip") || low.starts_with("cudart-") {
-                        continue;
-                    }
-                    let url = a.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("");
-                    let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-                    if low.contains("bin-win-vulkan-x64.zip") && vulkan_match.is_none() {
-                        vulkan_match = Some((url.to_string(), name.to_string(), size));
-                    } else if low.contains("bin-win-cpu-x64.zip") && cpu_match.is_none() {
-                        cpu_match = Some((url.to_string(), name.to_string(), size));
-                    }
-                }
-            }
-            if prefer_vulkan && vulkan_match.is_some() {
-                return vulkan_match;
-            }
-            if !prefer_vulkan && cpu_match.is_some() {
-                return cpu_match;
-            }
+    fn pinned_runtime(vulkan: bool) -> (String, String, u64, String) {
+        let (kind, bytes, sha) = if vulkan {
+            (
+                "vulkan",
+                31_200_190,
+                "f34d777f0580c6553a7d36689059e48eca683378660fa3c3f533f607824ce004",
+            )
+        } else {
+            (
+                "cpu",
+                27_796_475,
+                "504738c571cbdaed69e8ac227e0dc8f4b618741fb63989da823f6d7faffac9d5",
+            )
+        };
+        let file = format!("llama-b13751-bin-win-{kind}-x64.zip");
+        let url = format!("https://github.com/ggml-org/llama.cpp/releases/download/b13751/{file}");
+        (url, file, bytes, sha.to_owned())
+    }
+
+    fn pinned_dir(&self) -> PathBuf {
+        self.runtime_dir().join("b13751")
+    }
+
+    fn active_runtime(&self) -> PathBuf {
+        let pinned = self.pinned_dir();
+        if pinned.join("llama.dll").is_file() {
+            pinned
+        } else {
+            // A matching existing set can be used in place. The worker still
+            // verifies every native file before loading anything.
+            self.runtime_dir()
         }
-        if prefer_vulkan { vulkan_match.or(cpu_match) } else { cpu_match.or(vulkan_match) }
     }
 
     /// 1-Click Guided Setup: downloads AI engine (Step 1) then auto-chains chosen model (Step 2)
@@ -341,11 +387,21 @@ impl LocalAiManager {
         {
             let mut sm = self.settings.lock().unwrap();
             sm.settings_mut().ai_model_tier = tier;
+            if tier == AiModelTier::SearchOnly {
+                sm.settings_mut().enable_semantic_search = true;
+            }
             sm.save();
         }
-        let need_rt = !self.is_asset_installed("runtime_llama");
+        if tier == AiModelTier::SearchOnly {
+            on_progress(DownloadProgress {
+                state: DownloadState::ReadyToInstall,
+                status_text: "Local similarity search enabled. No model download required.".into(),
+                ..Default::default()
+            });
+            return;
+        }
+        let need_rt = !self.pinned_dir().join("llama.dll").is_file();
         let model_id = match tier {
-            AiModelTier::SearchOnly => Some("tier_embed"),
             AiModelTier::Fast => Some("tier_fast"),
             AiModelTier::Quality => Some("tier_quality"),
             _ => None,
@@ -389,21 +445,13 @@ impl LocalAiManager {
         });
 
         thread::spawn(move || {
-            let Some((url, fname, approx)) = Self::resolve_latest_llama_runtime_url(prefer_gpu) else {
-                this.setup_step_label.lock().unwrap().clear();
-                cb(DownloadProgress {
-                    state: DownloadState::Error,
-                    status_text: "Could not reach GitHub to fetch the AI engine. Check your internet connection.".into(),
-                    ..Default::default()
-                });
-                return;
-            };
+            let (url, fname, approx, digest) = Self::pinned_runtime(prefer_gpu);
             let dl = this.downloader.lock().unwrap().clone();
             let this_cb = this.clone();
             let cb2 = cb.clone();
-            dl.start_download(url, fname, approx, String::new(), segments, move |prog| {
+            dl.start_download(url, fname, approx, digest, segments, move |prog| {
                 if prog.state == DownloadState::ReadyToInstall {
-                    if let Err(e) = extract_dlls_from_zip(&prog.local_path, &this_cb.runtime_dir()) {
+                    if let Err(e) = stage_runtime(&prog.local_path, &this_cb.pinned_dir()) {
                         this_cb.setup_step_label.lock().unwrap().clear();
                         cb2(DownloadProgress {
                             state: DownloadState::Error,
@@ -412,6 +460,7 @@ impl LocalAiManager {
                         });
                         return;
                     }
+                    this_cb.shutdown_worker();
                     let _ = fs::remove_file(&prog.local_path);
                     if let Some(mid) = model_id.filter(|_| need_model) {
                         *this_cb.setup_step_label.lock().unwrap() = "Step 2 of 2 · Downloading AI model…".into();
@@ -549,23 +598,32 @@ impl LocalAiManager {
     // =========================================================================
 
     fn find_worker_exe(&self) -> Option<PathBuf> {
-        let rt = self.runtime_dir().join("DittoFluentAI.exe");
-        if rt.exists() {
-            return Some(rt);
+        let exe = std::env::current_exe().ok()?;
+        self.worker_next_to(&exe)
+    }
+
+    pub(crate) fn worker_next_to(&self, exe: &Path) -> Option<PathBuf> {
+        let bundled = exe.parent()?.join("DittoFluentAI.exe");
+        if bundled.is_file() {
+            return Some(bundled);
         }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let beside = dir.join("DittoFluentAI.exe");
-                if beside.exists() {
-                    return Some(beside);
-                }
+        // Production never executes a stale worker from configurable model storage.
+        #[cfg(test)]
+        {
+            let test_worker = self.runtime_dir().join("DittoFluentAI.exe");
+            if test_worker.is_file() {
+                return Some(test_worker);
             }
         }
         None
     }
 
     fn send_worker_request(&self, op: OpCode, payload: &[u8], flags: u32) -> Result<(u32, Vec<u8>), String> {
+        let generation = self.cancellation.load(Ordering::Acquire);
         let mut w = self.worker.lock().unwrap();
+        if generation != self.cancellation.load(Ordering::Acquire) {
+            return Err("AI request cancelled.".into());
+        }
         let alive = !w.process.is_invalid()
             && w.pipe != INVALID_HANDLE_VALUE
             && unsafe { WaitForSingleObject(w.process, 0) == WAIT_TIMEOUT };
@@ -588,7 +646,7 @@ impl LocalAiManager {
                 "\"{}\" --pipe \"{}\" --runtime-dir \"{}\" --idle-sec {} --parent-pid {}",
                 worker_exe.to_string_lossy(),
                 pipe_name,
-                self.runtime_dir().to_string_lossy(),
+                self.active_runtime().to_string_lossy(),
                 idle_sec,
                 std::process::id()
             );
@@ -661,21 +719,23 @@ impl LocalAiManager {
             w.last_backend = "Connected (Isolated Worker)".into();
         }
 
-        if !send_frame(w.pipe, op as u32, flags, payload) {
+        let timeout = Duration::from_secs(if op == OpCode::Ping { 5 } else { 120 });
+        let reply = bounded_request(w.process, timeout, &self.cancellation, generation, || {
+            send_frame(w.pipe, op as u32, flags, payload)
+                .then(|| recv_frame(w.pipe))
+                .flatten()
+                .map(|(code, _, data)| (code, data))
+        });
+        reply.map_err(|error| {
             Self::close_worker_handles(&mut w);
-            return Err("Lost connection to isolated AI worker.".into());
-        }
-        let Some((resp_op, _, resp_payload)) = recv_frame(w.pipe) else {
-            Self::close_worker_handles(&mut w);
-            return Err("No response from isolated AI worker.".into());
-        };
-        Ok((resp_op, resp_payload))
+            error.to_string()
+        })
     }
 
     fn close_worker_handles(w: &mut WorkerState) {
         unsafe {
             if w.pipe != INVALID_HANDLE_VALUE {
-                let _ = send_frame(w.pipe, OpCode::Shutdown as u32, 0, &[]);
+                // Closing sends EOF without a blocking final write.
                 let _ = CloseHandle(w.pipe);
                 w.pipe = INVALID_HANDLE_VALUE;
             }
@@ -691,6 +751,7 @@ impl LocalAiManager {
     }
 
     pub fn shutdown_worker(&self) {
+        self.cancellation.fetch_add(1, Ordering::AcqRel);
         let mut w = self.worker.lock().unwrap();
         Self::close_worker_handles(&mut w);
     }
@@ -800,7 +861,7 @@ impl LocalAiManager {
 
         let mut load_req = Vec::new();
         pack_string(&mut load_req, &model_path.to_string_lossy());
-        pack_string(&mut load_req, &self.runtime_dir().to_string_lossy());
+        pack_string(&mut load_req, &self.active_runtime().to_string_lossy());
         let (op, resp) = match self.send_worker_request(OpCode::LoadModel, &load_req, if prefer_gpu { 1 } else { 0 }) {
             Ok(v) => v,
             Err(e) => return AiActionResult { error_message: e, ..Default::default() },
@@ -836,7 +897,7 @@ impl LocalAiManager {
     }
 
     pub fn compute_embedding(&self, text: &str) -> (Vec<f32>, String) {
-        // Use neural embedding model if available, otherwise deterministic 128-d hashed n-gram vector (0 MB extra!)
+        // Search uses a local 128-dimensional hash of words and byte trigrams.
         let mut vec = vec![0.0f32; 128];
         let low = text.to_lowercase();
         for tok in low.split(|c: char| !c.is_alphanumeric()).filter(|t| t.len() >= 2) {
@@ -1112,6 +1173,26 @@ fn build_contextual_prompt(target: &PasteTargetContext, input: &str) -> String {
     )
 }
 
+fn stage_runtime(zip: &Path, dest: &Path) -> Result<(), String> {
+    // No in-place upgrades. Leave existing runtimes, partial installs and models intact.
+    if dest.exists() {
+        return Err(
+            "The b13751 folder already exists. Choose a new AI folder or inspect it first.".into(),
+        );
+    }
+    let mut nonce = [0; 8];
+    crate::cloud_sync::fill_random(&mut nonce)?;
+    let stage = dest.with_file_name(format!("b13751-{:016x}.partial", u64::from_le_bytes(nonce)));
+    fs::create_dir_all(dest.parent().ok_or("Missing runtime parent")?)
+        .map_err(|e| e.to_string())?;
+    fs::create_dir(&stage).map_err(|e| e.to_string())?;
+    extract_dlls_from_zip(zip, &stage)?;
+    if !stage.join("llama.dll").is_file() {
+        return Err("Runtime archive has no llama.dll".into());
+    }
+    fs::rename(stage, dest).map_err(|e| e.to_string())
+}
+
 fn extract_dlls_from_zip(zip_path: &Path, runtime_dir: &Path) -> Result<(), String> {
     const MAX_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
     fs::create_dir_all(runtime_dir).map_err(|e| e.to_string())?;
@@ -1167,4 +1248,90 @@ fn dir_size_mb(dir: &Path) -> f64 {
     let mut total = 0u64;
     walk(dir, &mut total);
     total as f64 / (1024.0 * 1024.0)
+}
+
+#[cfg(test)]
+mod watchdog_tests {
+    use super::*;
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+
+    #[test]
+    fn downloads_are_pinned_and_setup_never_replaces_a_runtime() {
+        for vulkan in [false, true] {
+            let (url, file, size, hash) = LocalAiManager::pinned_runtime(vulkan);
+            assert!(url.ends_with(&format!("/b13751/{file}")));
+            assert!(file.contains(if vulkan { "vulkan" } else { "cpu" }));
+            assert!(size > 0);
+            assert_eq!(hash.len(), 64);
+        }
+        let dir = std::env::temp_dir().join(format!("DittoPin-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let existing = dir.join("llama.dll");
+        fs::write(&existing, b"untouched").unwrap();
+        assert!(stage_runtime(Path::new("missing.zip"), &dir).is_err());
+        assert_eq!(fs::read(&existing).unwrap(), b"untouched");
+        fs::remove_file(existing).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn search_only_setup_needs_no_model_or_worker() {
+        let root = std::env::temp_dir().join(format!("DittoSearchOnly-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let controller = crate::AppController::with_data_dir(root).unwrap();
+        let ai = &controller.ai;
+        ai.start_guided_setup(AiModelTier::SearchOnly, 1, |progress| {
+            assert_eq!(progress.state, DownloadState::ReadyToInstall);
+        });
+        assert!(ai.is_tier_ready(AiModelTier::SearchOnly));
+        assert!(!ai.status_snapshot().worker_running);
+        assert!(!ai.is_asset_installed("runtime_llama"));
+        assert!(!ai.is_asset_installed("tier_embed"));
+        let (vector, name) = ai.compute_embedding("blue notebook");
+        assert_eq!(name, "local-hash-128");
+        assert_eq!(vector.len(), 128);
+    }
+
+    #[test]
+    fn stalled_child() {
+        if std::env::var_os("DITTO_AUDIT_CHILD").is_some() {
+            thread::sleep(Duration::from_secs(10));
+        }
+    }
+
+    #[test]
+    fn timeout_and_cancellation_reap_only_the_test_child() {
+        for cancel in [false, true] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "local_ai::watchdog_tests::stalled_child"])
+                .env("DITTO_AUDIT_CHILD", "1")
+                .creation_flags(0x0800_0000)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let generation = AtomicU64::new(0);
+            let start = std::time::Instant::now();
+            let result = bounded_request(
+                HANDLE(child.as_raw_handle()),
+                Duration::from_millis(500),
+                &generation,
+                0,
+                || {
+                    if cancel {
+                        generation.fetch_add(1, Ordering::AcqRel);
+                    }
+                    child.wait().ok()
+                },
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                if cancel {
+                    "AI request cancelled."
+                } else {
+                    "AI worker timed out."
+                }
+            );
+            assert!(start.elapsed() < Duration::from_secs(3));
+        }
+    }
 }

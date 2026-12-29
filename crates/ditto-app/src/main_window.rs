@@ -1,6 +1,7 @@
 use crate::d2d::{pt_in_rect, rect, D2dSurface, FontKind, HAlign, VAlign};
 use crate::dialogs::{pick_save_file, show_text_modal, DialogAction};
 use crate::settings_win::open_or_focus_settings;
+use crate::picker_keyboard;
 use crate::theme::{apply_dwm_backdrop, apply_window_icons, enable_dark_mode_menus, load_app_icons, FluentTheme, Rgba};
 use ditto_core::db::now_epoch;
 use ditto_core::image_ops::{make_thumbnail_rgba, redact_blur_region_png, rotate_90_cw_png};
@@ -70,6 +71,7 @@ unsafe extern "system" fn outside_click_hook_proc(code: i32, wparam: WPARAM, lpa
                             GetWindowThreadProcessId(hit, Some(&mut hit_pid));
                         }
                         if hit_pid != std::process::id() {
+                            picker_keyboard::disarm();
                             let _ = PostMessageW(main_hwnd, WM_APP_DISMISS_OUTSIDE, WPARAM(0), LPARAM(0));
                         }
                     }
@@ -112,9 +114,136 @@ struct HitRect {
     hit: Hit,
 }
 
+#[derive(Debug, PartialEq)]
+enum PickerKey {
+    ClearQuery,
+    LeaveGroup,
+    LeaveSearch,
+    Hide,
+    Paste(PasteTransform),
+    Contextual,
+    Other,
+}
+
+fn picker_key(
+    vk: u32,
+    query: bool,
+    group: bool,
+    pinned_search: bool,
+    alt: bool,
+    shift: bool,
+) -> PickerKey {
+    match vk {
+        0x1B if query => PickerKey::ClearQuery,
+        0x1B if group => PickerKey::LeaveGroup,
+        0x1B if pinned_search => PickerKey::LeaveSearch,
+        0x1B => PickerKey::Hide,
+        0x0D if alt => PickerKey::Contextual,
+        0x0D if shift => PickerKey::Paste(PasteTransform::PlainText),
+        0x0D => PickerKey::Paste(PasteTransform::Default),
+        _ => PickerKey::Other,
+    }
+}
+
+#[test]
+fn rename_edit_survives_cancel_and_accepts_deliberate_text() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DestroyWindow, GetWindowTextW, SendMessageW, HWND_MESSAGE, WS_CHILD,
+    };
+    const EM_SETSEL: u32 = 0xb1;
+    const EM_REPLACESEL: u32 = 0xc2;
+    let key = |vk| picker_key(vk, false, false, false, false, false);
+    assert_eq!(
+        picker_key(0x1B, true, false, false, false, false),
+        PickerKey::ClearQuery
+    );
+    assert_eq!(
+        picker_key(0x1B, false, true, false, false, false),
+        PickerKey::LeaveGroup
+    );
+    assert_eq!(
+        picker_key(0x1B, false, false, true, false, false),
+        PickerKey::LeaveSearch
+    );
+    assert_eq!(
+        picker_key(0x0D, false, false, false, false, true),
+        PickerKey::Paste(PasteTransform::PlainText)
+    );
+    // A private EDIT under HWND_MESSAGE stands in for the F2 field.
+    // No focus change, SendInput, clipboard access, or global hook.
+    unsafe {
+        for (vk, expected) in [(0x1B, "old.txt"), (0x0D, "audit-name.txt")] {
+            let edit = CreateWindowExW(
+                Default::default(),
+                windows::core::w!("EDIT"),
+                windows::core::w!("old.txt"),
+                WS_CHILD,
+                0,
+                0,
+                320,
+                24,
+                HWND_MESSAGE,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            SendMessageW(edit, EM_SETSEL, WPARAM(0), LPARAM(3));
+            match key(vk) {
+                PickerKey::Hide => {}
+                PickerKey::Paste(PasteTransform::Default) => {
+                    let name = to_wide_null("audit-name");
+                    SendMessageW(
+                        edit,
+                        EM_REPLACESEL,
+                        WPARAM(0),
+                        LPARAM(name.as_ptr() as isize),
+                    );
+                }
+                _ => panic!("unexpected picker action"),
+            }
+            assert!(IsWindow(edit).as_bool());
+            let mut buf = [0u16; 64];
+            let count = GetWindowTextW(edit, &mut buf) as usize;
+            DestroyWindow(edit).unwrap();
+            assert_eq!(String::from_utf16_lossy(&buf[..count]), expected);
+        }
+    }
+}
+
+fn picker_index(current: usize, len: usize, vk: u32) -> usize {
+    if vk == 0x26 {
+        current.saturating_sub(1)
+    } else {
+        (current + 1).min(len.saturating_sub(1))
+    }
+}
+
+#[test]
+fn synthetic_picker_query_and_arrow_bounds() {
+    let dir = std::env::temp_dir().join(format!("DittoPicker-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let ctrl = AppController::with_data_dir(dir).unwrap();
+    for name in ["auditname-one", "auditname-two", "unrelated"] {
+        assert!(ctrl.db.insert_manual_snippet(name, name, "", "") > 0);
+    }
+    ctrl.reload_index();
+    let clips = ctrl.query_clips("auditname", FilterMode::All, -1, &SearchOptions::default());
+    assert_eq!(clips.len(), 2);
+    let next = picker_index(0, clips.len(), 0x28);
+    assert_eq!(next, 1);
+    assert_eq!(picker_index(next, clips.len(), 0x28), next);
+    assert_eq!(picker_index(next, clips.len(), 0x26), 0);
+    assert_eq!(picker_index(0, clips.len(), 0x26), 0);
+    assert!(ctrl
+        .db
+        .get_clip_plain_text(clips[next].id)
+        .starts_with("auditname-"));
+}
+
 enum ListRow {
     Header(String),
-    Clip(ClipMeta, Option<usize>),
+    Clip(usize, Option<usize>),
 }
 
 pub struct PendingAiOutcome {
@@ -129,7 +258,61 @@ pub struct PendingAiOutcome {
 const WM_SETTINGCHANGE_MSG: u32 = 0x001A;
 const WM_DWMCOLORIZATIONCOLORCHANGED_MSG: u32 = 0x0320;
 
+const WM_RUN_MODAL: u32 = WM_APP + 107;
+type ApplyModal = Box<dyn FnOnce(&mut MainWindowState)>;
+type RunModal = Box<dyn FnOnce() -> ApplyModal>;
+
+// The box in GWLP_USERDATA owns the sole strong reference. Even if Windows
+// reuses the HWND and allocator address, the old weak token cannot revive.
+#[derive(Default)]
+struct ModalLifetime(std::rc::Rc<()>);
+
+impl ModalLifetime {
+    fn ticket(&self) -> std::rc::Weak<()> {
+        std::rc::Rc::downgrade(&self.0)
+    }
+}
+
+fn after_modal<T>(ticket: std::rc::Weak<()>, run: impl FnOnce() -> T, resume: impl FnOnce(T)) {
+    let value = run();
+    if ticket.strong_count() != 0 {
+        resume(value);
+    }
+}
+
+#[test]
+fn modal_result_requires_the_original_live_window() {
+    use std::cell::RefCell;
+    for reuse in [None, Some(false), Some(true)] {
+        let owner = RefCell::new(Some((ModalLifetime::default(), 0)));
+        let ticket = owner.borrow().as_ref().unwrap().0.ticket();
+        after_modal(
+            ticket,
+            || {
+                let mut nested = owner.borrow_mut();
+                nested.as_mut().unwrap().1 += 1;
+                if let Some(replace) = reuse {
+                    *nested = replace.then(|| (ModalLifetime::default(), 42));
+                }
+                10
+            },
+            |result| owner.borrow_mut().as_mut().unwrap().1 += result,
+        );
+        let actual = owner.borrow().as_ref().map(|v| v.1);
+        assert_eq!(
+            actual,
+            match reuse {
+                None => Some(11),
+                Some(false) => None,
+                Some(true) => Some(42),
+            }
+        );
+    }
+}
+
 pub struct MainWindowState {
+    lifetime: ModalLifetime,
+    modal: Option<RunModal>,
     pub hwnd: HWND,
     pub ctrl: Arc<AppController>,
     pub settings_hwnd_slot: Arc<Mutex<Option<isize>>>,
@@ -185,6 +368,7 @@ pub struct MainWindowState {
     dialog_open: bool,
     tracking_mouse: bool,
     outside_hook: HHOOK,
+    picker_keyboard_hook: HHOOK,
     search_box_rect: D2D_RECT_F,
     hits: Vec<HitRect>,
 }
@@ -247,6 +431,8 @@ pub fn create_main_window(
         let surface = D2dSurface::new(hwnd, wpx, hpx, dpi).ok();
 
         let mut state = Box::new(MainWindowState {
+            lifetime: ModalLifetime::default(),
+            modal: None,
             hwnd,
             ctrl,
             settings_hwnd_slot,
@@ -292,6 +478,7 @@ pub fn create_main_window(
             dialog_open: false,
             tracking_mouse: false,
             outside_hook: HHOOK::default(),
+            picker_keyboard_hook: HHOOK::default(),
             search_box_rect: rect(0.0, 0.0, 0.0, 0.0),
             hits: Vec::new(),
         });
@@ -336,19 +523,9 @@ pub fn show_main_window(hwnd: HWND) {
 pub fn hide_main_window(hwnd: HWND) {
     unsafe {
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MainWindowState;
-        if !ptr.is_null() {
-            let st = &mut *ptr;
-            st.remove_outside_click_hook();
-            st.exit_search_focus(true);
-            st.show_hover_tooltip = false;
-            // Release GPU swapchain & bitmap cache while hidden in tray so idle RAM drops to ~1–3 MB!
-            st.surface = None;
-            st.preview_text_cache = (-1, String::new());
-            if st.ctrl.settings.lock().unwrap().settings().trim_memory_on_hide {
-                tray_hotkey::trim_working_set();
-            }
+        if !ptr.is_null() && !(*ptr).dialog_open {
+            (*ptr).hide();
         }
-        let _ = ShowWindow(hwnd, SW_HIDE);
     }
 }
 
@@ -363,10 +540,82 @@ pub fn toggle_main_window(hwnd: HWND) {
     }
 }
 
+/// Open the picker for keyboard use without activating it or moving the
+/// original edit focus. Tray clicks and pinned windows keep their normal behavior.
+pub fn toggle_hotkey_main_window(hwnd: HWND) {
+    let target = unsafe { GetForegroundWindow() };
+    let already_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+    toggle_main_window(hwnd);
+    if already_visible || !unsafe { IsWindowVisible(hwnd).as_bool() } {
+        return;
+    }
+    unsafe {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MainWindowState;
+        if !ptr.is_null() {
+            let st = &mut *ptr;
+            let pinned = st.ctrl.settings.lock().unwrap().settings().keep_open_pinned;
+            if !pinned && GetForegroundWindow() == target {
+                picker_keyboard::uninstall(&mut st.picker_keyboard_hook);
+                st.picker_keyboard_hook = picker_keyboard::install(hwnd, target).unwrap_or_default();
+            }
+        }
+    }
+}
+
 impl MainWindowState {
+    fn defer_modal<T: 'static>(
+        &mut self,
+        run: impl FnOnce(HWND, bool) -> T + 'static,
+        apply: impl FnOnce(&mut Self, T) + 'static,
+    ) {
+        let hwnd = self.hwnd;
+        let dark = self.theme.is_dark;
+        self.dialog_open = true;
+        self.modal = Some(Box::new(move || {
+            let value = run(hwnd, dark);
+            Box::new(move |st| {
+                st.dialog_open = false;
+                if !st.pending_ai.lock().unwrap().is_empty() {
+                    unsafe {
+                        let _ = PostMessageW(st.hwnd, WM_APP_AI_RESULT, WPARAM(0), LPARAM(0));
+                    }
+                }
+                apply(st, value);
+            })
+        }));
+        if unsafe { PostMessageW(hwnd, WM_RUN_MODAL, WPARAM(0), LPARAM(0)) }.is_err() {
+            self.modal = None;
+            self.dialog_open = false;
+            self.exit_search_focus(true);
+        }
+    }
+
+    fn hide(&mut self) {
+        picker_keyboard::uninstall(&mut self.picker_keyboard_hook);
+        self.remove_outside_click_hook();
+        self.exit_search_focus(true);
+        self.show_hover_tooltip = false;
+        self.surface = None;
+        self.preview_text_cache = (-1, String::new());
+        if self
+            .ctrl
+            .settings
+            .lock()
+            .unwrap()
+            .settings()
+            .trim_memory_on_hide
+        {
+            tray_hotkey::trim_working_set();
+        }
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
     fn sync_outside_click_hook(&mut self) {
         let pinned = self.ctrl.settings.lock().unwrap().settings().keep_open_pinned;
         if pinned {
+            picker_keyboard::uninstall(&mut self.picker_keyboard_hook);
             self.remove_outside_click_hook();
         } else if self.outside_hook.is_invalid() {
             OUTSIDE_MAIN_HWND.store(self.hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
@@ -400,6 +649,12 @@ impl MainWindowState {
         tray_hotkey::capture_external_foreground();
         self.search_focused = true;
         self.caret_visible = true;
+        if !self.dialog_open && picker_keyboard::active_for(self.hwnd) {
+            picker_keyboard::set_search(true);
+            self.invalidate();
+            return;
+        }
+        picker_keyboard::uninstall(&mut self.picker_keyboard_hook);
         unsafe {
             let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let desired = (ex & !(WS_EX_NOACTIVATE.0 as isize)) | (WS_EX_TOPMOST.0 as isize);
@@ -425,6 +680,7 @@ impl MainWindowState {
     fn exit_search_focus(&mut self, restore_external: bool) {
         let was_focused = self.search_focused;
         self.search_focused = false;
+        picker_keyboard::set_search(false);
         self.ensure_no_activate_topmost();
         if restore_external && was_focused && !self.dialog_open {
             unsafe {
@@ -511,7 +767,7 @@ impl MainWindowState {
         let mut last_bucket: Option<&str> = None;
         let mut quick_num = 0usize;
 
-        for c in &self.clips {
+        for (index, c) in self.clips.iter().enumerate() {
             if show_headers && !c.is_pinned && !c.is_group {
                 let b = time_group_label(c.created_epoch, now);
                 if last_bucket != Some(b) {
@@ -525,7 +781,7 @@ impl MainWindowState {
             } else {
                 None
             };
-            self.rows.push(ListRow::Clip(c.clone(), qn));
+            self.rows.push(ListRow::Clip(index, qn));
         }
 
         if self.selected_id.is_none() || !self.clips.iter().any(|c| Some(c.id) == self.selected_id) {
@@ -879,8 +1135,7 @@ impl MainWindowState {
         let cell = 42.0;
         let gap = 6.0;
         let cols = (((vp.right - vp.left - 24.0) / (cell + gap)).floor() as usize).max(4);
-        let mut idx = 0usize;
-        for sym in symbol_catalog().iter().filter(|e| e.category == self.active_symbol_cat) {
+        for (idx, sym) in symbol_catalog().iter().filter(|e| e.category == self.active_symbol_cat).enumerate() {
             let col = idx % cols;
             let row = idx / cols;
             let x = vp.left + 12.0 + col as f32 * (cell + gap);
@@ -891,7 +1146,6 @@ impl MainWindowState {
             surf.stroke_rounded_rect(sr, 8.0, 1.0, t.border_card);
             surf.draw_text(sym.symbol, sr, FontKind::Regular, 18.0, t.text_primary, HAlign::Center, VAlign::Center, false);
             self.hits.push(HitRect { r: sr, hit: Hit::SymbolItem(sym.symbol.to_string()) });
-            idx += 1;
         }
     }
 
@@ -920,8 +1174,8 @@ impl MainWindowState {
                     }
                     y += header_h;
                 }
-                ListRow::Clip(clip, quick_num) => {
-                    let clip = clip.clone();
+                ListRow::Clip(index, quick_num) => {
+                    let clip = self.clips[*index].clone();
                     let quick_num = *quick_num;
                     if y + card_h >= vp.top && y <= vp.bottom {
                         let cr = rect(12.0, y, vp.right - 26.0, card_h);
@@ -1243,7 +1497,9 @@ impl MainWindowState {
     // =========================================================================
 
     fn execute_paste(&mut self, clip_id: i64, transform: PasteTransform) {
-        let Some(meta) = self.ctrl.find_meta(clip_id) else { return; };
+        let Some(meta) = self.ctrl.find_meta(clip_id) else {
+            return;
+        };
         if meta.is_group {
             self.active_group_id = meta.id;
             self.active_group_name = meta.title;
@@ -1253,60 +1509,120 @@ impl MainWindowState {
         }
 
         // Check for interactive {{input:Label}} snippet prompts
-        if !matches!(transform, PasteTransform::CopyImageAsFile | PasteTransform::CopyImageAsBase64) {
+        if !matches!(
+            transform,
+            PasteTransform::CopyImageAsFile | PasteTransform::CopyImageAsBase64
+        ) {
             let raw = self.ctrl.db.get_clip_plain_text(clip_id);
             let prompts = find_interactive_prompts(&raw);
             if !prompts.is_empty() {
                 self.dialog_open = true;
                 self.enter_search_focus();
-                let mut vals = Vec::new();
-                let mut ok_all = true;
-                for p in &prompts {
-                    let res = show_text_modal(self.hwnd, self.theme.is_dark, "Fill Snippet Field", Some(p), "", None, "", None, "", "Continue", None);
-                    if res.action != DialogAction::Primary {
-                        ok_all = false;
-                        break;
-                    }
-                    vals.push((p.clone(), res.field1));
-                }
-                self.dialog_open = false;
-                self.exit_search_focus(false);
-                if ok_all {
-                    let filled = apply_interactive_prompts(&raw, &vals);
-                    let (auto_p, pinned) = {
-                        let sm = self.ctrl.settings.lock().unwrap();
-                        (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
-                    };
-                    let (_, elev) = self.ctrl.paste_plain_text_directly(&filled, auto_p);
-                    if elev {
-                        self.show_toast("Target app is Administrator — enable Elevated Mode in Settings.", false);
-                    }
-                    if let Some(meta) = self.ctrl.find_meta(clip_id) {
-                        if meta.burn_after_paste && !meta.is_locked {
-                            self.ctrl.db.delete_clip(clip_id, true);
-                            self.ctrl.reload_index();
-                            self.refresh_list();
+                let ticket = self.lifetime.ticket();
+                self.defer_modal(
+                    move |hwnd, dark| {
+                        let mut vals = Vec::new();
+                        for p in prompts {
+                            if ticket.strong_count() == 0 {
+                                return None;
+                            }
+                            let res = show_text_modal(
+                                hwnd,
+                                dark,
+                                "Fill Snippet Field",
+                                Some(&p),
+                                "",
+                                None,
+                                "",
+                                None,
+                                "",
+                                "Continue",
+                                None,
+                            );
+                            if res.action != DialogAction::Primary {
+                                return None;
+                            }
+                            vals.push((p, res.field1));
                         }
-                    }
-                    if !pinned {
-                        hide_main_window(self.hwnd);
-                    }
-                }
+                        Some(apply_interactive_prompts(&raw, &vals))
+                    },
+                    move |st, filled| {
+                        st.exit_search_focus(false);
+                        if let Some(text) = filled {
+                            st.finish_interactive_paste(clip_id, &text);
+                        }
+                    },
+                );
                 return;
             }
         }
 
+        self.paste_without_prompt(clip_id, transform);
+    }
+
+    fn finish_interactive_paste(&mut self, clip_id: i64, filled: &str) {
+        if self.ctrl.find_meta(clip_id).is_none() {
+            return;
+        }
+        let (auto_p, pinned) = {
+            let sm = self.ctrl.settings.lock().unwrap();
+            (
+                sm.settings().auto_paste_on_select,
+                sm.settings().keep_open_pinned,
+            )
+        };
+        let (ok, elev) = self.ctrl.paste_plain_text_directly(filled, auto_p);
+        if !ok {
+            self.show_toast(
+                "Paste failed. Check the target window and try again.",
+                false,
+            );
+            return;
+        }
+        if elev {
+            self.show_toast(
+                "Target app is Administrator — enable Elevated Mode in Settings.",
+                false,
+            );
+        }
+        if let Some(meta) = self.ctrl.find_meta(clip_id) {
+            if meta.burn_after_paste && !meta.is_locked {
+                self.ctrl.db.delete_clip(clip_id, true);
+                self.ctrl.reload_index();
+                self.refresh_list();
+            }
+        }
+        if !pinned {
+            self.hide();
+        }
+    }
+
+    fn paste_without_prompt(&mut self, clip_id: i64, transform: PasteTransform) {
+        picker_keyboard::uninstall(&mut self.picker_keyboard_hook);
         self.exit_search_focus(false);
         let (auto_p, pinned) = {
             let sm = self.ctrl.settings.lock().unwrap();
-            (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
+            (
+                sm.settings().auto_paste_on_select,
+                sm.settings().keep_open_pinned,
+            )
         };
-        let (_, elev) = self.ctrl.paste_clip(clip_id, transform, auto_p);
+        let (ok, elev) = self.ctrl.paste_clip(clip_id, transform, auto_p);
+        if !ok {
+            self.show_toast(
+                "Paste failed. Check the target window and try again.",
+                false,
+            );
+            return;
+        }
         if elev {
-            self.show_toast("Target app is Administrator — enable Elevated Mode in Settings.", false);
+            self.show_toast(
+                "Target app is Administrator — enable Elevated Mode in Settings.",
+                false,
+            );
         }
         if !pinned {
-            hide_main_window(self.hwnd);
+            self.hide();
         } else {
             self.refresh_list();
         }
@@ -1421,15 +1737,15 @@ impl MainWindowState {
                 (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
             };
             self.ctrl.paste_plain_text_directly(&o.output_text, auto_p);
-            if !pinned { hide_main_window(self.hwnd); }
+            if !pinned { self.hide(); }
             return;
         }
 
         self.dialog_open = true;
         self.enter_search_focus();
-        let res = show_text_modal(
-            self.hwnd,
-            self.theme.is_dark,
+        self.defer_modal(move |hwnd, dark| show_text_modal(
+            hwnd,
+            dark,
             &format!("Offline AI · {}", o.title),
             None,
             "",
@@ -1439,17 +1755,24 @@ impl MainWindowState {
             &o.output_text,
             "Paste",
             Some("Copy"),
-        );
-        self.dialog_open = false;
+        ), Self::finish_ai_preview);
+    }
+
+    fn finish_ai_preview(&mut self, res: crate::dialogs::TextDialogResult) {
         self.exit_search_focus(res.action == DialogAction::Cancelled);
 
         if res.action == DialogAction::Primary && !res.body.is_empty() {
             let (auto_p, pinned) = {
                 let sm = self.ctrl.settings.lock().unwrap();
-                (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
+                (
+                    sm.settings().auto_paste_on_select,
+                    sm.settings().keep_open_pinned,
+                )
             };
             self.ctrl.paste_plain_text_directly(&res.body, auto_p);
-            if !pinned { hide_main_window(self.hwnd); }
+            if !pinned {
+                self.hide();
+            }
         } else if res.action == DialogAction::Secondary && !res.body.is_empty() {
             self.ctrl.clipboard.set_clipboard_plain_text(&res.body);
             self.show_toast("Copied Offline AI result to clipboard.", false);
@@ -1461,9 +1784,9 @@ impl MainWindowState {
         let body = self.ctrl.db.get_clip_plain_text(clip_id);
         self.dialog_open = true;
         self.enter_search_focus();
-        let res = show_text_modal(
-            self.hwnd,
-            self.theme.is_dark,
+        self.defer_modal(move |hwnd, dark| show_text_modal(
+            hwnd,
+            dark,
             "Edit Clip",
             Some("Title"),
             &meta.title,
@@ -1473,11 +1796,15 @@ impl MainWindowState {
             &body,
             "Save",
             None,
-        );
-        self.dialog_open = false;
+        ), move |st, res| st.finish_edit_clip(clip_id, res));
+    }
+
+    fn finish_edit_clip(&mut self, clip_id: i64, res: crate::dialogs::TextDialogResult) {
         self.exit_search_focus(true);
         if res.action == DialogAction::Primary {
-            self.ctrl.db.update_clip_text(clip_id, &res.field1, &res.body, &res.field2);
+            self.ctrl
+                .db
+                .update_clip_text(clip_id, &res.field1, &res.body, &res.field2);
             self.preview_text_cache = (-1, String::new());
             self.ctrl.reload_index();
             self.refresh_list();
@@ -1488,9 +1815,9 @@ impl MainWindowState {
     fn open_new_snippet_dialog(&mut self) {
         self.dialog_open = true;
         self.enter_search_focus();
-        let res = show_text_modal(
-            self.hwnd,
-            self.theme.is_dark,
+        self.defer_modal(|hwnd, dark| show_text_modal(
+            hwnd,
+            dark,
             "New Snippet / Template",
             Some("Title"),
             "",
@@ -1500,11 +1827,15 @@ impl MainWindowState {
             "",
             "Save Snippet",
             None,
-        );
-        self.dialog_open = false;
+        ), Self::finish_new_snippet);
+    }
+
+    fn finish_new_snippet(&mut self, res: crate::dialogs::TextDialogResult) {
         self.exit_search_focus(true);
         if res.action == DialogAction::Primary && !res.body.trim().is_empty() {
-            self.ctrl.db.insert_manual_snippet(&res.field1, &res.body, &res.field2, "blue");
+            self.ctrl
+                .db
+                .insert_manual_snippet(&res.field1, &res.body, &res.field2, "blue");
             self.ctrl.reload_index();
             self.refresh_list();
             self.show_toast("Snippet saved and pinned.", false);
@@ -1514,8 +1845,12 @@ impl MainWindowState {
     fn open_new_group_dialog(&mut self) {
         self.dialog_open = true;
         self.enter_search_focus();
-        let res = show_text_modal(self.hwnd, self.theme.is_dark, "New Group", Some("Group Name"), "", None, "", None, "", "Create", None);
-        self.dialog_open = false;
+        self.defer_modal(|hwnd, dark| show_text_modal(
+            hwnd, dark, "New Group", Some("Group Name"), "", None, "", None, "", "Create", None,
+        ), Self::finish_new_group);
+    }
+
+    fn finish_new_group(&mut self, res: crate::dialogs::TextDialogResult) {
         self.exit_search_focus(true);
         if res.action == DialogAction::Primary && !res.field1.trim().is_empty() {
             self.ctrl.db.create_group(&res.field1, -1);
@@ -1578,7 +1913,7 @@ impl MainWindowState {
                     (sm.settings().auto_paste_on_select, sm.settings().keep_open_pinned)
                 };
                 self.ctrl.paste_plain_text_directly(&sym, auto_p);
-                if !pinned { hide_main_window(self.hwnd); }
+                if !pinned { self.hide(); }
             }
             Hit::Toolbar(k) => {
                 match k {
@@ -1606,7 +1941,7 @@ impl MainWindowState {
                     "new_snippet" => self.open_new_snippet_dialog(),
                     "new_group" => self.open_new_group_dialog(),
                     "settings" => self.open_settings(0),
-                    "close" => hide_main_window(self.hwnd),
+                    "close" => self.hide(),
                     "exit_group" => {
                         self.active_group_id = -1;
                         self.active_group_name.clear();
@@ -1618,7 +1953,7 @@ impl MainWindowState {
             Hit::QueueBtn(k) => match k {
                 "paste_next" => {
                     self.ctrl.paste_next_from_queue();
-                    if !self.ctrl.settings.lock().unwrap().settings().keep_open_pinned { hide_main_window(self.hwnd); }
+                    if !self.ctrl.settings.lock().unwrap().settings().keep_open_pinned { self.hide(); }
                     else { self.invalidate(); }
                 }
                 "clear" => { self.ctrl.clear_queue(); self.invalidate(); }
@@ -1639,7 +1974,7 @@ impl MainWindowState {
                         let auto_p = self.ctrl.settings.lock().unwrap().settings().auto_paste_on_select;
                         self.ctrl.paste_multiple_clips(&ids, "newline", "", auto_p);
                         self.multi_selected.clear();
-                        if !self.ctrl.settings.lock().unwrap().settings().keep_open_pinned { hide_main_window(self.hwnd); }
+                        if !self.ctrl.settings.lock().unwrap().settings().keep_open_pinned { self.hide(); }
                     }
                     "synth" => {
                         let metas: Vec<ClipMeta> = ids.iter().filter_map(|&id| self.ctrl.find_meta(id)).collect();
@@ -1725,11 +2060,7 @@ impl MainWindowState {
                     "save_png" => {
                         if let Some((raw, is_dib)) = self.ctrl.db.get_clip_primary_image(clip.id) {
                             let png = if is_dib { ditto_core::image_ops::encode_dib_to_png(&raw).map(|(p, _, _)| p).unwrap_or(raw) } else { raw };
-                            if let Some(p) = pick_save_file(self.hwnd, "clip_image.png", &[("PNG Image (*.png)", "*.png")], "png") {
-                                if std::fs::write(&p, png).is_ok() {
-                                    self.show_toast("Image saved as PNG.", false);
-                                }
-                            }
+                            self.save_png(png);
                         }
                     }
                     _ => {}
@@ -1870,71 +2201,123 @@ impl MainWindowState {
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
-            let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, 0, self.hwnd, None).0 as usize;
-            let _ = DestroyMenu(menu);
+            struct OwnedMenu(windows::Win32::UI::WindowsAndMessaging::HMENU);
+            impl Drop for OwnedMenu {
+                fn drop(&mut self) {
+                    unsafe { let _ = DestroyMenu(self.0); }
+                }
+            }
+            let owned = OwnedMenu(menu);
+            self.defer_modal(move |hwnd, _| {
+                let cmd = TrackPopupMenu(owned.0, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD,
+                    pt.x, pt.y, 0, hwnd, None).0 as usize;
+                drop(owned);
+                cmd
+            }, move |st, cmd| {
+                if st.ctrl.find_meta(clip_id).is_some() {
+                    st.apply_menu_command(clip_id, cmd);
+                }
+            });
+        }
+    }
 
-            match cmd {
-                1 => self.execute_paste(clip_id, PasteTransform::Default),
-                2 => self.execute_paste(clip_id, PasteTransform::PlainText),
-                3 => self.run_contextual_paste_async(clip_id),
-                10 => { self.ctrl.db.toggle_pin(clip_id); self.ctrl.reload_index(); self.refresh_list(); }
-                11 => { self.ctrl.db.toggle_lock(clip_id); self.ctrl.reload_index(); self.refresh_list(); }
-                12 => { self.ctrl.db.toggle_burn_after_paste(clip_id); self.ctrl.reload_index(); self.refresh_list(); }
-                13 => { self.ctrl.enqueue_clip(clip_id); self.show_toast("Added to Sequential Paste Queue.", false); }
-                14 => self.open_edit_clip_dialog(clip_id),
-                15 => self.execute_mouse_action(MouseClickAction::DeleteClip, clip_id),
-                40 => {
-                    let txt = self.ctrl.extract_clip_ocr_text(clip_id);
-                    if !txt.is_empty() {
-                        self.ctrl.clipboard.set_clipboard_plain_text(&txt);
-                        self.show_toast(format!("OCR copied {} chars.", txt.len()), false);
-                    } else {
-                        self.show_toast("No text detected in image.", false);
+    fn apply_menu_command(&mut self, clip_id: i64, cmd: usize) {
+        match cmd {
+            1 => self.execute_paste(clip_id, PasteTransform::Default),
+            2 => self.execute_paste(clip_id, PasteTransform::PlainText),
+            3 => self.run_contextual_paste_async(clip_id),
+            10 => {
+                self.ctrl.db.toggle_pin(clip_id);
+                self.ctrl.reload_index();
+                self.refresh_list();
+            }
+            11 => {
+                self.ctrl.db.toggle_lock(clip_id);
+                self.ctrl.reload_index();
+                self.refresh_list();
+            }
+            12 => {
+                self.ctrl.db.toggle_burn_after_paste(clip_id);
+                self.ctrl.reload_index();
+                self.refresh_list();
+            }
+            13 => {
+                self.ctrl.enqueue_clip(clip_id);
+                self.show_toast("Added to Sequential Paste Queue.", false);
+            }
+            14 => self.open_edit_clip_dialog(clip_id),
+            15 => self.execute_mouse_action(MouseClickAction::DeleteClip, clip_id),
+            40 => {
+                let txt = self.ctrl.extract_clip_ocr_text(clip_id);
+                if !txt.is_empty() {
+                    self.ctrl.clipboard.set_clipboard_plain_text(&txt);
+                    self.show_toast(format!("OCR copied {} chars.", txt.len()), false);
+                } else {
+                    self.show_toast("No text detected in image.", false);
+                }
+            }
+            41 => self.handle_preview_image_op(clip_id, "rotate"),
+            42 => self.handle_preview_image_op(clip_id, "blur"),
+            43 => self.handle_preview_image_op(clip_id, "save"),
+            44 => self.execute_paste(clip_id, PasteTransform::CopyImageAsBase64),
+            100..=108 => {
+                let act = match cmd {
+                    100 => AiActionKind::FixGrammar,
+                    101 => AiActionKind::MakeConcise,
+                    102 => AiActionKind::RewriteFormal,
+                    103 => AiActionKind::RewriteCasual,
+                    104 => AiActionKind::Summarize,
+                    105 => AiActionKind::SmartFormat,
+                    106 => AiActionKind::ExplainCode,
+                    107 => AiActionKind::FixOcrTypos,
+                    _ => AiActionKind::RedactPii,
+                };
+                self.run_ai_action_async(clip_id, act);
+            }
+            202..=218 => {
+                let tr = match cmd {
+                    202 => PasteTransform::Trimmed,
+                    203 => PasteTransform::Uppercase,
+                    204 => PasteTransform::Lowercase,
+                    205 => PasteTransform::SingleLine,
+                    206 => PasteTransform::TitleCase,
+                    207 => PasteTransform::CamelCase,
+                    208 => PasteTransform::SnakeCase,
+                    213 => PasteTransform::PrettyJson,
+                    214 => PasteTransform::SortUniqueLines,
+                    217 => PasteTransform::StripTrackingUrl,
+                    _ => PasteTransform::MarkdownLink,
+                };
+                self.execute_paste(clip_id, tr);
+            }
+            300..=305 => {
+                let tag = match cmd {
+                    301 => "blue",
+                    302 => "green",
+                    303 => "amber",
+                    304 => "red",
+                    305 => "purple",
+                    _ => "",
+                };
+                self.ctrl.db.set_clip_color_tag(clip_id, tag);
+                self.ctrl.reload_index();
+                self.refresh_list();
+            }
+            _ => {}
+        }
+    }
+
+    fn save_png(&mut self, png: Vec<u8>) {
+        self.defer_modal(
+            |hwnd, _| pick_save_file(hwnd, "clip_image.png", &[("PNG Image (*.png)", "*.png")], "png"),
+            move |st, file| {
+                if let Some(path) = file {
+                    if std::fs::write(path, png).is_ok() {
+                        st.show_toast("Image saved as PNG.", false);
                     }
                 }
-                41 => self.handle_preview_image_op(clip_id, "rotate"),
-                42 => self.handle_preview_image_op(clip_id, "blur"),
-                43 => self.handle_preview_image_op(clip_id, "save"),
-                44 => self.execute_paste(clip_id, PasteTransform::CopyImageAsBase64),
-                100..=108 => {
-                    let act = match cmd {
-                        100 => AiActionKind::FixGrammar,
-                        101 => AiActionKind::MakeConcise,
-                        102 => AiActionKind::RewriteFormal,
-                        103 => AiActionKind::RewriteCasual,
-                        104 => AiActionKind::Summarize,
-                        105 => AiActionKind::SmartFormat,
-                        106 => AiActionKind::ExplainCode,
-                        107 => AiActionKind::FixOcrTypos,
-                        _ => AiActionKind::RedactPii,
-                    };
-                    self.run_ai_action_async(clip_id, act);
-                }
-                202..=218 => {
-                    let tr = match cmd {
-                        202 => PasteTransform::Trimmed,
-                        203 => PasteTransform::Uppercase,
-                        204 => PasteTransform::Lowercase,
-                        205 => PasteTransform::SingleLine,
-                        206 => PasteTransform::TitleCase,
-                        207 => PasteTransform::CamelCase,
-                        208 => PasteTransform::SnakeCase,
-                        213 => PasteTransform::PrettyJson,
-                        214 => PasteTransform::SortUniqueLines,
-                        217 => PasteTransform::StripTrackingUrl,
-                        _ => PasteTransform::MarkdownLink,
-                    };
-                    self.execute_paste(clip_id, tr);
-                }
-                300..=305 => {
-                    let tag = match cmd { 301 => "blue", 302 => "green", 303 => "amber", 304 => "red", 305 => "purple", _ => "" };
-                    self.ctrl.db.set_clip_color_tag(clip_id, tag);
-                    self.ctrl.reload_index();
-                    self.refresh_list();
-                }
-                _ => {}
-            }
-        }
+            },
+        );
     }
 
     fn handle_preview_image_op(&mut self, clip_id: i64, op: &str) {
@@ -1953,10 +2336,7 @@ impl MainWindowState {
                 self.ctrl.reload_index();
                 self.refresh_list();
             },
-            "save" => if let Some(p) = pick_save_file(self.hwnd, "clip_image.png", &[("PNG Image (*.png)", "*.png")], "png") {
-                let _ = std::fs::write(&p, png);
-                self.show_toast("Image saved as PNG.", false);
-            },
+            "save" => self.save_png(png),
             _ => {}
         }
     }
@@ -1965,40 +2345,41 @@ impl MainWindowState {
         let ctrl = unsafe { (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
         let shift = unsafe { (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
         let alt = unsafe { (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+        self.handle_keydown_with_modifiers(vk, ctrl, shift, alt);
+    }
 
-        match vk {
-            0x1B => {
-                // Escape: clear search -> exit group -> exit search focus (if pinned) or hide
-                if !self.search_text.is_empty() {
+    fn handle_keydown_with_modifiers(&mut self, vk: u32, ctrl: bool, shift: bool, alt: bool) {
+        if matches!(vk, 0x1B | 0x0D) {
+            let pinned_search = self.search_focused && self.ctrl.settings.lock().unwrap().settings().keep_open_pinned;
+            match picker_key(vk, !self.search_text.is_empty(), self.active_group_id >= 0, pinned_search, alt, shift) {
+                PickerKey::ClearQuery => {
                     self.search_text.clear();
                     self.refresh_list();
-                } else if self.active_group_id >= 0 {
+                }
+                PickerKey::LeaveGroup => {
                     self.active_group_id = -1;
                     self.active_group_name.clear();
                     self.refresh_list();
-                } else if self.search_focused && self.ctrl.settings.lock().unwrap().settings().keep_open_pinned {
-                    self.exit_search_focus(true);
-                } else {
-                    hide_main_window(self.hwnd);
                 }
-            }
-            0x0D => {
-                // Enter / Shift+Enter / Alt+Enter (Contextual Paste!)
-                if let Some(cid) = self.selected_id {
-                    if alt {
-                        self.run_contextual_paste_async(cid);
-                    } else if shift {
-                        self.execute_paste(cid, PasteTransform::PlainText);
-                    } else {
-                        self.execute_paste(cid, PasteTransform::Default);
-                    }
+                PickerKey::LeaveSearch => self.exit_search_focus(true),
+                PickerKey::Hide => self.hide(),
+                PickerKey::Paste(transform) => {
+                    if let Some(id) = self.selected_id { self.execute_paste(id, transform); }
                 }
+                PickerKey::Contextual => {
+                    if let Some(id) = self.selected_id { self.run_contextual_paste_async(id); }
+                }
+                PickerKey::Other => {}
             }
+            return;
+        }
+
+        match vk {
             0x26 | 0x28 => {
                 // Up / Down arrows navigate clip list smoothly even while typing in SearchBox!
                 if !self.clips.is_empty() {
                     let cur_idx = self.selected_id.and_then(|id| self.clips.iter().position(|c| c.id == id)).unwrap_or(0);
-                    let next = if vk == 0x26 { cur_idx.saturating_sub(1) } else { (cur_idx + 1).min(self.clips.len() - 1) };
+                    let next = picker_index(cur_idx, self.clips.len(), vk);
                     let sel_id = self.clips[next].id;
                     self.selected_id = Some(sel_id);
                     // Scroll selected row into view using row stride estimate
@@ -2009,7 +2390,7 @@ impl MainWindowState {
                         CardDensity::Cozy => 78.0,
                     };
                     let vp_h = (self.height - 150.0).max(row_h);
-                    let row_pos = self.rows.iter().position(|r| matches!(r, ListRow::Clip(c, _) if c.id == sel_id)).unwrap_or(next);
+                    let row_pos = self.rows.iter().position(|r| matches!(r, ListRow::Clip(index, _) if *index == next)).unwrap_or(next);
                     let approx_top = row_pos as f32 * row_h;
                     let approx_bot = approx_top + row_h;
                     let max_s = (self.content_h - vp_h).max(0.0);
@@ -2057,6 +2438,27 @@ impl MainWindowState {
 unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MainWindowState;
     if !ptr.is_null() {
+        if msg == WM_RUN_MODAL {
+            let ticket = (*ptr).lifetime.ticket();
+            if let Some(run) = (*ptr).modal.take() {
+                after_modal(ticket, run, |apply| {
+                    let live = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut MainWindowState;
+                    if live == ptr {
+                        apply(&mut *live);
+                    }
+                });
+            }
+            return LRESULT(0);
+        }
+        if (*ptr).dialog_open && matches!(msg, WM_APP_AI_RESULT | WM_KEYDOWN | WM_CHAR
+            | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_CLOSE | WM_APP_TOGGLE_WINDOW)
+        {
+            return LRESULT(0);
+        }
+        if msg == WM_APP_TOGGLE_WINDOW {
+            toggle_main_window(hwnd);
+            return LRESULT(0);
+        }
         let st = &mut *ptr;
         match msg {
             WM_NCHITTEST => {
@@ -2093,6 +2495,9 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 let ly = pt.y as f32 * 96.0 / st.dpi;
                 if st.dialog_open || pt_in_rect(lx, ly, st.search_box_rect) {
                     st.enter_search_focus();
+                    if picker_keyboard::active_for(hwnd) && !st.dialog_open {
+                        return LRESULT(MA_NOACTIVATE as isize);
+                    }
                     return LRESULT(MA_ACTIVATE as isize);
                 }
                 return LRESULT(MA_NOACTIVATE as isize);
@@ -2108,7 +2513,7 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                         (sm.settings().hide_on_deactivate, sm.settings().keep_open_pinned)
                     };
                     if hide_deact && !pinned && !st.dialog_open {
-                        hide_main_window(hwnd);
+                        st.hide();
                     }
                 }
                 return LRESULT(0);
@@ -2258,6 +2663,27 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 st.invalidate();
                 return LRESULT(0);
             }
+            picker_keyboard::WM_ROUTED_KEY => {
+                if !st.dialog_open && IsWindowVisible(hwnd).as_bool() && picker_keyboard::active_for(hwnd) {
+                    let flags = lparam.0 as usize;
+                    st.handle_keydown_with_modifiers(
+                        wparam.0 as u32, flags & picker_keyboard::CTRL != 0,
+                        flags & picker_keyboard::SHIFT != 0, flags & picker_keyboard::ALT != 0,
+                    );
+                }
+                return LRESULT(0);
+            }
+            picker_keyboard::WM_ROUTED_CHAR => {
+                if !st.dialog_open && st.search_focused && IsWindowVisible(hwnd).as_bool()
+                    && picker_keyboard::active_for(hwnd)
+                {
+                    if let Some(c) = char::from_u32(wparam.0 as u32).filter(|c| !c.is_control()) {
+                        st.search_text.push(c);
+                        st.refresh_list();
+                    }
+                }
+                return LRESULT(0);
+            }
             WM_KEYDOWN => {
                 st.handle_keydown(wparam.0 as u32);
                 return LRESULT(0);
@@ -2310,36 +2736,38 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             }
             WM_APP_AI_RESULT => {
                 st.handle_ai_outcome();
+                if !st.dialog_open && !st.pending_ai.lock().unwrap().is_empty() {
+                    let _ = PostMessageW(hwnd, WM_APP_AI_RESULT, WPARAM(0), LPARAM(0));
+                }
                 return LRESULT(0);
             }
             WM_APP_OPEN_SETTINGS => {
                 st.open_settings(wparam.0);
                 return LRESULT(0);
             }
-            WM_APP_TOGGLE_WINDOW => {
-                toggle_main_window(hwnd);
-                return LRESULT(0);
-            }
+
             WM_APP_DISMISS_OUTSIDE => {
+                picker_keyboard::uninstall(&mut st.picker_keyboard_hook);
                 let (hide_deact, pinned) = {
                     let sm = st.ctrl.settings.lock().unwrap();
                     (sm.settings().hide_on_deactivate, sm.settings().keep_open_pinned)
                 };
                 if hide_deact && !pinned && !st.dialog_open && IsWindowVisible(hwnd).as_bool() {
-                    hide_main_window(hwnd);
+                    st.hide();
                 }
                 return LRESULT(0);
             }
             WM_CLOSE => {
-                hide_main_window(hwnd);
+                st.hide();
                 return LRESULT(0);
             }
             WM_DESTROY => {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                picker_keyboard::uninstall(&mut st.picker_keyboard_hook);
                 st.remove_outside_click_hook();
                 let _ = KillTimer(hwnd, TIMER_CARET);
                 let _ = KillTimer(hwnd, TIMER_TOOLTIP);
                 let _ = KillTimer(hwnd, TIMER_IDLE_OPT);
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(ptr));
                 return LRESULT(0);
             }
@@ -2347,4 +2775,11 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         }
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+#[test]
+fn picker_messages_do_not_overlap_modal_or_other_routes() {
+    let mut ids = [WM_APP_REFRESH_CLIPS, WM_APP_SHOW_TOAST, WM_APP_AI_RESULT, WM_APP_OPEN_SETTINGS, WM_APP_TOGGLE_WINDOW, WM_APP_DISMISS_OUTSIDE, WM_RUN_MODAL, picker_keyboard::WM_ROUTED_KEY, picker_keyboard::WM_ROUTED_CHAR];
+    ids.sort();
+    assert!(ids.windows(2).all(|pair| pair[0] != pair[1]));
 }

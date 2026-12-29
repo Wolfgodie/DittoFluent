@@ -35,6 +35,20 @@ const WM_DWMCOLORIZATIONCOLORCHANGED_MSG: u32 = 0x0320;
 const DROPDOWN_ITEM_H: f32 = 32.0;
 const DROPDOWN_MAX_VISIBLE: usize = 8;
 
+fn highlight_after_scroll(offset: usize, previous: usize, hover: Option<usize>) -> usize {
+    hover
+        .unwrap_or(previous)
+        .clamp(offset, offset + DROPDOWN_MAX_VISIBLE - 1)
+}
+
+#[test]
+fn wheel_selection_stays_visible() {
+    assert_eq!(highlight_after_scroll(1, 0, Some(1)), 1);
+    assert_eq!(highlight_after_scroll(1, 0, None), 1);
+    assert_eq!(highlight_after_scroll(0, 8, None), 7);
+    assert_eq!(highlight_after_scroll(1, 3, Some(8)), 8);
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum HitAction {
     SelectTab(usize),
@@ -58,6 +72,60 @@ struct OpenDropdown {
     highlighted_idx: usize,
     scroll_offset: usize,
     option_count: usize,
+}
+
+#[derive(Debug, PartialEq)]
+enum DropdownKey {
+    Accept,
+    Cancel,
+    Tab,
+    Stay,
+}
+
+impl OpenDropdown {
+    fn key_action(&mut self, vk: u32) -> DropdownKey {
+        let last = self.option_count.saturating_sub(1);
+        match vk {
+            0x28 => self.highlighted_idx = (self.highlighted_idx + 1).min(last),
+            0x26 => self.highlighted_idx = self.highlighted_idx.saturating_sub(1),
+            0x24 => self.highlighted_idx = 0,
+            0x23 => self.highlighted_idx = last,
+            0x0D | 0x20 if self.option_count > 0 => return DropdownKey::Accept,
+            0x1B => return DropdownKey::Cancel,
+            0x09 => return DropdownKey::Tab,
+            _ => return DropdownKey::Stay,
+        }
+        self.scroll_offset = self.scroll_offset.clamp(
+            (self.highlighted_idx + 1).saturating_sub(DROPDOWN_MAX_VISIBLE),
+            self.highlighted_idx,
+        );
+        DropdownKey::Stay
+    }
+}
+
+#[test]
+fn dropdown_keyboard_navigation_and_commit() {
+    let mut dd = OpenDropdown {
+        key: "left_click",
+        anchor_rect: Default::default(),
+        popup_rect: Default::default(),
+        item_rects: Vec::new(),
+        highlighted_idx: 0,
+        scroll_offset: 0,
+        option_count: 9,
+    };
+    assert_eq!(dd.key_action(0x23), DropdownKey::Stay);
+    assert_eq!((dd.highlighted_idx, dd.scroll_offset), (8, 1));
+    dd.key_action(0x28);
+    assert_eq!(dd.highlighted_idx, 8);
+    dd.key_action(0x26);
+    assert_eq!(dd.highlighted_idx, 7);
+    dd.key_action(0x24);
+    assert_eq!((dd.highlighted_idx, dd.scroll_offset), (0, 0));
+    assert_eq!(dd.key_action(0x0D), DropdownKey::Accept);
+    assert_eq!(dd.key_action(0x20), DropdownKey::Accept);
+    assert_eq!(dd.key_action(0x1B), DropdownKey::Cancel);
+    assert_eq!(dd.key_action(0x09), DropdownKey::Tab);
 }
 
 pub struct SettingsWindowState {
@@ -269,6 +337,51 @@ fn dl_segments_values() -> &'static [i32] {
     &[4, 8, 12, 16]
 }
 
+#[test]
+fn all_dropdown_choices_round_trip_on_disk() {
+    use ditto_core::settings::SettingsManager;
+    let dir = std::env::temp_dir().join(format!("DittoDropdowns-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let languages = [
+        ("en-US".into(), "English".into()),
+        ("fr-FR".into(), "French".into()),
+    ];
+    let mut manager = SettingsManager::with_data_dir(dir.clone());
+    let mut choices = 0;
+    for key in [
+        "position_mode",
+        "left_click",
+        "double_click",
+        "middle_click",
+        "theme_mode",
+        "backdrop_mode",
+        "card_density",
+        "font_size",
+        "max_clips",
+        "expire_days",
+        "secret_timeout",
+        "ocr_lang",
+        "ai_tier",
+        "ai_idle_sec",
+        "update_freq",
+        "dl_segments",
+    ] {
+        let (labels, _) = SettingsWindowState::options_for(key, manager.settings(), &languages);
+        assert!(!labels.is_empty(), "{key}");
+        for (idx, label) in labels.iter().enumerate() {
+            SettingsWindowState::set_option(manager.settings_mut(), key, idx, &languages);
+            manager.save();
+            let mut reloaded = SettingsManager::with_data_dir(dir.clone());
+            reloaded.load();
+            let (_, selected) =
+                SettingsWindowState::options_for(key, reloaded.settings(), &languages);
+            assert_eq!(selected, idx, "{key}: {label}");
+            choices += 1;
+        }
+    }
+    println!("{choices} persisted dropdown choices");
+}
+
 impl SettingsWindowState {
     fn refresh_theme(&mut self) {
         let (tm, bd) = {
@@ -299,6 +412,10 @@ impl SettingsWindowState {
     }
 
     fn dropdown_options(&self, key: &str, s: &AppSettings) -> (Vec<String>, usize) {
+        Self::options_for(key, s, &self.ocr_langs)
+    }
+
+    fn options_for(key: &str, s: &AppSettings, languages: &[(String, String)]) -> (Vec<String>, usize) {
         match key {
             "position_mode" => (
                 vec!["At Cursor", "Last Position", "Center Screen", "At Text Caret"]
@@ -359,17 +476,15 @@ impl SettingsWindowState {
                 (labels, idx)
             }
             "ocr_lang" => {
-                let labels = self.ocr_langs.iter().map(|(_, n)| n.clone()).collect();
-                let idx = self
-                    .ocr_langs
-                    .iter()
+                let labels = languages.iter().map(|(_, n)| n.clone()).collect();
+                let idx = languages.iter()
                     .position(|(tag, _)| *tag == s.ocr_language_tag)
                     .unwrap_or(0);
                 (labels, idx)
             }
             "ai_tier" => {
                 let labels = vec![
-                    "Smart Search Only (~110 MB)",
+                    "Local similarity search (no download)",
                     "Balanced — Recommended (~1.1 GB)",
                     "Best Quality (~2.0 GB)",
                     "Use my own AI file (.gguf)",
@@ -417,9 +532,23 @@ impl SettingsWindowState {
 
     /// Returns `true` if the window theme/backdrop must be refreshed.
     fn apply_dropdown_selection(&mut self, key: &str, idx: usize) -> bool {
-        let mut needs_theme_refresh = false;
         let mut sm = self.ctrl.settings.lock().unwrap();
-        let s = sm.settings_mut();
+        let refresh = Self::set_option(sm.settings_mut(), key, idx, &self.ocr_langs);
+        sm.save();
+        drop(sm);
+        if refresh {
+            self.refresh_theme();
+        }
+        refresh
+    }
+
+    fn set_option(
+        s: &mut AppSettings,
+        key: &str,
+        idx: usize,
+        languages: &[(String, String)],
+    ) -> bool {
+        let mut needs_theme_refresh = false;
         match key {
             "position_mode" => s.position_mode = PopupPositionMode::from_i32((idx.min(3)) as i32),
             "left_click" => s.left_click_action = MouseClickAction::from_i32((idx.min(8)) as i32),
@@ -459,7 +588,7 @@ impl SettingsWindowState {
                 }
             }
             "ocr_lang" => {
-                if let Some((tag, _)) = self.ocr_langs.get(idx) {
+                if let Some((tag, _)) = languages.get(idx) {
                     s.ocr_language_tag = tag.clone();
                 }
             }
@@ -486,11 +615,6 @@ impl SettingsWindowState {
                 }
             }
             _ => {}
-        }
-        sm.save();
-        drop(sm);
-        if needs_theme_refresh {
-            self.refresh_theme();
         }
         needs_theme_refresh
     }
@@ -663,7 +787,7 @@ impl SettingsWindowState {
                     ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_contextual_paste.mods, s.kb_contextual_paste.vk),
                     ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_toggle_preview.mods, s.kb_toggle_preview.vk),
                 );
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Active Key Bindings", &kb_summary, 74.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Active Key Bindings", &kb_summary, 74.0);
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Reset Shortcuts to Defaults", "reset_shortcuts", false)]);
             }
             2 => {
@@ -736,10 +860,10 @@ impl SettingsWindowState {
                 y = self.draw_dropdown_card(&mut surf, content_x, y, content_w, "Secret expiration timeout", "How long ephemeral OTPs & keys remain before auto-deletion", "secret_timeout", &s);
 
                 y = self.draw_section_header(&mut surf, content_x, y, content_w, "Per-Application Rules");
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Excluded Apps (never captured or sent to AI)", &s.excluded_apps, 62.0);
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Shift+Insert Terminal Apps", &s.shift_insert_apps, 56.0);
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Force Plain-Text Paste Apps", if s.plain_text_apps.is_empty() { "(None configured)" } else { &s.plain_text_apps }, 56.0);
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Auto-Group Rules (exe=Group)", if s.auto_group_rules.is_empty() { "(None configured)" } else { &s.auto_group_rules }, 56.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Excluded Apps (never captured or sent to AI)", &s.excluded_apps, 62.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Shift+Insert Terminal Apps", &s.shift_insert_apps, 56.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Force Plain-Text Paste Apps", if s.plain_text_apps.is_empty() { "(None configured)" } else { &s.plain_text_apps }, 56.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Auto-Group Rules (exe=Group)", if s.auto_group_rules.is_empty() { "(None configured)" } else { &s.auto_group_rules }, 56.0);
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Edit Privacy & App Rules…", "edit_privacy_rules", true)]);
             }
             5 => {
@@ -760,7 +884,7 @@ impl SettingsWindowState {
                 y = self.draw_section_header(&mut surf, content_x, y, content_w, "Multi-PC AES-256-GCM Encrypted Cloud Folder Sync");
                 y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Enable encrypted folder sync", "Sync clips via OneDrive, Dropbox, Google Drive, or Syncthing — zero server required", s.enable_cloud_sync, "enable_cloud_sync");
                 let sync_folder = if s.sync_folder_path.is_empty() { "(No sync folder selected)".to_string() } else { s.sync_folder_path.clone() };
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Cloud-Synced Folder", &sync_folder, 58.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Cloud-Synced Folder", &sync_folder, 58.0);
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[
                     ("Choose Sync Folder…", "pick_sync_folder", false),
                     ("Set Passphrase…", "set_sync_pass", false),
@@ -777,16 +901,23 @@ impl SettingsWindowState {
                 y = self.draw_section_header(&mut surf, content_x, y, content_w, "Private Offline AI Assistant");
                 let snap = self.ctrl.ai.status_snapshot();
                 let ready = self.ctrl.ai.is_tier_ready(s.ai_model_tier);
-                let status_line = if ready {
+                let legacy = self.ctrl.ai.legacy_runtime_present();
+                let search_only = s.ai_model_tier == AiModelTier::SearchOnly;
+                let status_line = if search_only {
+                    if ready { "Local similarity search is enabled.".into() }
+                    else { "Match words and character sequences locally. No model required.".into() }
+                } else if legacy {
+                    "Existing AI files must match b13751. Setup adds a separate runtime and keeps your models.".into()
+                } else if ready {
                     format!("Ready · {} · {} · {:.0} MB on disk", snap.active_model_name, snap.backend_label, snap.disk_usage_mb)
                 } else {
                     "Not set up yet · Pick a size below and click Set Up Offline AI (100% private on your PC)".into()
                 };
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Offline AI Status", &status_line, 60.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Offline AI Status", &status_line, 60.0);
 
                 y = self.draw_dropdown_card(&mut surf, content_x, y, content_w, "Choose AI size", "Larger sizes give richer writing & code answers", "ai_tier", &s);
 
-                let setup_btn_lbl = if ready { "Offline AI Ready (Re-verify)" } else { "Set Up Offline AI" };
+                let setup_btn_lbl = if search_only { "Enable Local Search" } else if legacy { "Set Up b13751 Separately" } else if ready { "Offline AI Ready (Re-verify)" } else { "Set Up Offline AI" };
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[
                     (setup_btn_lbl, "ai_quick_setup", true),
                     ("Remove AI Files", "ai_delete_all", false),
@@ -814,12 +945,12 @@ impl SettingsWindowState {
                 }
 
                 y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Enable Offline AI menu", "Adds writing, summarize, explain code & Smart Paste actions", s.enable_offline_ai, "enable_offline_ai");
-                y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Smart meaning search (✦)", "Find clips by topic or meaning even when exact words don't match", s.enable_semantic_search, "enable_semantic");
+                y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Local similarity search (✦)", "Matches shared words and character sequences without a neural model", s.enable_semantic_search, "enable_semantic");
                 y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Preview before Smart Paste (Alt+Enter)", "Review AI-adapted text before pasting into your app (Off pastes directly)", s.preview_before_smart_paste, "preview_smart_paste");
 
                 y = self.draw_section_header(&mut surf, content_x, y, content_w, "Storage Location");
                 let ai_dir = self.ctrl.ai.ai_root_dir().to_string_lossy().into_owned();
-                y = self.draw_info_card(&mut surf, content_x, y, content_w, "Where AI files are saved", &ai_dir, 58.0);
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Where AI files are saved", &ai_dir, 58.0);
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Change Folder…", "ai_pick_folder", false), ("Open Folder", "ai_open_folder", false)]);
 
                 let adv_lbl = if self.advanced_ai_open { "▾ Hide Advanced AI options" } else { "▸ Advanced AI options" };
@@ -828,7 +959,7 @@ impl SettingsWindowState {
                     y = self.draw_toggle_card(&mut surf, content_x, y, content_w, "Use graphics card when available", "Speeds up answers using Vulkan GPU (falls back to CPU automatically)", s.prefer_gpu_acceleration, "prefer_gpu");
                     y = self.draw_dropdown_card(&mut surf, content_x, y, content_w, "Free AI memory after inactivity", "Automatically unloads background worker so AI RAM returns to 0 MB", "ai_idle_sec", &s);
                     let gguf = if s.custom_gguf_path.is_empty() { "(None selected)".into() } else { s.custom_gguf_path.clone() };
-                    y = self.draw_info_card(&mut surf, content_x, y, content_w, "Custom local AI file (.gguf)", &gguf, 56.0);
+                    y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Custom local AI file (.gguf)", &gguf, 56.0);
                     y = self.draw_action_row(&mut surf, content_x, y, content_w, &[
                         ("Browse .gguf…", "ai_pick_gguf", false),
                         ("Test AI Connection", "ai_test_worker", false),
@@ -840,9 +971,7 @@ impl SettingsWindowState {
                 // ABOUT & UPDATES
                 y = self.draw_info_card(
                     &mut surf,
-                    content_x,
-                    y,
-                    content_w,
+                    (content_x, y, content_w),
                     &format!("{} v{} (Pure Native Rust · Direct2D + Mica)", APP_NAME, APP_VERSION),
                     &format!("Publisher: {}  ·  {}\nZero WebView2 / zero runtime bloat · Drop-in compatible with clips.db", APP_PUBLISHER, APP_LICENSE),
                     78.0,
@@ -863,14 +992,14 @@ impl SettingsWindowState {
                     } else {
                         format!("You're up to date (v{} is the latest release).", APP_VERSION)
                     };
-                    y = self.draw_info_card(&mut surf, content_x, y, content_w, "Update Check Result", &msg, 60.0);
+                    y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Update Check Result", &msg, 60.0);
                     if rel.update_available && !rel.asset_download_url.is_empty() {
                         y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Download & Install Update", "download_update", true)]);
                     }
                 }
                 let uprog = self.ctrl.updater.progress();
                 if matches!(uprog.state, DownloadState::Downloading | DownloadState::Paused | DownloadState::Verifying) {
-                    y = self.draw_info_card(&mut surf, content_x, y, content_w, "Update Download", &uprog.status_text, 56.0);
+                    y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Update Download", &uprog.status_text, 56.0);
                     let pl = if uprog.state == DownloadState::Paused { "Resume" } else { "Pause" };
                     y = self.draw_action_row(&mut surf, content_x, y, content_w, &[(pl, "upd_pause_resume", false), ("Cancel", "upd_cancel", false)]);
                 }
@@ -1040,12 +1169,38 @@ impl SettingsWindowState {
         y + 30.0
     }
 
-    fn draw_info_card(&self, surf: &mut D2dSurface, x: f32, y: f32, w: f32, title: &str, body: &str, h: f32) -> f32 {
+    fn draw_info_card(
+        &self,
+        surf: &mut D2dSurface,
+        bounds: (f32, f32, f32),
+        title: &str,
+        body: &str,
+        h: f32,
+    ) -> f32 {
+        let (x, y, w) = bounds;
         let r = rect(x, y, w, h);
         surf.fill_rounded_rect(r, 8.0, self.theme.surface_card);
         surf.stroke_rounded_rect(r, 8.0, 1.0, self.theme.border_card);
-        surf.draw_text(title, rect(r.left + 16.0, r.top + 10.0, w - 32.0, 18.0), FontKind::SemiBold, 13.0, self.theme.text_primary, HAlign::Left, VAlign::Center, false);
-        surf.draw_text(body, rect(r.left + 16.0, r.top + 30.0, w - 32.0, h - 38.0), FontKind::Regular, 12.0, self.theme.text_secondary, HAlign::Left, VAlign::Top, true);
+        surf.draw_text(
+            title,
+            rect(r.left + 16.0, r.top + 10.0, w - 32.0, 18.0),
+            FontKind::SemiBold,
+            13.0,
+            self.theme.text_primary,
+            HAlign::Left,
+            VAlign::Center,
+            false,
+        );
+        surf.draw_text(
+            body,
+            rect(r.left + 16.0, r.top + 30.0, w - 32.0, h - 38.0),
+            FontKind::Regular,
+            12.0,
+            self.theme.text_secondary,
+            HAlign::Left,
+            VAlign::Top,
+            true,
+        );
         y + h + 8.0
     }
 
@@ -1292,73 +1447,26 @@ impl SettingsWindowState {
         unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
     }
 
-    fn ensure_dropdown_highlight_visible(&mut self) {
-        if let Some(ref mut dd) = self.open_dropdown {
-            if dd.option_count <= DROPDOWN_MAX_VISIBLE {
-                dd.scroll_offset = 0;
-                return;
-            }
-            if dd.highlighted_idx < dd.scroll_offset {
-                dd.scroll_offset = dd.highlighted_idx;
-            } else if dd.highlighted_idx >= dd.scroll_offset + DROPDOWN_MAX_VISIBLE {
-                dd.scroll_offset = dd.highlighted_idx + 1 - DROPDOWN_MAX_VISIBLE;
-            }
-        }
-    }
-
     fn handle_keydown(&mut self, vk: u32) {
         self.keyboard_nav = true;
         let ctrl = unsafe { (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
         let shift = unsafe { (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
 
-        // Keyboard handling when a dropdown popup is open
-        if self.open_dropdown.is_some() {
-            match vk {
-                0x28 /* VK_DOWN */ => {
-                    if let Some(ref mut dd) = self.open_dropdown {
-                        if dd.option_count > 0 {
-                            dd.highlighted_idx = (dd.highlighted_idx + 1).min(dd.option_count - 1);
-                        }
-                    }
-                    self.ensure_dropdown_highlight_visible();
-                }
-                0x26 /* VK_UP */ => {
-                    if let Some(ref mut dd) = self.open_dropdown {
-                        dd.highlighted_idx = dd.highlighted_idx.saturating_sub(1);
-                    }
-                    self.ensure_dropdown_highlight_visible();
-                }
-                0x24 /* VK_HOME */ => {
-                    if let Some(ref mut dd) = self.open_dropdown {
-                        dd.highlighted_idx = 0;
-                    }
-                    self.ensure_dropdown_highlight_visible();
-                }
-                0x23 /* VK_END */ => {
-                    if let Some(ref mut dd) = self.open_dropdown {
-                        if dd.option_count > 0 {
-                            dd.highlighted_idx = dd.option_count - 1;
-                        }
-                    }
-                    self.ensure_dropdown_highlight_visible();
-                }
-                0x0D | 0x20 /* VK_RETURN | VK_SPACE */ => {
-                    if let Some(dd) = self.open_dropdown.take() {
-                        self.hover_dd_idx = None;
-                        let _ = self.apply_dropdown_selection(dd.key, dd.highlighted_idx);
-                        (self.on_settings_changed)();
-                    }
-                }
-                0x1B /* VK_ESCAPE */ => {
+        if let Some(dd) = self.open_dropdown.as_mut() {
+            self.hover_dd_idx = None;
+            match dd.key_action(vk) {
+                DropdownKey::Accept => {
+                    let (key, idx) = (dd.key, dd.highlighted_idx);
                     self.open_dropdown = None;
-                    self.hover_dd_idx = None;
+                    self.apply_dropdown_selection(key, idx);
+                    (self.on_settings_changed)();
                 }
-                0x09 /* VK_TAB */ => {
+                DropdownKey::Cancel => self.open_dropdown = None,
+                DropdownKey::Tab => {
                     self.open_dropdown = None;
-                    self.hover_dd_idx = None;
                     self.move_focus(if shift { -1 } else { 1 });
                 }
-                _ => {}
+                DropdownKey::Stay => {}
             }
             unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
             return;
@@ -1605,7 +1713,7 @@ impl SettingsWindowState {
                     if prog.state == DownloadState::Error {
                         *banner_arc.lock().unwrap() = format!("Setup failed: {}", prog.status_text);
                     } else if prog.state == DownloadState::ReadyToInstall {
-                        *banner_arc.lock().unwrap() = "Offline AI is ready to use!".into();
+                        *banner_arc.lock().unwrap() = if tier == AiModelTier::SearchOnly { prog.status_text } else { "Offline AI is ready to use!".into() };
                     }
                 });
             }
@@ -1680,6 +1788,10 @@ impl SettingsWindowState {
             "download_update" => {
                 let rel_opt = self.latest_release.lock().unwrap().clone();
                 if let Some(rel) = rel_opt {
+                    if rel.expected_sha256.is_empty() {
+                        *self.status_banner.lock().unwrap() = "Update blocked. No installer SHA-256 available.".into();
+                        return;
+                    }
                     let segs = self.ctrl.settings.lock().unwrap().settings().download_segments as usize;
                     let ban_arc = self.status_banner.clone();
                     let hwnd_raw = self.hwnd.0 as isize;
@@ -1832,6 +1944,12 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
                             } else {
                                 dd.scroll_offset = (dd.scroll_offset + 1).min(max_off);
                             }
+                            st.hover_dd_idx = dd.item_rects.iter()
+                                .position(|r| pt_in_rect(st.hover_pt.0, st.hover_pt.1, *r))
+                                .map(|row| dd.scroll_offset + row);
+                            dd.highlighted_idx = highlight_after_scroll(
+                                dd.scroll_offset, dd.highlighted_idx, st.hover_dd_idx,
+                            );
                             let _ = InvalidateRect(hwnd, None, false);
                         }
                         return LRESULT(0);

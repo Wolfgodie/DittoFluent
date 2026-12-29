@@ -82,8 +82,10 @@ pub fn trim_working_set() {
 
 pub fn get_process_memory_mb() -> (f64, f64) {
     unsafe {
-        let mut pmc = PROCESS_MEMORY_COUNTERS_EX::default();
-        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let mut pmc = PROCESS_MEMORY_COUNTERS_EX {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
         if GetProcessMemoryInfo(
             GetCurrentProcess(),
             &mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX as *mut _,

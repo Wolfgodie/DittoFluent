@@ -497,11 +497,15 @@ impl AppController {
     }
 
     pub fn run_cloud_sync_now(&self) -> cloud_sync::CloudSyncResult {
-        let (folder, pass) = {
+        let (folder, pass, excluded) = {
             let sm = self.settings.lock().unwrap();
-            (sm.settings().sync_folder_path.clone(), sm.settings().sync_passphrase.clone())
+            (
+                sm.settings().sync_folder_path.clone(),
+                sm.settings().sync_passphrase.clone(),
+                sm.settings().excluded_apps.clone(),
+            )
         };
-        let res = cloud_sync::sync_folder_now(&self.db, Path::new(&folder), &pass);
+        let res = cloud_sync::sync_folder_now(&self.db, Path::new(&folder), &pass, &excluded);
         if res.ok && res.pulled > 0 {
             self.reload_index();
         }
@@ -524,6 +528,58 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn sync_exclusions() {
+        let root = temp_dir("sync");
+        let folder = root.join("deltas");
+        let peer = AppController::with_data_dir(root.join("peer")).unwrap();
+        let local = AppController::with_data_dir(root.join("local")).unwrap();
+        for (db, offset) in [(&peer.db, 10), (&local.db, 20)] {
+            for source in ["Blocked.exe", "allowed.exe"] {
+                let text = format!("sample-{offset}-{source}");
+                assert!(db.insert_synced_text_clip(
+                    &text,
+                    &text,
+                    "",
+                    source,
+                    "",
+                    false,
+                    crc32fast::hash(text.as_bytes()),
+                    1700000000
+                ));
+            }
+        }
+        assert_eq!(
+            cloud_sync::sync_folder_now(&peer.db, &folder, "synthetic", "").pushed,
+            2
+        );
+        let path = fs::read_dir(&folder)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        fs::rename(path, folder.join("peer.dfsync")).unwrap();
+        {
+            let mut sm = local.settings.lock().unwrap();
+            sm.settings_mut().sync_folder_path = folder.to_string_lossy().into_owned();
+            sm.settings_mut().sync_passphrase = "synthetic".into();
+            sm.settings_mut().excluded_apps = "blocked.exe".into();
+        }
+        let result = local.run_cloud_sync_now();
+        assert!(result.ok);
+        assert_eq!((result.pushed, result.pulled), (1, 1));
+        assert_eq!(
+            local
+                .db
+                .load_all_metadata()
+                .iter()
+                .filter(|m| m.source_app == "Blocked.exe")
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -658,12 +714,17 @@ mod tests {
         assert!(!sem.is_empty() && sem[0].0 == s1);
 
         // Isolated DittoFluentAI.exe worker IPC end-to-end check (when built in target/release)
-        let worker_bin = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent().unwrap().parent().unwrap()
-            .join("target").join("release").join("DittoFluentAI.exe");
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+        let worker_bin = target.join("release").join("DittoFluentAI.exe");
         if worker_bin.exists() {
             let _ = fs::create_dir_all(ctrl.ai.runtime_dir());
-            let _ = fs::copy(&worker_bin, ctrl.ai.runtime_dir().join("DittoFluentAI.exe"));
+            let cached = ctrl.ai.runtime_dir().join("DittoFluentAI.exe");
+            fs::copy(&worker_bin, &cached).unwrap();
+            let bundled = dir.join("DittoFluentAI.exe");
+            fs::write(&bundled, b"synthetic path marker").unwrap();
+            assert_eq!(ctrl.ai.worker_next_to(&dir.join("DittoFluent.exe")), Some(bundled));
             let (bk, _) = ctrl.ai.ping_worker().expect("Isolated Rust worker IPC ping failed");
             assert!(!bk.is_empty());
             assert!(ctrl.ai.status_snapshot().worker_running);

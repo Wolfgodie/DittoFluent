@@ -65,7 +65,7 @@ pub fn png_to_cf_dib(png: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
     out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
     out.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
-    out.extend_from_slice(&((w * h * 4) as u32).to_le_bytes());
+    out.extend_from_slice(&(w * h * 4).to_le_bytes());
     out.extend_from_slice(&[0u8; 16]);
     for p in rgba.pixels() {
         out.extend_from_slice(&[p[2], p[1], p[0], p[3]]); // BGRA
@@ -295,7 +295,7 @@ pub fn redact_blur_region_png(png: &[u8], x0: f32, y0: f32, x1: f32, y1: f32) ->
     let ty = ((y0.min(y1).clamp(0.0, 1.0)) * h as f32).round() as u32;
     let rx = ((x0.max(x1).clamp(0.0, 1.0)) * w as f32).round() as u32;
     let by = ((y0.max(y1).clamp(0.0, 1.0)) * h as f32).round() as u32;
-    let block = ((w.min(h) / 48).max(8)).min(24);
+    let block = (w.min(h) / 48).clamp(8, 24);
     let mut y = ty;
     while y < by.min(h) {
         let mut x = lx;
@@ -317,8 +317,8 @@ pub fn redact_blur_region_png(png: &[u8], x0: f32, y0: f32, x1: f32, y1: f32) ->
                     cnt += 1;
                 }
             }
-            if cnt > 0 {
-                let avg = Rgba([(sr / cnt) as u8, (sg / cnt) as u8, (sb / cnt) as u8, (sa / cnt) as u8]);
+            if let Some(count) = std::num::NonZeroU32::new(cnt) {
+                let avg = Rgba([sr, sg, sb, sa].map(|sum| (sum / count) as u8));
                 for dy in 0..block {
                     if y + dy >= by.min(h) {
                         break;
