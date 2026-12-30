@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "ditto-ai-worker"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "sha2",
  "windows",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "ditto-app"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "ditto-core",
  "image",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "ditto-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -247,6 +247,14 @@ dependencies = [
  "sha2",
  "windows",
  "zip",
+]
+
+[[package]]
+name = "ditto-updater"
+version = "2.0.2"
+dependencies = [
+ "sha2",
+ "windows",
 ]
 
 [[package]]

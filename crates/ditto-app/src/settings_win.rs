@@ -6,9 +6,12 @@ use crate::theme::{
     apply_dwm_backdrop, apply_window_icons, enable_dark_mode_menus, load_app_icons, FluentTheme,
 };
 use ditto_core::models::*;
-use ditto_core::settings::to_wide_null;
+use ditto_core::settings::{to_wide_null, SettingsManager};
 use ditto_core::smart_tools::format_bytes_pretty;
-use ditto_core::updater::{check_latest_github_release, DownloadState, ReleaseInfo};
+use ditto_core::updater::{
+    check_latest_github_release, detect_installed_app_info, DownloadState, InstallScope,
+    ReleaseInfo,
+};
 use ditto_core::AppController;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,15 +21,17 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, IsWindow,
     KillTimer, LoadCursorW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW,
     SWP_NOACTIVATE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSEXW,
-    WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+    WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
 };
 
 const WM_SETTINGCHANGE_MSG: u32 = 0x001A;
@@ -49,6 +54,239 @@ fn wheel_selection_stays_visible() {
     assert_eq!(highlight_after_scroll(1, 3, Some(8)), 8);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ShortcutSlot {
+    GlobalOpen,
+    GlobalPlain,
+    GlobalQueue,
+    KbPaste,
+    KbPastePlain,
+    KbContextual,
+    KbTogglePreview,
+    KbTogglePin,
+    KbEditClip,
+    KbDeleteClip,
+    KbFocusSearch,
+    KbOpenSettings,
+    KbAddToQueue,
+    KbOcrImage,
+    KbNewGroup,
+}
+
+impl ShortcutSlot {
+    const GLOBALS: [ShortcutSlot; 3] = [
+        Self::GlobalOpen,
+        Self::GlobalPlain,
+        Self::GlobalQueue,
+    ];
+    const INAPP: [ShortcutSlot; 12] = [
+        Self::KbPaste,
+        Self::KbPastePlain,
+        Self::KbContextual,
+        Self::KbTogglePreview,
+        Self::KbTogglePin,
+        Self::KbEditClip,
+        Self::KbDeleteClip,
+        Self::KbFocusSearch,
+        Self::KbOpenSettings,
+        Self::KbAddToQueue,
+        Self::KbOcrImage,
+        Self::KbNewGroup,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::GlobalOpen => "Open DittoFluent",
+            Self::GlobalPlain => "Paste Plain Text (Global)",
+            Self::GlobalQueue => "Paste Next in Queue (Global)",
+            Self::KbPaste => "Paste Selected Clip",
+            Self::KbPastePlain => "Paste as Plain Text",
+            Self::KbContextual => "Smart Paste (Contextual)",
+            Self::KbTogglePreview => "Toggle Preview Pane",
+            Self::KbTogglePin => "Toggle Pin",
+            Self::KbEditClip => "Edit Clip",
+            Self::KbDeleteClip => "Delete Clip",
+            Self::KbFocusSearch => "Focus Search",
+            Self::KbOpenSettings => "Open Settings",
+            Self::KbAddToQueue => "Add to Paste Queue",
+            Self::KbOcrImage => "Copy Text from Image (OCR)",
+            Self::KbNewGroup => "New Group",
+        }
+    }
+
+    fn desc(self) -> &'static str {
+        match self {
+            Self::GlobalOpen => "Summons or dismisses the clipboard picker from any app",
+            Self::GlobalPlain => "Pastes the current clipboard as unformatted plain text",
+            Self::GlobalQueue => "Pastes the next item queued in FIFO order",
+            _ => "Works inside the DittoFluent picker window",
+        }
+    }
+
+    fn is_global(self) -> bool {
+        matches!(self, Self::GlobalOpen | Self::GlobalPlain | Self::GlobalQueue)
+    }
+}
+
+#[derive(Clone)]
+struct ShortcutDraft {
+    global_open: KeyBinding,
+    global_plain: KeyBinding,
+    global_queue: KeyBinding,
+    kb_paste: KeyBinding,
+    kb_paste_plain: KeyBinding,
+    kb_contextual: KeyBinding,
+    kb_toggle_preview: KeyBinding,
+    kb_toggle_pin: KeyBinding,
+    kb_edit_clip: KeyBinding,
+    kb_delete_clip: KeyBinding,
+    kb_focus_search: KeyBinding,
+    kb_open_settings: KeyBinding,
+    kb_add_to_queue: KeyBinding,
+    kb_ocr_image: KeyBinding,
+    kb_new_group: KeyBinding,
+    dirty: bool,
+    capturing: Option<ShortcutSlot>,
+    capture_mods: u32,
+    validation_error: Option<String>,
+}
+
+impl ShortcutDraft {
+    fn from_settings(s: &AppSettings) -> Self {
+        Self {
+            global_open: KeyBinding { mods: s.hotkey_modifiers, vk: s.hotkey_vk },
+            global_plain: KeyBinding { mods: s.plain_paste_modifiers, vk: s.plain_paste_vk },
+            global_queue: KeyBinding { mods: s.queue_paste_modifiers, vk: s.queue_paste_vk },
+            kb_paste: s.kb_paste,
+            kb_paste_plain: s.kb_paste_plain,
+            kb_contextual: s.kb_contextual_paste,
+            kb_toggle_preview: s.kb_toggle_preview,
+            kb_toggle_pin: s.kb_toggle_pin,
+            kb_edit_clip: s.kb_edit_clip,
+            kb_delete_clip: s.kb_delete_clip,
+            kb_focus_search: s.kb_focus_search,
+            kb_open_settings: s.kb_open_settings,
+            kb_add_to_queue: s.kb_add_to_queue,
+            kb_ocr_image: s.kb_ocr_image,
+            kb_new_group: s.kb_new_group,
+            dirty: false,
+            capturing: None,
+            capture_mods: 0,
+            validation_error: None,
+        }
+    }
+
+    fn modifier_bit(vk: u32) -> u32 {
+        match vk {
+            0x11 | 0xA2 | 0xA3 => MOD_CONTROL,
+            0x10 | 0xA0 | 0xA1 => MOD_SHIFT,
+            0x12 | 0xA4 | 0xA5 => MOD_ALT,
+            0x5B | 0x5C => MOD_WIN,
+            _ => 0,
+        }
+    }
+
+    fn on_modifier_key(&mut self, vk: u32, down: bool) {
+        let bit = Self::modifier_bit(vk);
+        if bit != 0 {
+            if down {
+                self.capture_mods |= bit;
+            } else {
+                self.capture_mods &= !bit;
+            }
+        }
+    }
+
+    fn reset_capture_mods(&mut self) {
+        self.capture_mods = 0;
+    }
+
+    fn capture_key_event(&mut self, vk: u32, queue_mods: u32) -> Option<KeyBinding> {
+        if SettingsManager::is_modifier_vk(vk) {
+            self.on_modifier_key(vk, true);
+            return None;
+        }
+        let mods = self.capture_mods | queue_mods;
+        self.capture_mods = 0;
+        Some(KeyBinding { mods, vk })
+    }
+
+    fn get(&self, slot: ShortcutSlot) -> KeyBinding {
+        match slot {
+            ShortcutSlot::GlobalOpen => self.global_open,
+            ShortcutSlot::GlobalPlain => self.global_plain,
+            ShortcutSlot::GlobalQueue => self.global_queue,
+            ShortcutSlot::KbPaste => self.kb_paste,
+            ShortcutSlot::KbPastePlain => self.kb_paste_plain,
+            ShortcutSlot::KbContextual => self.kb_contextual,
+            ShortcutSlot::KbTogglePreview => self.kb_toggle_preview,
+            ShortcutSlot::KbTogglePin => self.kb_toggle_pin,
+            ShortcutSlot::KbEditClip => self.kb_edit_clip,
+            ShortcutSlot::KbDeleteClip => self.kb_delete_clip,
+            ShortcutSlot::KbFocusSearch => self.kb_focus_search,
+            ShortcutSlot::KbOpenSettings => self.kb_open_settings,
+            ShortcutSlot::KbAddToQueue => self.kb_add_to_queue,
+            ShortcutSlot::KbOcrImage => self.kb_ocr_image,
+            ShortcutSlot::KbNewGroup => self.kb_new_group,
+        }
+    }
+
+    fn set(&mut self, slot: ShortcutSlot, kb: KeyBinding) {
+        match slot {
+            ShortcutSlot::GlobalOpen => self.global_open = kb,
+            ShortcutSlot::GlobalPlain => self.global_plain = kb,
+            ShortcutSlot::GlobalQueue => self.global_queue = kb,
+            ShortcutSlot::KbPaste => self.kb_paste = kb,
+            ShortcutSlot::KbPastePlain => self.kb_paste_plain = kb,
+            ShortcutSlot::KbContextual => self.kb_contextual = kb,
+            ShortcutSlot::KbTogglePreview => self.kb_toggle_preview = kb,
+            ShortcutSlot::KbTogglePin => self.kb_toggle_pin = kb,
+            ShortcutSlot::KbEditClip => self.kb_edit_clip = kb,
+            ShortcutSlot::KbDeleteClip => self.kb_delete_clip = kb,
+            ShortcutSlot::KbFocusSearch => self.kb_focus_search = kb,
+            ShortcutSlot::KbOpenSettings => self.kb_open_settings = kb,
+            ShortcutSlot::KbAddToQueue => self.kb_add_to_queue = kb,
+            ShortcutSlot::KbOcrImage => self.kb_ocr_image = kb,
+            ShortcutSlot::KbNewGroup => self.kb_new_group = kb,
+        }
+        self.dirty = true;
+        self.validation_error = self.validate().err();
+    }
+
+    fn apply_to_settings(&self, s: &mut AppSettings) {
+        s.hotkey_modifiers = self.global_open.mods;
+        s.hotkey_vk = self.global_open.vk;
+        s.plain_paste_modifiers = self.global_plain.mods;
+        s.plain_paste_vk = self.global_plain.vk;
+        s.queue_paste_modifiers = self.global_queue.mods;
+        s.queue_paste_vk = self.global_queue.vk;
+        s.kb_paste = self.kb_paste;
+        s.kb_paste_plain = self.kb_paste_plain;
+        s.kb_contextual_paste = self.kb_contextual;
+        s.kb_toggle_preview = self.kb_toggle_preview;
+        s.kb_toggle_pin = self.kb_toggle_pin;
+        s.kb_edit_clip = self.kb_edit_clip;
+        s.kb_delete_clip = self.kb_delete_clip;
+        s.kb_focus_search = self.kb_focus_search;
+        s.kb_open_settings = self.kb_open_settings;
+        s.kb_add_to_queue = self.kb_add_to_queue;
+        s.kb_ocr_image = self.kb_ocr_image;
+        s.kb_new_group = self.kb_new_group;
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let globals: Vec<(&str, KeyBinding)> = ShortcutSlot::GLOBALS
+            .iter()
+            .map(|&s| (s.label(), self.get(s)))
+            .collect();
+        let inapp: Vec<(&str, KeyBinding)> = ShortcutSlot::INAPP
+            .iter()
+            .map(|&s| (s.label(), self.get(s)))
+            .collect();
+        SettingsManager::validate_shortcuts(&globals, &inapp)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 enum HitAction {
     SelectTab(usize),
@@ -56,6 +294,8 @@ enum HitAction {
     ToggleDropdown(&'static str),
     Button(&'static str),
     DeleteLargest(i64),
+    CaptureShortcut(ShortcutSlot),
+    ClearShortcut(ShortcutSlot),
 }
 
 struct HitZone {
@@ -128,6 +368,29 @@ fn dropdown_keyboard_navigation_and_commit() {
     assert_eq!(dd.key_action(0x09), DropdownKey::Tab);
 }
 
+#[test]
+fn shortcut_capture_tracks_queued_modifiers_reliably() {
+    let mut draft = ShortcutDraft::from_settings(&AppSettings::default());
+    draft.capturing = Some(ShortcutSlot::GlobalOpen);
+    // Simulate Ctrl+Shift+K even when real-time async modifier state is already 0
+    assert!(draft.capture_key_event(0x11, 0).is_none()); // Ctrl down
+    assert!(draft.capture_key_event(0x10, 0).is_none()); // Shift down
+    let captured = draft.capture_key_event(b'K' as u32, 0).unwrap();
+    assert_eq!(captured, KeyBinding { mods: MOD_CONTROL | MOD_SHIFT, vk: b'K' as u32 });
+    assert_eq!(draft.capture_mods, 0);
+    // Simulate Alt+F9 via WM_SYSKEYDOWN
+    draft.on_modifier_key(0xA4, true); // VK_LMENU
+    let captured2 = draft.capture_key_event(0x78, 0).unwrap();
+    assert_eq!(captured2, KeyBinding { mods: MOD_ALT, vk: 0x78 });
+    // Release tracking and focus reset
+    draft.on_modifier_key(0x11, true);
+    draft.on_modifier_key(0x11, false);
+    assert_eq!(draft.capture_mods, 0);
+    draft.on_modifier_key(0x5B, true);
+    draft.reset_capture_mods();
+    assert_eq!(draft.capture_mods, 0);
+}
+
 pub struct SettingsWindowState {
     pub hwnd: HWND,
     slot: Arc<Mutex<Option<isize>>>,
@@ -155,6 +418,7 @@ pub struct SettingsWindowState {
     latest_release: Arc<Mutex<Option<ReleaseInfo>>>,
     ocr_langs: Vec<(String, String)>,
     largest_clips: Vec<LargestClipInfo>,
+    shortcut_draft: ShortcutDraft,
 }
 
 const TAB_LABELS: &[(&str, &str)] = &[
@@ -184,6 +448,11 @@ pub fn open_or_focus_settings(
                     st.active_tab = initial_tab.min(TAB_LABELS.len() - 1);
                     st.scroll_y = 0.0;
                     st.open_dropdown = None;
+                    st.shortcut_draft.capturing = None;
+                    if initial_tab == 1 {
+                        let sm = st.ctrl.settings.lock().unwrap();
+                        st.shortcut_draft = ShortcutDraft::from_settings(sm.settings());
+                    }
                     st.focused_idx = None;
                     st.largest_clips = st.ctrl.db.get_largest_clips(8);
                     let _ = InvalidateRect(h, None, false);
@@ -256,6 +525,11 @@ pub fn open_or_focus_settings(
         ocr_langs.extend(ditto_core::ocr::get_installed_ocr_languages());
         let largest = ctrl.db.get_largest_clips(8);
 
+        let shortcut_draft = {
+            let sm = ctrl.settings.lock().unwrap();
+            ShortcutDraft::from_settings(sm.settings())
+        };
+        let initial_banner = crate::take_startup_hotkey_warning().unwrap_or_default();
         let state = Box::new(SettingsWindowState {
             hwnd,
             slot: slot.clone(),
@@ -279,10 +553,11 @@ pub fn open_or_focus_settings(
             focused_idx: None,
             keyboard_nav: false,
             advanced_ai_open: false,
-            status_banner: Arc::new(Mutex::new(String::new())),
+            status_banner: Arc::new(Mutex::new(initial_banner)),
             latest_release: Arc::new(Mutex::new(None)),
             ocr_langs,
             largest_clips: largest,
+            shortcut_draft,
         });
         let raw_ptr = Box::into_raw(state);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw_ptr as isize);
@@ -776,19 +1051,41 @@ impl SettingsWindowState {
                 y = self.draw_dropdown_card(&mut surf, content_x, y, content_w, "Double-Click on clip", "Default: Paste Clip directly into your active app", "double_click", &s);
                 y = self.draw_dropdown_card(&mut surf, content_x, y, content_w, "Middle-Click on clip", "Default: Paste as unformatted plain text", "middle_click", &s);
 
-                y = self.draw_section_header(&mut surf, content_x, y, content_w, "Global & In-App Shortcuts");
-                let kb_summary = format!(
-                    "Open: {}   ·   Plain Paste: {}   ·   Queue Paste: {}\nPaste: {}   ·   Plain: {}   ·   Smart Paste: {}   ·   Preview: {}",
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.hotkey_modifiers, s.hotkey_vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.plain_paste_modifiers, s.plain_paste_vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.queue_paste_modifiers, s.queue_paste_vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_paste.mods, s.kb_paste.vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_paste_plain.mods, s.kb_paste_plain.vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_contextual_paste.mods, s.kb_contextual_paste.vk),
-                    ditto_core::settings::SettingsManager::format_hotkey_display(s.kb_toggle_preview.mods, s.kb_toggle_preview.vk),
+                y = self.draw_section_header(&mut surf, content_x, y, content_w, "Global Hotkeys (Work Anywhere in Windows)");
+                for slot in ShortcutSlot::GLOBALS {
+                    y = self.draw_shortcut_row(&mut surf, content_x, y, content_w, slot, true);
+                }
+
+                y = self.draw_section_header(&mut surf, content_x, y, content_w, "In-App Picker Shortcuts");
+                for slot in ShortcutSlot::INAPP {
+                    y = self.draw_shortcut_row(&mut surf, content_x, y, content_w, slot, false);
+                }
+
+                y = self.draw_info_card(
+                    &mut surf,
+                    (content_x, y, content_w),
+                    "Quick-Paste Slots (1–10)",
+                    "Alt+1 through Alt+9 paste clips 1–9 directly; Alt+0 pastes clip 10.",
+                    54.0,
                 );
-                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Active Key Bindings", &kb_summary, 74.0);
-                y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Reset Shortcuts to Defaults", "reset_shortcuts", false)]);
+
+                if let Some(ref err) = self.shortcut_draft.validation_error {
+                    y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Shortcut Conflict / Validation", err, 56.0);
+                } else if self.shortcut_draft.dirty {
+                    y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Unsaved Changes", "Click Apply Changes to validate and register live hotkeys, or Cancel to revert.", 52.0);
+                }
+
+                y = self.draw_action_row(
+                    &mut surf,
+                    content_x,
+                    y,
+                    content_w,
+                    &[
+                        ("Apply Changes", "apply_shortcuts", self.shortcut_draft.dirty),
+                        ("Cancel", "cancel_shortcuts", false),
+                        ("Reset Defaults", "reset_shortcuts", false),
+                    ],
+                );
             }
             2 => {
                 // APPEARANCE
@@ -950,7 +1247,12 @@ impl SettingsWindowState {
 
                 y = self.draw_section_header(&mut surf, content_x, y, content_w, "Storage Location");
                 let ai_dir = self.ctrl.ai.ai_root_dir().to_string_lossy().into_owned();
-                y = self.draw_info_card(&mut surf, (content_x, y, content_w), "Where AI files are saved", &ai_dir, 58.0);
+                let ai_storage_label = if self.ctrl.ai.ai_root_available() {
+                    "Where AI files are saved"
+                } else {
+                    "Where AI files are saved (UNAVAILABLE — setting preserved, no files deleted)"
+                };
+                y = self.draw_info_card(&mut surf, (content_x, y, content_w), ai_storage_label, &ai_dir, 58.0);
                 y = self.draw_action_row(&mut surf, content_x, y, content_w, &[("Change Folder…", "ai_pick_folder", false), ("Open Folder", "ai_open_folder", false)]);
 
                 let adv_lbl = if self.advanced_ai_open { "▾ Hide Advanced AI options" } else { "▸ Advanced AI options" };
@@ -1277,6 +1579,119 @@ impl SettingsWindowState {
         y + 72.0
     }
 
+    fn draw_shortcut_row(
+        &mut self,
+        surf: &mut D2dSurface,
+        x: f32,
+        y: f32,
+        w: f32,
+        slot: ShortcutSlot,
+        show_desc: bool,
+    ) -> f32 {
+        let t = self.theme;
+        let row_h = if show_desc { 56.0 } else { 42.0 };
+        let r = rect(x, y, w, row_h);
+        let capturing = self.shortcut_draft.capturing == Some(slot);
+        surf.fill_rounded_rect(r, 8.0, t.surface_card);
+        surf.stroke_rounded_rect(
+            r,
+            8.0,
+            if capturing { 1.5 } else { 1.0 },
+            if capturing { t.accent } else { t.border_card },
+        );
+
+        if show_desc {
+            surf.draw_text(
+                slot.label(),
+                rect(r.left + 14.0, r.top + 8.0, w - 256.0, 20.0),
+                FontKind::SemiBold,
+                13.0,
+                t.text_primary,
+                HAlign::Left,
+                VAlign::Center,
+                false,
+            );
+            surf.draw_text(
+                slot.desc(),
+                rect(r.left + 14.0, r.top + 28.0, w - 256.0, 18.0),
+                FontKind::Regular,
+                11.5,
+                t.text_tertiary,
+                HAlign::Left,
+                VAlign::Center,
+                false,
+            );
+        } else {
+            surf.draw_text(
+                slot.label(),
+                rect(r.left + 14.0, r.top, w - 256.0, row_h),
+                FontKind::Regular,
+                12.5,
+                t.text_primary,
+                HAlign::Left,
+                VAlign::Center,
+                false,
+            );
+        }
+
+        let clear_r = rect(r.right - 64.0, r.top + (row_h - 28.0) * 0.5, 52.0, 28.0);
+        let cap_r = rect(clear_r.left - 168.0, r.top + (row_h - 28.0) * 0.5, 160.0, 28.0);
+        let cap_hov = self.open_dropdown.is_none() && pt_in_rect(self.hover_pt.0, self.hover_pt.1, cap_r);
+        let clr_hov = self.open_dropdown.is_none() && pt_in_rect(self.hover_pt.0, self.hover_pt.1, clear_r);
+
+        let kb = self.shortcut_draft.get(slot);
+        let cap_label = if capturing {
+            "Press keys… (Esc)".to_string()
+        } else {
+            SettingsManager::format_keybinding(kb)
+        };
+        surf.fill_rounded_rect(
+            cap_r,
+            6.0,
+            if capturing {
+                t.accent_subtle
+            } else if cap_hov {
+                t.surface_card_hover
+            } else {
+                t.surface_subtle
+            },
+        );
+        surf.stroke_rounded_rect(cap_r, 6.0, 1.0, if capturing { t.accent } else { t.border_card });
+        surf.draw_text(
+            &cap_label,
+            cap_r,
+            FontKind::SemiBold,
+            11.5,
+            if capturing { t.accent } else { t.text_primary },
+            HAlign::Center,
+            VAlign::Center,
+            false,
+        );
+        let cap_idx = self.hits.len();
+        self.hits.push(HitZone {
+            rect: cap_r,
+            action: HitAction::CaptureShortcut(slot),
+            is_content: true,
+        });
+        if self.keyboard_nav && self.open_dropdown.is_none() && self.focused_idx == Some(cap_idx) {
+            surf.stroke_rounded_rect(cap_r, 6.0, 2.0, t.accent);
+        }
+
+        surf.fill_rounded_rect(clear_r, 6.0, if clr_hov { t.surface_card_hover } else { t.surface_subtle });
+        surf.draw_text("Clear", clear_r, FontKind::Regular, 11.5, t.text_secondary, HAlign::Center, VAlign::Center, false);
+        let clr_idx = self.hits.len();
+        self.hits.push(HitZone {
+            rect: clear_r,
+            action: HitAction::ClearShortcut(slot),
+            is_content: true,
+        });
+        if self.keyboard_nav && self.open_dropdown.is_none() && self.focused_idx == Some(clr_idx) {
+            surf.stroke_rounded_rect(clear_r, 6.0, 2.0, t.accent);
+        }
+
+        y + row_h + 6.0
+    }
+
     fn draw_action_row(&mut self, surf: &mut D2dSurface, x: f32, y: f32, _w: f32, btns: &[(&str, &'static str, bool)]) -> f32 {
         let mut bx = x;
         for &(label, key, accent) in btns {
@@ -1357,10 +1772,35 @@ impl SettingsWindowState {
                 self.active_tab = idx;
                 self.scroll_y = 0.0;
                 self.open_dropdown = None;
+                self.shortcut_draft.capturing = None;
                 self.focused_idx = None;
+                if idx == 1 && !self.shortcut_draft.dirty {
+                    let sm = self.ctrl.settings.lock().unwrap();
+                    self.shortcut_draft = ShortcutDraft::from_settings(sm.settings());
+                }
                 if idx == 3 {
                     self.largest_clips = self.ctrl.db.get_largest_clips(8);
                 }
+            }
+            HitAction::CaptureShortcut(slot) => {
+                self.open_dropdown = None;
+                self.shortcut_draft.reset_capture_mods();
+                self.shortcut_draft.capturing = if self.shortcut_draft.capturing == Some(slot) {
+                    None
+                } else {
+                    Some(slot)
+                };
+                if self.shortcut_draft.capturing.is_some() {
+                    self.set_banner(format!(
+                        "Press new shortcut for {} (Esc cancels, Backspace clears).",
+                        slot.label()
+                    ));
+                }
+            }
+            HitAction::ClearShortcut(slot) => {
+                self.shortcut_draft.capturing = None;
+                self.shortcut_draft.set(slot, KeyBinding { mods: 0, vk: 0 });
+                self.set_banner(format!("Cleared {} — click Apply Changes to save.", slot.label()));
             }
             HitAction::ToggleDropdown(key) => {
                 if self.open_dropdown.as_ref().is_some_and(|d| d.key == key) {
@@ -1449,8 +1889,66 @@ impl SettingsWindowState {
 
     fn handle_keydown(&mut self, vk: u32) {
         self.keyboard_nav = true;
-        let ctrl = unsafe { (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
-        let shift = unsafe { (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+        // Use synchronous message-queue state (GetKeyState) rather than GetAsyncKeyState
+        // so fast modifier+key sequences (e.g. Ctrl+Shift+K) are never lost.
+        let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
+        let shift = unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+        let alt = unsafe { (GetKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+        let win = unsafe {
+            (GetKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+                || (GetKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0
+        };
+        let queue_mods = (if ctrl { MOD_CONTROL } else { 0 })
+            | (if alt { MOD_ALT } else { 0 })
+            | (if shift { MOD_SHIFT } else { 0 })
+            | (if win { MOD_WIN } else { 0 });
+
+        if let Some(slot) = self.shortcut_draft.capturing {
+            if SettingsManager::is_modifier_vk(vk) {
+                self.shortcut_draft.on_modifier_key(vk, true);
+                return;
+            }
+            let effective_mods = self.shortcut_draft.capture_mods | queue_mods;
+            if vk == 0x1B && effective_mods == 0 {
+                self.shortcut_draft.capturing = None;
+                self.shortcut_draft.reset_capture_mods();
+                self.set_banner("Shortcut capture cancelled.");
+                unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                return;
+            }
+            if vk == 0x08 && effective_mods == 0 {
+                self.shortcut_draft.capturing = None;
+                self.shortcut_draft.reset_capture_mods();
+                self.shortcut_draft.set(slot, KeyBinding { mods: 0, vk: 0 });
+                self.set_banner(format!("Cleared {} — click Apply Changes to save.", slot.label()));
+                unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                return;
+            }
+            let Some(kb) = self.shortcut_draft.capture_key_event(vk, queue_mods) else {
+                return;
+            };
+            if slot.is_global() {
+                if let Err(err) = SettingsManager::validate_global_hotkey(slot.label(), kb) {
+                    self.shortcut_draft.validation_error = Some(err.clone());
+                    self.set_banner(err);
+                    unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+                    return;
+                }
+            }
+            self.shortcut_draft.capturing = None;
+            self.shortcut_draft.set(slot, kb);
+            if let Some(ref err) = self.shortcut_draft.validation_error {
+                self.set_banner(err.clone());
+            } else {
+                self.set_banner(format!(
+                    "Staged {} = {} — click Apply Changes to activate.",
+                    slot.label(),
+                    SettingsManager::format_keybinding(kb)
+                ));
+            }
+            unsafe { let _ = InvalidateRect(self.hwnd, None, false); }
+            return;
+        }
 
         if let Some(dd) = self.open_dropdown.as_mut() {
             self.hover_dd_idx = None;
@@ -1557,11 +2055,45 @@ impl SettingsWindowState {
 
     fn handle_button(&mut self, key: &str, changed: &mut bool) {
         match key {
-            "reset_shortcuts" => {
+            "apply_shortcuts" => {
+                if let Err(err) = self.shortcut_draft.validate() {
+                    self.shortcut_draft.validation_error = Some(err.clone());
+                    self.set_banner(err);
+                    return;
+                }
+                if let Err(err) = crate::apply_global_hotkeys_live(
+                    self.shortcut_draft.global_open,
+                    self.shortcut_draft.global_plain,
+                    self.shortcut_draft.global_queue,
+                ) {
+                    self.shortcut_draft.validation_error = Some(err.clone());
+                    self.set_banner(err);
+                    return;
+                }
                 let mut sm = self.ctrl.settings.lock().unwrap();
-                sm.reset_shortcuts_to_defaults();
+                self.shortcut_draft.apply_to_settings(sm.settings_mut());
                 sm.save();
-                self.set_banner("All shortcuts and mouse click actions reset to defaults.");
+                self.shortcut_draft.dirty = false;
+                self.shortcut_draft.validation_error = None;
+                self.set_banner("Shortcuts applied and saved live. Old hotkeys disabled.");
+                *changed = true;
+            }
+            "cancel_shortcuts" => {
+                let sm = self.ctrl.settings.lock().unwrap();
+                self.shortcut_draft = ShortcutDraft::from_settings(sm.settings());
+                self.set_banner("Shortcut edits reverted.");
+            }
+            "reset_shortcuts" => {
+                let d = AppSettings::default();
+                let mut next = ShortcutDraft::from_settings(&d);
+                next.dirty = true;
+                self.shortcut_draft = next;
+                let mut sm = self.ctrl.settings.lock().unwrap();
+                sm.settings_mut().left_click_action = d.left_click_action;
+                sm.settings_mut().double_click_action = d.double_click_action;
+                sm.settings_mut().middle_click_action = d.middle_click_action;
+                sm.save();
+                self.set_banner("Defaults loaded — click Apply Changes to activate global hotkeys.");
                 *changed = true;
             }
             "vacuum_db" => {
@@ -1794,7 +2326,9 @@ impl SettingsWindowState {
                     }
                     let segs = self.ctrl.settings.lock().unwrap().settings().download_segments as usize;
                     let ban_arc = self.status_banner.clone();
-                    let hwnd_raw = self.hwnd.0 as isize;
+                    let expected_sha_copy = rel.expected_sha256.clone();
+                    let target_ver_copy = rel.latest_version.clone();
+                    let updates_dir = self.ctrl.settings.lock().unwrap().data_dir().join("Updates");
                     self.ctrl.updater.start_download(
                         rel.asset_download_url,
                         rel.asset_name,
@@ -1803,14 +2337,111 @@ impl SettingsWindowState {
                         segs,
                         move |prog| {
                             if prog.state == DownloadState::ReadyToInstall {
-                                *ban_arc.lock().unwrap() = "Update verified! Launching silent installer…".into();
-                                let wop = to_wide_null("open");
-                                let wp = to_wide_null(&prog.local_path.to_string_lossy());
-                                let wargs = to_wide_null("/VERYSILENT /NORESTART");
-                                unsafe {
-                                    let owner = HWND(hwnd_raw as *mut _);
-                                    let safe_owner = if IsWindow(owner).as_bool() { owner } else { HWND::default() };
-                                    let _ = ShellExecuteW(safe_owner, PCWSTR(wop.as_ptr()), PCWSTR(wp.as_ptr()), PCWSTR(wargs.as_ptr()), PCWSTR::null(), SW_SHOW);
+                                // Never execute a user-writable staged helper while running elevated.
+                                if ditto_core::tray_hotkey::is_current_process_elevated() {
+                                    *ban_arc.lock().unwrap() = format!(
+                                        "Running as Administrator — exit DittoFluent and run the verified installer manually: {}",
+                                        prog.local_path.display()
+                                    );
+                                    return;
+                                }
+                                let Some(installed) = detect_installed_app_info() else {
+                                    *ban_arc.lock().unwrap() = "Could not detect existing installation scope/path. Run the downloaded installer manually.".into();
+                                    return;
+                                };
+                                let helper_src = std::env::current_exe()
+                                    .ok()
+                                    .and_then(|e| e.parent().map(|p| p.join("DittoFluentUpdater.exe")));
+                                let Some(src) = helper_src.filter(|p| p.is_file()) else {
+                                    *ban_arc.lock().unwrap() = "Update helper (DittoFluentUpdater.exe) is missing. Run the downloaded installer manually.".into();
+                                    return;
+                                };
+                                let nonce = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .unwrap_or(0);
+                                let helper_dir = updates_dir.join(format!("helper-{}-{}", std::process::id(), nonce));
+                                let helper_copy = helper_dir.join("DittoFluentUpdater.exe");
+                                if std::fs::create_dir(&helper_dir).is_err()
+                                    || std::fs::copy(&src, &helper_copy).is_err()
+                                {
+                                    *ban_arc.lock().unwrap() = "Could not stage durable update helper. Your current version is unchanged.".into();
+                                    return;
+                                }
+                                let ev_name = format!("Local\\DittoFluent_UpdaterReady_{}_{}", std::process::id(), nonce);
+                                let wev = to_wide_null(&ev_name);
+                                let ready_ev = unsafe {
+                                    windows::Win32::System::Threading::CreateEventW(
+                                        None,
+                                        true,
+                                        false,
+                                        PCWSTR(wev.as_ptr()),
+                                    )
+                                };
+                                let Ok(ready_ev) = ready_ev else {
+                                    *ban_arc.lock().unwrap() = "Could not create updater handshake event. Your current version is unchanged.".into();
+                                    return;
+                                };
+                                let scope_arg = match installed.scope {
+                                    InstallScope::PerUser => "user",
+                                    InstallScope::PerMachine => "machine",
+                                };
+                                let spawn = std::process::Command::new(&helper_copy)
+                                    .args([
+                                        "--installer",
+                                        &prog.local_path.to_string_lossy(),
+                                        "--sha256",
+                                        &expected_sha_copy,
+                                        "--scope",
+                                        scope_arg,
+                                        "--dir",
+                                        &installed.install_location.to_string_lossy(),
+                                        "--expected-version",
+                                        &target_ver_copy,
+                                        "--parent-pid",
+                                        &std::process::id().to_string(),
+                                        "--ready-event",
+                                        &ev_name,
+                                    ])
+                                    .spawn();
+                                match spawn {
+                                    Ok(mut child) => {
+                                        *ban_arc.lock().unwrap() = "Verifying update helper before closing DittoFluent…".into();
+                                        let ban_wait = ban_arc.clone();
+                                        let ev_raw = ready_ev.0 as usize;
+                                        std::thread::spawn(move || {
+                                            use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+                                            use windows::Win32::System::Threading::WaitForSingleObject;
+                                            let ev = HANDLE(ev_raw as *mut _);
+                                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                                            let mut ready = false;
+                                            while std::time::Instant::now() < deadline {
+                                                if unsafe { WaitForSingleObject(ev, 100) } == WAIT_OBJECT_0 {
+                                                    ready = true;
+                                                    break;
+                                                }
+                                                if let Ok(Some(status)) = child.try_wait() {
+                                                    unsafe { let _ = CloseHandle(ev); }
+                                                    *ban_wait.lock().unwrap() = format!(
+                                                        "Update helper exited early ({}). Your current version is still running.",
+                                                        status
+                                                    );
+                                                    return;
+                                                }
+                                            }
+                                            unsafe { let _ = CloseHandle(ev); }
+                                            if ready {
+                                                *ban_wait.lock().unwrap() = "Verified update ready — closing DittoFluent to apply update…".into();
+                                                crate::request_cooperative_update_exit();
+                                            } else {
+                                                *ban_wait.lock().unwrap() = "Update helper did not confirm readiness in time. Your current version is still running.".into();
+                                            }
+                                        });
+                                    }
+                                    Err(e) => {
+                                        unsafe { let _ = windows::Win32::Foundation::CloseHandle(ready_ev); }
+                                        *ban_arc.lock().unwrap() = format!("Could not start update helper ({e}). Your current version is unchanged.");
+                                    }
                                 }
                             } else if prog.state == DownloadState::Error {
                                 *ban_arc.lock().unwrap() = format!("Update download failed: {}", prog.status_text);
@@ -1929,9 +2560,21 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
                 st.handle_click(x, y);
                 return LRESULT(0);
             }
-            WM_KEYDOWN => {
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if msg == WM_SYSKEYDOWN && st.shortcut_draft.capturing.is_none() {
+                    return DefWindowProcW(hwnd, msg, wparam, lparam);
+                }
                 st.handle_keydown(wparam.0 as u32);
                 return LRESULT(0);
+            }
+            WM_KEYUP | WM_SYSKEYUP => {
+                if st.shortcut_draft.capturing.is_some() {
+                    st.shortcut_draft.on_modifier_key(wparam.0 as u32, false);
+                    return LRESULT(0);
+                }
+            }
+            WM_KILLFOCUS => {
+                st.shortcut_draft.reset_capture_mods();
             }
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) as i16) as f32;
@@ -1976,6 +2619,7 @@ unsafe extern "system" fn settings_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM
             WM_DESTROY => {
                 let _ = KillTimer(hwnd, 77);
                 *st.slot.lock().unwrap() = None;
+                (st.on_settings_changed)();
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(ptr));
                 return LRESULT(0);

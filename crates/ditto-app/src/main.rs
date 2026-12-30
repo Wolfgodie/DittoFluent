@@ -8,6 +8,7 @@ mod settings_win;
 mod theme;
 mod tray_flyout;
 
+use ditto_core::models::KeyBinding;
 use ditto_core::settings::to_wide_null;
 use ditto_core::{tray_hotkey, AppController};
 use main_window::{
@@ -24,7 +25,7 @@ use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, RemoveClipboardFormatListener,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS};
 use windows::Win32::UI::Shell::{
@@ -32,7 +33,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos,
-    GetMessageW, GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    GetMessageW, GetWindowLongPtrW, IsWindow, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
     GWLP_USERDATA, HICON, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
     WM_CLIPBOARDUPDATE, WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSEXW,
@@ -43,10 +44,195 @@ const HK_OPEN: i32 = 1;
 const HK_PLAIN: i32 = 2;
 const HK_QUEUE: i32 = 3;
 
+struct HotkeyHostState {
+    hwnd_raw: isize,
+    thread_id: u32,
+    active: [KeyBinding; 3],
+    startup_warning: Option<String>,
+    prepare_update_msg: u32,
+}
+
+static HOTKEY_HOST: Mutex<Option<HotkeyHostState>> = Mutex::new(None);
+
+/// Cooperatively requests the running app to close cleanly so a verified installer can proceed.
+pub fn request_cooperative_update_exit() {
+    let target = {
+        let guard = HOTKEY_HOST.lock().unwrap();
+        guard
+            .as_ref()
+            .map(|h| (HWND(h.hwnd_raw as *mut _), h.prepare_update_msg))
+    };
+    if let Some((hwnd, msg)) = target {
+        if !hwnd.0.is_null() && msg != 0 {
+            unsafe { let _ = PostMessageW(hwnd, msg, WPARAM(0), LPARAM(0)); }
+        }
+    }
+}
+
+fn slot_meta(idx: usize) -> (i32, &'static str) {
+    match idx {
+        0 => (HK_OPEN, "Open"),
+        1 => (HK_PLAIN, "Plain Paste"),
+        _ => (HK_QUEUE, "Queue Paste"),
+    }
+}
+
+/// Returns and clears any startup global hotkey registration conflict warning.
+pub fn take_startup_hotkey_warning() -> Option<String> {
+    HOTKEY_HOST
+        .lock()
+        .unwrap()
+        .as_mut()
+        .and_then(|h| h.startup_warning.take())
+}
+
+/// Safely swaps global hotkeys strictly in-process on the tray host thread.
+/// Never accepts or dereferences a raw Win32 message pointer.
+/// Registers only changed slots and reports the actual active state if rollback fails.
+pub fn apply_global_hotkeys_live(
+    open: KeyBinding,
+    plain: KeyBinding,
+    queue: KeyBinding,
+) -> Result<(), String> {
+    let mut guard = HOTKEY_HOST.lock().unwrap();
+    let Some(host) = guard.as_mut() else {
+        return Err("Hotkey host is not active — changes were not applied.".into());
+    };
+    let current_tid = unsafe { GetCurrentThreadId() };
+    if host.thread_id != current_tid {
+        return Err("Hotkeys can only be updated on the UI thread — changes were not applied.".into());
+    }
+    let hwnd = HWND(host.hwnd_raw as *mut _);
+    if host.hwnd_raw == 0 || unsafe { !IsWindow(hwnd).as_bool() } {
+        return Err("Hotkey host window is unavailable — changes were not applied.".into());
+    }
+    let next = [open, plain, queue];
+    apply_hotkeys_delta(hwnd, &mut host.active, next)
+}
+
+fn apply_hotkeys_delta(
+    hwnd: HWND,
+    active: &mut [KeyBinding; 3],
+    next: [KeyBinding; 3],
+) -> Result<(), String> {
+    let prev = *active;
+    let mut changed_indices = Vec::new();
+    for i in 0..3 {
+        if prev[i] != next[i] {
+            changed_indices.push(i);
+        }
+    }
+    if changed_indices.is_empty() {
+        return Ok(());
+    }
+
+    // Unregister only changed slots, then try registering their replacements.
+    for &i in &changed_indices {
+        let (id, _) = slot_meta(i);
+        if prev[i].vk != 0 {
+            unsafe { let _ = UnregisterHotKey(hwnd, id); }
+        }
+    }
+
+    let mut failed = Vec::new();
+    let mut applied = [false; 3];
+    for &i in &changed_indices {
+        let (id, label) = slot_meta(i);
+        if next[i].vk == 0 {
+            applied[i] = true;
+            continue;
+        }
+        let ok = unsafe { RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(next[i].mods), next[i].vk).is_ok() };
+        if ok {
+            applied[i] = true;
+        } else {
+            failed.push(format!(
+                "{label} ({})",
+                ditto_core::settings::SettingsManager::format_keybinding(next[i])
+            ));
+        }
+    }
+
+    if failed.is_empty() {
+        *active = next;
+        return Ok(());
+    }
+
+    // Roll back all changed slots and record the ACTUAL live state.
+    let mut rollback_failed = Vec::new();
+    let mut actual = prev;
+    for &i in &changed_indices {
+        let (id, label) = slot_meta(i);
+        if applied[i] && next[i].vk != 0 {
+            unsafe { let _ = UnregisterHotKey(hwnd, id); }
+        }
+        if prev[i].vk != 0 {
+            let restored = unsafe {
+                RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(prev[i].mods), prev[i].vk).is_ok()
+            };
+            if !restored {
+                actual[i] = KeyBinding { mods: 0, vk: 0 };
+                rollback_failed.push(format!(
+                    "{label} ({})",
+                    ditto_core::settings::SettingsManager::format_keybinding(prev[i])
+                ));
+            }
+        } else {
+            actual[i] = KeyBinding { mods: 0, vk: 0 };
+        }
+    }
+    *active = actual;
+
+    if rollback_failed.is_empty() {
+        Err(format!(
+            "Could not register {} — already in use by another app or Windows. Previous hotkeys restored.",
+            failed.join(", ")
+        ))
+    } else {
+        Err(format!(
+            "Could not register {}. WARNING: failed to restore {} — those slots are currently inactive.",
+            failed.join(", "),
+            rollback_failed.join(", ")
+        ))
+    }
+}
+
+fn register_initial_hotkeys(hwnd: HWND, desired: [KeyBinding; 3]) -> ([KeyBinding; 3], Option<String>) {
+    let mut active = [KeyBinding { mods: 0, vk: 0 }; 3];
+    let mut conflicts = Vec::new();
+    for i in 0..3 {
+        let (id, label) = slot_meta(i);
+        if desired[i].vk == 0 {
+            continue;
+        }
+        let ok = unsafe {
+            RegisterHotKey(hwnd, id, HOT_KEY_MODIFIERS(desired[i].mods), desired[i].vk).is_ok()
+        };
+        if ok {
+            active[i] = desired[i];
+        } else {
+            conflicts.push(format!(
+                "{label} ({})",
+                ditto_core::settings::SettingsManager::format_keybinding(desired[i])
+            ));
+        }
+    }
+    let warning = if conflicts.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "Global hotkey conflict at startup: {} could not be registered (already in use). Change it in Settings → Shortcuts & Clicks.",
+            conflicts.join(", ")
+        ))
+    };
+    (active, warning)
+}
+
 struct TrayHostState {
     ctrl: Arc<AppController>,
     main_hwnd: HWND,
     activate_msg: u32,
+    prepare_update_msg: u32,
     taskbar_created_msg: u32,
     icon: HICON,
 }
@@ -127,6 +313,44 @@ fn instance_handoff_releases_duplicate_handles() {
     let next = acquire_instance(&name, true).unwrap().unwrap();
     old.join().unwrap();
     unsafe { CloseHandle(next).unwrap() };
+}
+
+#[test]
+fn hotkey_swap_rejects_missing_host_and_rolls_back_on_conflict() {
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_MESSAGE, WS_OVERLAPPED};
+    let k_open = KeyBinding { mods: ditto_core::models::MOD_CONTROL | ditto_core::models::MOD_ALT | ditto_core::models::MOD_SHIFT, vk: 0x79 }; // Ctrl+Alt+Shift+F10
+    let k_plain = KeyBinding { mods: 0, vk: 0 };
+    let k_queue = KeyBinding { mods: 0, vk: 0 };
+    let k_conflict = KeyBinding { mods: ditto_core::models::MOD_CONTROL | ditto_core::models::MOD_ALT | ditto_core::models::MOD_SHIFT, vk: 0x7A }; // Ctrl+Alt+Shift+F11
+
+    // Missing/uninitialized host must NEVER report false success
+    *HOTKEY_HOST.lock().unwrap() = None;
+    assert!(apply_global_hotkeys_live(k_open, k_plain, k_queue).is_err());
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let cls = to_wide_null("STATIC");
+        let w1 = CreateWindowExW(Default::default(), PCWSTR(cls.as_ptr()), PCWSTR::null(), WS_OVERLAPPED, 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None).unwrap();
+        let w2 = CreateWindowExW(Default::default(), PCWSTR(cls.as_ptr()), PCWSTR::null(), WS_OVERLAPPED, 0, 0, 0, 0, HWND_MESSAGE, None, hinst, None).unwrap();
+
+        // Hold k_conflict in w2 to simulate another app owning it
+        let conflict_held = RegisterHotKey(w2, 99, HOT_KEY_MODIFIERS(k_conflict.mods), k_conflict.vk).is_ok();
+        if conflict_held {
+            let mut active = [KeyBinding { mods: 0, vk: 0 }; 3];
+            let initial_ok = RegisterHotKey(w1, HK_OPEN, HOT_KEY_MODIFIERS(k_open.mods), k_open.vk).is_ok();
+            if initial_ok {
+                active[0] = k_open;
+                // Attempting to swap to k_conflict must FAIL and roll back to k_open
+                let res = apply_hotkeys_delta(w1, &mut active, [k_conflict, k_plain, k_queue]);
+                assert!(res.is_err());
+                assert_eq!(active[0], k_open);
+                let _ = UnregisterHotKey(w1, HK_OPEN);
+            }
+            let _ = UnregisterHotKey(w2, 99);
+        }
+        let _ = DestroyWindow(w1);
+        let _ = DestroyWindow(w2);
+    }
 }
 
 fn main() {
@@ -226,12 +450,24 @@ fn main() {
 
         let tb_name = to_wide_null("TaskbarCreated");
         let taskbar_created_msg = RegisterWindowMessageW(PCWSTR(tb_name.as_ptr()));
+        let upd_name = to_wide_null("DittoFluent_PrepareUpdate_Msg");
+        let prepare_update_msg = RegisterWindowMessageW(PCWSTR(upd_name.as_ptr()));
         let icon = load_app_icon();
 
+        let initial_hotkeys = {
+            let sm = ctrl.settings.lock().unwrap();
+            let s = sm.settings();
+            [
+                KeyBinding { mods: s.hotkey_modifiers, vk: s.hotkey_vk },
+                KeyBinding { mods: s.plain_paste_modifiers, vk: s.plain_paste_vk },
+                KeyBinding { mods: s.queue_paste_modifiers, vk: s.queue_paste_vk },
+            ]
+        };
         let host_state = Box::new(TrayHostState {
             ctrl: ctrl.clone(),
             main_hwnd,
             activate_msg,
+            prepare_update_msg,
             taskbar_created_msg,
             icon,
         });
@@ -240,20 +476,15 @@ fn main() {
         add_tray_icon(tray_hwnd, icon);
         let _ = AddClipboardFormatListener(tray_hwnd);
 
-        // Register Global Hotkeys (Open, Plain-Text Paste, Queue Paste)
-        {
-            let sm = ctrl.settings.lock().unwrap();
-            let s = sm.settings();
-            if s.hotkey_vk != 0 {
-                let _ = RegisterHotKey(tray_hwnd, HK_OPEN, HOT_KEY_MODIFIERS(s.hotkey_modifiers), s.hotkey_vk);
-            }
-            if s.plain_paste_vk != 0 {
-                let _ = RegisterHotKey(tray_hwnd, HK_PLAIN, HOT_KEY_MODIFIERS(s.plain_paste_modifiers), s.plain_paste_vk);
-            }
-            if s.queue_paste_vk != 0 {
-                let _ = RegisterHotKey(tray_hwnd, HK_QUEUE, HOT_KEY_MODIFIERS(s.queue_paste_modifiers), s.queue_paste_vk);
-            }
-        }
+        // Register Global Hotkeys (Open, Plain-Text Paste, Queue Paste) and record any conflicts
+        let (active_hotkeys, startup_warning) = register_initial_hotkeys(tray_hwnd, initial_hotkeys);
+        *HOTKEY_HOST.lock().unwrap() = Some(HotkeyHostState {
+            hwnd_raw: tray_hwnd.0 as isize,
+            thread_id: GetCurrentThreadId(),
+            active: active_hotkeys,
+            startup_warning,
+            prepare_update_msg,
+        });
 
         // Foreground window tracker so non-activating paste & Contextual Paste ALWAYS know target app
         let fg_hook = SetWinEventHook(
@@ -301,6 +532,12 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         let st = &mut *ptr;
         if msg == st.activate_msg {
             show_main_window(st.main_hwnd);
+            return LRESULT(0);
+        }
+        if msg == st.prepare_update_msg {
+            st.ctrl.settings.lock().unwrap().save();
+            hide_main_window(st.main_hwnd);
+            PostQuitMessage(0);
             return LRESULT(0);
         }
         if msg == st.taskbar_created_msg {
@@ -374,6 +611,7 @@ unsafe extern "system" fn tray_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 return LRESULT(0);
             }
             WM_DESTROY => {
+                *HOTKEY_HOST.lock().unwrap() = None;
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(ptr));
                 return LRESULT(0);

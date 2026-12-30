@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowsHookExW, ShowWindow, TrackPopupMenu, UnhookWindowsHookEx, WindowFromPoint,
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, HHOOK, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HWND_TOPMOST, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MA_ACTIVATE, MA_NOACTIVATE, MF_POPUP, MF_SEPARATOR, MF_STRING,
     MSLLHOOKSTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     SW_HIDE, SW_SHOWNOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WA_INACTIVE,
     WH_MOUSE_LL, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
@@ -1861,6 +1861,18 @@ impl MainWindowState {
     }
 
     fn open_settings(&self, tab: usize) {
+        // Drop picker from HWND_TOPMOST while Settings is open so Settings is never obscured.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
         let hwnd_raw = self.hwnd.0 as isize;
         let on_changed = Arc::new(move || unsafe {
             let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_APP_REFRESH_CLIPS, WPARAM(1), LPARAM(0));
@@ -2349,7 +2361,13 @@ impl MainWindowState {
     }
 
     fn handle_keydown_with_modifiers(&mut self, vk: u32, ctrl: bool, shift: bool, alt: bool) {
-        if matches!(vk, 0x1B | 0x0D) {
+        let mods = (if ctrl { MOD_CONTROL } else { 0 })
+            | (if shift { MOD_SHIFT } else { 0 })
+            | (if alt { MOD_ALT } else { 0 });
+        let matches_kb = |kb: KeyBinding| kb.vk != 0 && kb.vk == vk && kb.mods == mods;
+
+        // Escape always retains deterministic picker close/clear behavior
+        if vk == 0x1B {
             let pinned_search = self.search_focused && self.ctrl.settings.lock().unwrap().settings().keep_open_pinned;
             match picker_key(vk, !self.search_text.is_empty(), self.active_group_id >= 0, pinned_search, alt, shift) {
                 PickerKey::ClearQuery => {
@@ -2363,17 +2381,128 @@ impl MainWindowState {
                 }
                 PickerKey::LeaveSearch => self.exit_search_focus(true),
                 PickerKey::Hide => self.hide(),
-                PickerKey::Paste(transform) => {
-                    if let Some(id) = self.selected_id { self.execute_paste(id, transform); }
-                }
-                PickerKey::Contextual => {
-                    if let Some(id) = self.selected_id { self.run_contextual_paste_async(id); }
-                }
-                PickerKey::Other => {}
+                _ => {}
             }
             return;
         }
 
+        // Quick-Paste slots 1–10 (Alt+1..9, Alt+0)
+        if alt && !ctrl && !shift && matches!(vk, 0x30..=0x39) {
+            let slot = if vk == 0x30 { 9 } else { (vk - 0x31) as usize };
+            if let Some(clip) = self.clips.get(slot) {
+                let id = clip.id;
+                self.execute_paste(id, PasteTransform::Default);
+            }
+            return;
+        }
+
+        let (
+            kb_paste,
+            kb_paste_plain,
+            kb_contextual,
+            kb_preview,
+            kb_pin,
+            kb_edit,
+            kb_delete,
+            kb_search,
+            kb_settings,
+            kb_queue,
+            kb_ocr,
+            kb_new_group,
+        ) = {
+            let sm = self.ctrl.settings.lock().unwrap();
+            let s = sm.settings();
+            (
+                s.kb_paste,
+                s.kb_paste_plain,
+                s.kb_contextual_paste,
+                s.kb_toggle_preview,
+                s.kb_toggle_pin,
+                s.kb_edit_clip,
+                s.kb_delete_clip,
+                s.kb_focus_search,
+                s.kb_open_settings,
+                s.kb_add_to_queue,
+                s.kb_ocr_image,
+                s.kb_new_group,
+            )
+        };
+
+        // Preserve text input while search box is focused: bare keys without Ctrl/Alt
+        // (except Enter) are reserved for typing/editing inside the search query.
+        let text_editing_key = self.search_focused && !ctrl && !alt && vk != 0x0D;
+
+        if matches_kb(kb_contextual) && (!text_editing_key || kb_contextual.mods != 0) {
+            if let Some(id) = self.selected_id {
+                self.run_contextual_paste_async(id);
+            }
+            return;
+        }
+        if matches_kb(kb_paste_plain) && (!text_editing_key || kb_paste_plain.mods != 0) {
+            if let Some(id) = self.selected_id {
+                self.execute_paste(id, PasteTransform::PlainText);
+            }
+            return;
+        }
+        if matches_kb(kb_paste) && (!text_editing_key || kb_paste.mods != 0) {
+            if let Some(id) = self.selected_id {
+                self.execute_paste(id, PasteTransform::Default);
+            }
+            return;
+        }
+        if !text_editing_key {
+            if matches_kb(kb_preview) {
+                self.toggle_preview_pane();
+                return;
+            }
+            if matches_kb(kb_pin) {
+                if let Some(cid) = self.selected_id {
+                    self.execute_mouse_action(MouseClickAction::TogglePin, cid);
+                }
+                return;
+            }
+            if matches_kb(kb_edit) {
+                if let Some(cid) = self.selected_id {
+                    self.open_edit_clip_dialog(cid);
+                }
+                return;
+            }
+            if matches_kb(kb_delete) {
+                if let Some(cid) = self.selected_id {
+                    self.execute_mouse_action(MouseClickAction::DeleteClip, cid);
+                }
+                return;
+            }
+            if matches_kb(kb_queue) {
+                if let Some(cid) = self.selected_id {
+                    self.execute_mouse_action(MouseClickAction::AddToQueue, cid);
+                }
+                return;
+            }
+            if matches_kb(kb_ocr) {
+                if let Some(cid) = self.selected_id {
+                    let txt = self.ctrl.extract_clip_ocr_text(cid);
+                    if !txt.is_empty() {
+                        self.show_toast(format!("OCR extracted {} chars & copied.", txt.len()), false);
+                    }
+                }
+                return;
+            }
+            if matches_kb(kb_new_group) {
+                self.open_new_group_dialog();
+                return;
+            }
+        }
+        if matches_kb(kb_search) && (ctrl || alt || !self.search_focused) {
+            self.enter_search_focus();
+            return;
+        }
+        if matches_kb(kb_settings) && (ctrl || alt || !self.search_focused) {
+            self.open_settings(0);
+            return;
+        }
+
+        // Fallback Enter when user cleared kb_paste stays safe (no-op if disabled)
         match vk {
             0x26 | 0x28 => {
                 // Up / Down arrows navigate clip list smoothly even while typing in SearchBox!
@@ -2410,25 +2539,14 @@ impl MainWindowState {
                 }
                 self.refresh_list();
             }
-            0x46 if ctrl => {
-                self.enter_search_focus();
-            }
             0x56 if ctrl && self.search_focused => {
                 let pasted = ditto_core::clipboard::ClipboardEngine::read_current_clipboard_text();
                 self.search_text.push_str(pasted.lines().next().unwrap_or(""));
                 self.refresh_list();
             }
-            0x5A if ctrl && !self.search_focused => {
-                if self.ctrl.undo_last_delete() {
-                    self.refresh_list();
-                    self.show_toast("Clip restored.", false);
-                }
-            }
-            0xBC if ctrl => self.open_settings(0),
-            0x2E if !self.search_focused => {
-                if let Some(cid) = self.selected_id {
-                    self.execute_mouse_action(MouseClickAction::DeleteClip, cid);
-                }
+            0x5A if ctrl && !self.search_focused && self.ctrl.undo_last_delete() => {
+                self.refresh_list();
+                self.show_toast("Clip restored.", false);
             }
             _ => {}
         }
@@ -2723,6 +2841,22 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 if wparam.0 == 1 {
                     st.refresh_theme();
                     st.sync_outside_click_hook();
+                    let settings_open = st
+                        .settings_hwnd_slot
+                        .lock()
+                        .unwrap()
+                        .is_some_and(|raw| IsWindow(HWND(raw as *mut _)).as_bool());
+                    if !settings_open {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
                 }
                 st.refresh_list();
                 return LRESULT(0);

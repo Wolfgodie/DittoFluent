@@ -108,7 +108,7 @@ pub fn winhttp_get_string(url: &str, accept: &str) -> Result<String, String> {
         return Err("Refusing non-HTTPS URL.".into());
     }
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0.1");
+        let ua = to_wide_null(&format!("DittoFluent/{}", APP_VERSION));
         let h_sess = WinHttpOpen(
             PCWSTR(ua.as_ptr()),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -214,7 +214,7 @@ fn winhttp_head_content_length(url: &str) -> (u64, bool) {
         return (0, false);
     }
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0.1");
+        let ua = to_wide_null(&format!("DittoFluent/{}", APP_VERSION));
         let h_sess = WinHttpOpen(PCWSTR(ua.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if h_sess.is_null() {
             return (0, false);
@@ -529,17 +529,27 @@ impl MultiSegmentDownloader {
                 return;
             }
         }
-        if requires_digest(&file_name)
-            && (expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            let error = DownloadProgress {
-                state: DownloadState::Error,
-                status_text: "Missing or invalid SHA-256. Download blocked.".into(),
-                ..Default::default()
-            };
-            *self.progress.lock().unwrap() = error.clone();
-            on_update(error);
-            return;
+        if requires_digest(&file_name) {
+            if !is_trusted_github_release_url(&url) {
+                let error = DownloadProgress {
+                    state: DownloadState::Error,
+                    status_text: "Download blocked: untrusted release URL.".into(),
+                    ..Default::default()
+                };
+                *self.progress.lock().unwrap() = error.clone();
+                on_update(error);
+                return;
+            }
+            if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let error = DownloadProgress {
+                    state: DownloadState::Error,
+                    status_text: "Missing or invalid SHA-256. Download blocked.".into(),
+                    ..Default::default()
+                };
+                *self.progress.lock().unwrap() = error.clone();
+                on_update(error);
+                return;
+            }
         }
         self.cancelled.store(false, Ordering::SeqCst);
         self.paused.store(false, Ordering::SeqCst);
@@ -755,7 +765,7 @@ fn download_range_segment(
     file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
 
     unsafe {
-        let ua = to_wide_null("DittoFluent/2.0.1");
+        let ua = to_wide_null(&format!("DittoFluent/{}", APP_VERSION));
         let h_sess = WinHttpOpen(PCWSTR(ua.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
         if h_sess.is_null() {
             return Err("WinHttpOpen failed".into());
@@ -885,4 +895,367 @@ fn block_unverified_executables_before_network_access() {
     assert!(!digest_matches(&file, hash));
     let valid = format!("sha256:{}", "b".repeat(64));
     assert!(asset_digest(&serde_json::json!({"digest": valid})).is_some());
+}
+
+pub const APP_UNINSTALL_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{8E9E4E4B-5C12-4A42-9A56-D1770F10E972}_is1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallScope {
+    PerUser,
+    PerMachine,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledAppInfo {
+    pub scope: InstallScope,
+    pub install_location: PathBuf,
+    pub display_version: String,
+    pub display_name: String,
+}
+
+fn read_reg_sz(root: windows::Win32::System::Registry::HKEY, subkey: &str, value: &str, wow64_64: bool) -> Option<String> {
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, KEY_READ, KEY_WOW64_64KEY};
+    let wsub = to_wide_null(subkey);
+    let wval = to_wide_null(value);
+    let mut hkey = HKEY::default();
+    let access = if wow64_64 { KEY_READ | KEY_WOW64_64KEY } else { KEY_READ };
+    unsafe {
+        if RegOpenKeyExW(root, PCWSTR(wsub.as_ptr()), 0, access, &mut hkey).is_err() {
+            return None;
+        }
+        let mut sz = 0u32;
+        if RegQueryValueExW(hkey, PCWSTR(wval.as_ptr()), None, None, None, Some(&mut sz)).is_err() || sz < 2 {
+            let _ = RegCloseKey(hkey);
+            return None;
+        }
+        let mut buf = vec![0u16; (sz as usize).div_ceil(2)];
+        let ok = RegQueryValueExW(
+            hkey,
+            PCWSTR(wval.as_ptr()),
+            None,
+            None,
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut sz),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok {
+            return None;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..len]))
+    }
+}
+
+pub fn detect_installed_app_info() -> Option<InstalledAppInfo> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let candidates = [
+        (HKEY_CURRENT_USER, InstallScope::PerUser, false),
+        (HKEY_LOCAL_MACHINE, InstallScope::PerMachine, true),
+    ];
+    for (hive, scope, wow64) in candidates {
+        if let Some(loc) = read_reg_sz(hive, APP_UNINSTALL_KEY, "InstallLocation", wow64) {
+            let trimmed = loc.trim().trim_end_matches(['\\', '/']);
+            if !trimmed.is_empty() {
+                return Some(InstalledAppInfo {
+                    scope,
+                    install_location: PathBuf::from(trimmed),
+                    display_version: read_reg_sz(hive, APP_UNINSTALL_KEY, "DisplayVersion", wow64).unwrap_or_default(),
+                    display_name: read_reg_sz(hive, APP_UNINSTALL_KEY, "DisplayName", wow64).unwrap_or_default(),
+                });
+            }
+        }
+    }
+    None
+}
+
+pub fn is_trusted_github_release_url(url: &str) -> bool {
+    let Some(parsed) = crack_url(url) else {
+        return false;
+    };
+    if !parsed.https {
+        return false;
+    }
+    let host = parsed.host.to_ascii_lowercase();
+    if host.contains('@') || host.is_empty() {
+        return false;
+    }
+    let path_lower = parsed.path.to_ascii_lowercase();
+    if host == "github.com" {
+        let prefix = format!(
+            "/{}/{}/releases/download/",
+            APP_REPO_OWNER.to_ascii_lowercase(),
+            APP_REPO_NAME.to_ascii_lowercase()
+        );
+        return path_lower.starts_with(&prefix);
+    }
+    matches!(
+        host.as_str(),
+        "objects.githubusercontent.com" | "release-assets.githubusercontent.com"
+    )
+}
+
+pub fn quote_win_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"', '\n', '\r']) {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut bs = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            bs += 1;
+        } else if ch == '"' {
+            for _ in 0..(bs * 2 + 1) {
+                out.push('\\');
+            }
+            bs = 0;
+            out.push('"');
+        } else {
+            for _ in 0..bs {
+                out.push('\\');
+            }
+            bs = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(bs * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+pub fn verify_no_reparse_ancestors(path: &Path) -> Result<(), String> {
+    use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_REPARSE_POINT, INVALID_FILE_ATTRIBUTES};
+    for ancestor in path.ancestors() {
+        let s = ancestor.to_string_lossy();
+        if s.is_empty() {
+            continue;
+        }
+        let w = to_wide_null(&s);
+        let attrs = unsafe { GetFileAttributesW(PCWSTR(w.as_ptr())) };
+        if attrs == INVALID_FILE_ATTRIBUTES {
+            return Err(format!("Path could not be verified: {}", s));
+        }
+        if attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+            return Err(format!("Refusing path containing symlink or junction: {}", s));
+        }
+    }
+    Ok(())
+}
+
+pub struct VerifiedInstallerLaunch {
+    pub process: windows::Win32::Foundation::HANDLE,
+    /// Kept open (read-only, deny-write/delete) to prevent TOCTOU tampering while installer runs.
+    pub pinned_file: windows::Win32::Foundation::HANDLE,
+}
+
+unsafe impl Send for VerifiedInstallerLaunch {}
+
+pub fn build_installer_args(
+    scope: InstallScope,
+    install_dir: Option<&Path>,
+    log_path: Option<&Path>,
+) -> Vec<String> {
+    let mut args = vec![
+        "/VERYSILENT".into(),
+        "/SUPPRESSMSGBOXES".into(),
+        "/NORESTART".into(),
+        "/CLOSEAPPLICATIONS".into(),
+        match scope {
+            InstallScope::PerUser => "/CURRENTUSER".into(),
+            InstallScope::PerMachine => "/ALLUSERS".into(),
+        },
+    ];
+    if let Some(dir) = install_dir {
+        let s = dir.to_string_lossy().trim_end_matches(['\\', '/']).to_string();
+        if !s.is_empty() {
+            args.push(quote_win_arg(&format!("/DIR={}", s)));
+        }
+    }
+    if let Some(log) = log_path {
+        let s = log.to_string_lossy().to_string();
+        if !s.is_empty() {
+            args.push(quote_win_arg(&format!("/LOG={}", s)));
+        }
+    }
+    args
+}
+
+pub fn open_and_verify_pinned_installer(
+    installer_path: &Path,
+    expected_sha256: &str,
+) -> Result<windows::Win32::Foundation::HANDLE, String> {
+    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, ReadFile, BY_HANDLE_FILE_INFORMATION,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING,
+    };
+
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Missing or invalid installer SHA-256 checksum.".into());
+    }
+    verify_no_reparse_ancestors(installer_path)?;
+
+    let wfile = to_wide_null(&installer_path.to_string_lossy());
+    // FILE_SHARE_READ denies write & delete from any other process while we verify and launch.
+    let hfile = unsafe {
+        CreateFileW(
+            PCWSTR(wfile.as_ptr()),
+            FILE_GENERIC_READ.0,
+            FILE_SHARE_READ,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .map_err(|_| "Could not exclusively lock installer file for verification.".to_string())?;
+    if hfile == INVALID_HANDLE_VALUE || hfile.is_invalid() {
+        return Err("Could not open verified installer file.".into());
+    }
+
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    if unsafe { GetFileInformationByHandle(hfile, &mut info) }.is_err()
+        || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY.0 | FILE_ATTRIBUTE_REPARSE_POINT.0)) != 0
+    {
+        unsafe { let _ = CloseHandle(hfile); }
+        return Err("Refusing to run non-regular or symlinked installer file.".into());
+    }
+
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut header = [0u8; 2];
+    let mut header_len = 0usize;
+    loop {
+        let mut read = 0u32;
+        if unsafe { ReadFile(hfile, Some(&mut buf), Some(&mut read), None) }.is_err() {
+            unsafe { let _ = CloseHandle(hfile); }
+            return Err("Failed reading locked installer for SHA-256 verification.".into());
+        }
+        if read == 0 {
+            break;
+        }
+        if header_len < 2 {
+            let take = (2 - header_len).min(read as usize);
+            header[header_len..header_len + take].copy_from_slice(&buf[..take]);
+            header_len += take;
+        }
+        hasher.update(&buf[..read as usize]);
+    }
+    if header_len < 2 || &header != b"MZ" {
+        unsafe { let _ = CloseHandle(hfile); }
+        return Err("Installer is not a valid Windows executable.".into());
+    }
+    let actual: String = hasher.finalize().iter().map(|b| format!("{:02X}", b)).collect();
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        unsafe { let _ = CloseHandle(hfile); }
+        return Err("Installer failed final SHA-256 verification before launch.".into());
+    }
+    Ok(hfile)
+}
+
+pub fn launch_verified_installer(
+    owner: windows::Win32::Foundation::HWND,
+    installer_path: &Path,
+    expected_sha256: &str,
+    scope: InstallScope,
+    install_dir: Option<&Path>,
+) -> Result<VerifiedInstallerLaunch, String> {
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_CANCELLED};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SW_SHOWNORMAL};
+
+    let pinned_file = open_and_verify_pinned_installer(installer_path, expected_sha256)?;
+
+    let log_path = installer_path.parent().map(|p| p.join("update-install.log"));
+    let args = build_installer_args(scope, install_dir, log_path.as_deref()).join(" ");
+    let wverb = to_wide_null("open");
+    let wfile = to_wide_null(&installer_path.to_string_lossy());
+    let wargs = to_wide_null(&args);
+    let safe_owner = unsafe {
+        if IsWindow(owner).as_bool() { owner } else { windows::Win32::Foundation::HWND::default() }
+    };
+    let mut sei = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        hwnd: safe_owner,
+        lpVerb: PCWSTR(wverb.as_ptr()),
+        lpFile: PCWSTR(wfile.as_ptr()),
+        lpParameters: PCWSTR(wargs.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    let ok = unsafe { ShellExecuteExW(&mut sei) };
+    if ok.is_err() {
+        let err = unsafe { GetLastError() };
+        unsafe { let _ = CloseHandle(pinned_file); }
+        if err == ERROR_CANCELLED {
+            return Err("Update cancelled — your current version is unchanged.".into());
+        }
+        return Err(format!("Could not launch verified installer (Win32 error {}).", err.0));
+    }
+    if sei.hProcess.is_invalid() || sei.hProcess.0.is_null() {
+        unsafe { let _ = CloseHandle(pinned_file); }
+        return Err("Installer launch could not be verified (no process handle returned).".into());
+    }
+    Ok(VerifiedInstallerLaunch {
+        process: sei.hProcess,
+        pinned_file,
+    })
+}
+
+#[test]
+fn installer_args_preserve_scope_and_unicode_spaces_dir() {
+    let custom = Path::new(r"D:\Apps Custom\DittoFluent Café");
+    let args = build_installer_args(InstallScope::PerUser, Some(custom), None);
+    assert!(args.contains(&"/VERYSILENT".to_string()));
+    assert!(args.contains(&"/SUPPRESSMSGBOXES".to_string()));
+    assert!(args.contains(&"/NORESTART".to_string()));
+    assert!(args.contains(&"/CLOSEAPPLICATIONS".to_string()));
+    assert!(args.contains(&"/CURRENTUSER".to_string()));
+    assert!(args.contains(&r#""/DIR=D:\Apps Custom\DittoFluent Café""#.to_string()));
+
+    let machine = build_installer_args(InstallScope::PerMachine, Some(Path::new(r"C:\Program Files\DittoFluent\")), None);
+    assert!(machine.contains(&"/ALLUSERS".to_string()));
+    assert!(machine.contains(&r#""/DIR=C:\Program Files\DittoFluent""#.to_string()));
+}
+
+#[test]
+fn release_url_allowlist_and_quoting() {
+    assert!(is_trusted_github_release_url(
+        "https://github.com/Wolfgodie/DittoFluent/releases/download/v2.0.2/DittoFluent-Setup-v2.0.2-win-x64.exe"
+    ));
+    assert!(is_trusted_github_release_url(
+        "https://objects.githubusercontent.com/github-production-release-asset/123"
+    ));
+    assert!(!is_trusted_github_release_url(
+        "http://github.com/Wolfgodie/DittoFluent/releases/download/v2.0.2/a.exe"
+    ));
+    assert!(!is_trusted_github_release_url(
+        "https://evil.example.com/Wolfgodie/DittoFluent/releases/download/v2.0.2/a.exe"
+    ));
+    assert!(!is_trusted_github_release_url(
+        "https://github.com/OtherUser/OtherRepo/releases/download/v1.0/a.exe"
+    ));
+    assert_eq!(quote_win_arg(r"C:\Program Files\App\"), r#""C:\Program Files\App\\""#);
+    assert_eq!(quote_win_arg("/VERYSILENT"), "/VERYSILENT");
+}
+
+#[test]
+fn pinned_installer_blocks_write_while_handle_is_held() {
+    use windows::Win32::Foundation::CloseHandle;
+    let path = std::env::temp_dir().join(format!("ditto-pin-{}.exe", std::process::id()));
+    let payload = b"MZsynthetic-test-payload";
+    std::fs::write(&path, payload).unwrap();
+    let hash = compute_file_sha256(&path).unwrap();
+    let handle = open_and_verify_pinned_installer(&path, &hash).unwrap();
+    // Write/truncate must be denied while pinned read-only handle is open
+    assert!(OpenOptions::new().write(true).open(&path).is_err());
+    unsafe { let _ = CloseHandle(handle); }
+    // Once released, cleanup succeeds
+    std::fs::remove_file(&path).unwrap();
 }

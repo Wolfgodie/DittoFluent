@@ -20,6 +20,7 @@ pub struct SettingsManager {
     portable: bool,
     settings: AppSettings,
     preserved_sync_pass_enc: String,
+    extra_keys: Vec<(String, String)>,
 }
 
 fn escape_ini_value(s: &str) -> String {
@@ -35,7 +36,15 @@ fn escape_ini_value(s: &str) -> String {
     out
 }
 
+fn is_drive_path_raw(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' && !s.contains("\\\\")
+}
+
 fn unescape_ini_value(s: &str) -> String {
+    if is_drive_path_raw(s) {
+        return s.to_string();
+    }
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(ch) = chars.next() {
@@ -109,6 +118,7 @@ impl SettingsManager {
             portable,
             settings: AppSettings::default(),
             preserved_sync_pass_enc: String::new(),
+            extra_keys: Vec::new(),
         };
         mgr.detect_classic_ditto_db();
         mgr
@@ -121,6 +131,7 @@ impl SettingsManager {
             portable: true,
             settings: AppSettings::default(),
             preserved_sync_pass_enc: String::new(),
+            extra_keys: Vec::new(),
         }
     }
 
@@ -138,6 +149,28 @@ impl SettingsManager {
 
     pub fn settings_path(&self) -> PathBuf {
         self.data_dir.join("settings.ini")
+    }
+
+    pub fn ai_location_pointer_path(&self) -> PathBuf {
+        self.data_dir.join("ai-location.txt")
+    }
+
+    /// Minimal independent pointer so resetting settings.ini while keeping AI models
+    /// still allows DittoFluent to rediscover the custom AI storage directory.
+    pub fn persist_ai_location_pointer(&self, path: &str) {
+        let p = self.ai_location_pointer_path();
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            let _ = fs::remove_file(&p);
+        } else {
+            let _ = atomic_write_file(&p, trimmed.as_bytes());
+        }
+    }
+
+    pub fn read_ai_location_pointer(&self) -> Option<String> {
+        let raw = fs::read_to_string(self.ai_location_pointer_path()).ok()?;
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     pub fn backups_dir(&self) -> PathBuf {
@@ -166,10 +199,20 @@ impl SettingsManager {
     pub fn load(&mut self) {
         let path = self.settings_path();
         let Ok(content) = fs::read_to_string(&path) else {
+            // On fresh first launch (no settings.ini yet), seed launch_at_startup from
+            // HKCU\Run if the installer already registered our exact executable path.
+            if Self::has_matching_run_entry() {
+                self.settings.launch_at_startup = true;
+            }
+            if let Some(ai_ptr) = self.read_ai_location_pointer() {
+                self.settings.ai_storage_path = ai_ptr;
+            }
             self.save();
             return;
         };
 
+        self.extra_keys.clear();
+        let mut ditto_db_seen = false;
         for raw_line in content.lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -291,8 +334,26 @@ impl SettingsManager {
                 "aiIdleUnloadSeconds" => s.ai_idle_unload_seconds = as_i32(75).clamp(30, 300),
                 "aiStoragePath" => s.ai_storage_path = unescape_ini_value(val),
                 "customGgufPath" => s.custom_gguf_path = unescape_ini_value(val),
-                "dittoSourceDbPath" if !val.is_empty() => s.ditto_source_db_path = unescape_ini_value(val),
-                _ => {}
+                "dittoSourceDbPath" => {
+                    ditto_db_seen = true;
+                    s.ditto_source_db_path = unescape_ini_value(val);
+                }
+                "settingsVersion" => {}
+                other => {
+                    if let Some(existing) = self.extra_keys.iter_mut().find(|(k, _)| k == other) {
+                        existing.1 = val.to_string();
+                    } else {
+                        self.extra_keys.push((other.to_string(), val.to_string()));
+                    }
+                }
+            }
+        }
+        if !ditto_db_seen {
+            self.detect_classic_ditto_db();
+        }
+        if self.settings.ai_storage_path.trim().is_empty() {
+            if let Some(ai_ptr) = self.read_ai_location_pointer() {
+                self.settings.ai_storage_path = ai_ptr;
             }
         }
     }
@@ -400,6 +461,12 @@ impl SettingsManager {
             out.push_str(&v);
             out.push('\n');
         }
+        for (k, v) in &self.extra_keys {
+            out.push_str(k);
+            out.push('=');
+            out.push_str(v);
+            out.push('\n');
+        }
         let _ = atomic_write_file(&self.settings_path(), out.as_bytes());
     }
 
@@ -455,6 +522,12 @@ impl SettingsManager {
 
     pub fn reset_shortcuts_to_defaults(&mut self) {
         let d = AppSettings::default();
+        self.settings.hotkey_modifiers = d.hotkey_modifiers;
+        self.settings.hotkey_vk = d.hotkey_vk;
+        self.settings.plain_paste_modifiers = d.plain_paste_modifiers;
+        self.settings.plain_paste_vk = d.plain_paste_vk;
+        self.settings.queue_paste_modifiers = d.queue_paste_modifiers;
+        self.settings.queue_paste_vk = d.queue_paste_vk;
         self.settings.left_click_action = d.left_click_action;
         self.settings.double_click_action = d.double_click_action;
         self.settings.middle_click_action = d.middle_click_action;
@@ -470,6 +543,117 @@ impl SettingsManager {
         self.settings.kb_add_to_queue = d.kb_add_to_queue;
         self.settings.kb_ocr_image = d.kb_ocr_image;
         self.settings.kb_new_group = d.kb_new_group;
+    }
+
+    pub fn format_keybinding(kb: KeyBinding) -> String {
+        Self::format_hotkey_display(kb.mods, kb.vk)
+    }
+
+    pub fn is_modifier_vk(vk: u32) -> bool {
+        matches!(vk, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+    }
+
+    pub fn is_reserved_os_hotkey(mods: u32, vk: u32) -> bool {
+        if vk == 0 {
+            return false;
+        }
+        let ctrl = mods & MOD_CONTROL != 0;
+        let alt = mods & MOD_ALT != 0;
+        let shift = mods & MOD_SHIFT != 0;
+        let win = mods & MOD_WIN != 0;
+        // Core Windows system shortcuts that must never be stolen
+        if win && matches!(vk, 0x4C | 0x44 | 0x45 | 0x52 | 0x56 | 0x58 | 0x09) {
+            return true;
+        }
+        if alt && matches!(vk, 0x09 | 0x73) && !ctrl {
+            // Alt+Tab, Alt+F4
+            return true;
+        }
+        if ctrl && alt && vk == 0x2E {
+            // Ctrl+Alt+Del
+            return true;
+        }
+        if ctrl && shift && vk == 0x1B {
+            // Ctrl+Shift+Esc (Task Manager)
+            return true;
+        }
+        if ctrl && !alt && !shift && !win && vk == 0x1B {
+            // Ctrl+Esc (Start Menu)
+            return true;
+        }
+        false
+    }
+
+    pub fn validate_global_hotkey(label: &str, kb: KeyBinding) -> Result<(), String> {
+        if kb.vk == 0 {
+            return Ok(());
+        }
+        if Self::is_modifier_vk(kb.vk) {
+            return Err(format!("{label}: press a non-modifier key with your modifiers."));
+        }
+        let is_fn = (0x70..=0x7B).contains(&kb.vk);
+        if kb.mods == 0 && !is_fn {
+            return Err(format!(
+                "{label}: global hotkey must include Ctrl, Alt, Shift, or Win (unless F1–F12)."
+            ));
+        }
+        if Self::is_reserved_os_hotkey(kb.mods, kb.vk) {
+            return Err(format!(
+                "{label}: {} is reserved by Windows.",
+                Self::format_keybinding(kb)
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn validate_shortcuts(
+        globals: &[(&str, KeyBinding)],
+        inapp: &[(&str, KeyBinding)],
+    ) -> Result<(), String> {
+        for (i, (label, kb)) in globals.iter().enumerate() {
+            Self::validate_global_hotkey(label, *kb)?;
+            if kb.vk == 0 {
+                continue;
+            }
+            for (other_label, other_kb) in &globals[i + 1..] {
+                if other_kb.vk != 0 && other_kb == kb {
+                    return Err(format!(
+                        "{} conflicts with {label} ({}).",
+                        other_label,
+                        Self::format_keybinding(*kb)
+                    ));
+                }
+            }
+        }
+        for (i, (label, kb)) in inapp.iter().enumerate() {
+            if kb.vk == 0 {
+                continue;
+            }
+            if Self::is_modifier_vk(kb.vk) {
+                return Err(format!("{label}: press a non-modifier key."));
+            }
+            if kb.mods == MOD_ALT && matches!(kb.vk, 0x30..=0x39) {
+                return Err(format!(
+                    "{label}: Alt+0..9 is reserved for Quick-Paste slots 1–10."
+                ));
+            }
+            if kb.mods == MOD_CONTROL && matches!(kb.vk, 0x41 | 0x43 | 0x56 | 0x58 | 0x5A) {
+                return Err(format!(
+                    "{label}: {} is reserved for text editing / undo.",
+                    Self::format_keybinding(*kb)
+                ));
+            }
+            for (other_label, other_kb) in &inapp[i + 1..] {
+                if other_kb.vk != 0 && other_kb == kb {
+                    return Err(format!(
+                        "{} conflicts with {label} ({}).",
+                        other_label,
+                        Self::format_keybinding(*kb)
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn format_hotkey_display(mods: u32, vk: u32) -> String {
@@ -566,6 +750,43 @@ impl SettingsManager {
                 }
                 let _ = RegCloseKey(hkey);
             }
+        }
+    }
+
+    pub fn has_matching_run_entry() -> bool {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let exe_lower = exe.to_string_lossy().to_ascii_lowercase();
+        let subkey = to_wide_null("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        let name = to_wide_null("DittoFluent");
+        unsafe {
+            let mut hkey = HKEY::default();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+                return false;
+            }
+            let mut sz = 0u32;
+            if RegQueryValueExW(hkey, PCWSTR(name.as_ptr()), None, None, None, Some(&mut sz)).is_err() || sz < 2 {
+                let _ = RegCloseKey(hkey);
+                return false;
+            }
+            let mut buf = vec![0u16; (sz as usize).div_ceil(2)];
+            let ok = RegQueryValueExW(
+                hkey,
+                PCWSTR(name.as_ptr()),
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut sz),
+            )
+            .is_ok();
+            let _ = RegCloseKey(hkey);
+            if !ok {
+                return false;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let val = String::from_utf16_lossy(&buf[..len]).to_ascii_lowercase();
+            val.contains(&exe_lower)
         }
     }
 
@@ -683,4 +904,114 @@ pub fn dpapi_unprotect_b64(b64: &str) -> String {
     dpapi_unprotect_bytes(&bytes)
         .and_then(|v| String::from_utf8(v).ok())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_preserve_unknown_keys_and_custom_paths_verbatim() {
+        let dir = std::env::temp_dir().join(format!("DittoSettingsPreserve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let ini = dir.join("settings.ini");
+        // Write custom values including Unicode/spaces, raw drive path with \n folder, and an unknown future key
+        let content = concat!(
+            "# DittoFluent Settings\n",
+            "aiStoragePath=D:\\My Models\\new_models Café\n",
+            "customGgufPath=D:\\My Models\\runtime\\model.gguf\n",
+            "dittoSourceDbPath=D:\\Custom Ditto\\Ditto.db\n",
+            "futureUnknownKey=preserve_me_42\n",
+            "hotkeyModifiers=3\n",
+            "hotkeyVk=79\n",
+        );
+        fs::write(&ini, content).unwrap();
+
+        let mut sm = SettingsManager::with_data_dir(dir.clone());
+        sm.load();
+        assert_eq!(sm.settings().ai_storage_path, r"D:\My Models\new_models Café");
+        assert_eq!(sm.settings().custom_gguf_path, r"D:\My Models\runtime\model.gguf");
+        assert_eq!(sm.settings().ditto_source_db_path, r"D:\Custom Ditto\Ditto.db");
+        assert_eq!(sm.settings().hotkey_modifiers, 3);
+        assert_eq!(sm.settings().hotkey_vk, 79);
+
+        sm.save();
+        let mut sm2 = SettingsManager::with_data_dir(dir.clone());
+        sm2.load();
+        assert_eq!(sm2.settings().ai_storage_path, r"D:\My Models\new_models Café");
+        assert_eq!(sm2.settings().custom_gguf_path, r"D:\My Models\runtime\model.gguf");
+        assert_eq!(sm2.settings().ditto_source_db_path, r"D:\Custom Ditto\Ditto.db");
+        assert_eq!(sm2.settings().hotkey_modifiers, 3);
+        assert_eq!(sm2.settings().hotkey_vk, 79);
+        let saved = fs::read_to_string(&ini).unwrap();
+        assert!(saved.contains("futureUnknownKey=preserve_me_42"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ai_location_pointer_survives_settings_ini_reset() {
+        let dir = std::env::temp_dir().join(format!("DittoAiPtr-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let custom = r"D:\Shared Models\DittoAI";
+        let sm = SettingsManager::with_data_dir(dir.clone());
+        sm.persist_ai_location_pointer(custom);
+        // Simulate uninstall removing settings.ini while keeping ai-location.txt
+        let _ = fs::remove_file(sm.settings_path());
+        let mut sm2 = SettingsManager::with_data_dir(dir.clone());
+        sm2.load();
+        assert_eq!(sm2.settings().ai_storage_path, custom);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn shortcut_validation_blocks_reserved_duplicates_and_modifier_only() {
+        let ok_globals = [
+            ("Open", KeyBinding { mods: MOD_CONTROL, vk: 0xC0 }),
+            ("Plain", KeyBinding { mods: MOD_CONTROL | MOD_SHIFT, vk: b'V' as u32 }),
+            ("Queue", KeyBinding { mods: MOD_CONTROL | MOD_ALT, vk: b'V' as u32 }),
+        ];
+        let ok_inapp = [
+            ("Paste", KeyBinding { mods: 0, vk: 0x0D }),
+            ("Delete", KeyBinding { mods: 0, vk: 0x2E }),
+            ("Disabled", KeyBinding { mods: 0, vk: 0 }),
+        ];
+        assert!(SettingsManager::validate_shortcuts(&ok_globals, &ok_inapp).is_ok());
+
+        // OS-reserved combo blocked
+        let win_v = [("Open", KeyBinding { mods: MOD_WIN, vk: b'V' as u32 })];
+        assert!(SettingsManager::validate_shortcuts(&win_v, &[]).is_err());
+        let alt_tab = [("Open", KeyBinding { mods: MOD_ALT, vk: 0x09 })];
+        assert!(SettingsManager::validate_shortcuts(&alt_tab, &[]).is_err());
+
+        // Bare non-Fn global hotkey blocked
+        let bare = [("Open", KeyBinding { mods: 0, vk: b'K' as u32 })];
+        assert!(SettingsManager::validate_shortcuts(&bare, &[]).is_err());
+        // Function key allowed globally
+        let fn_key = [("Open", KeyBinding { mods: 0, vk: 0x78 })];
+        assert!(SettingsManager::validate_shortcuts(&fn_key, &[]).is_ok());
+
+        // Modifier-only blocked
+        let mod_only = [("Open", KeyBinding { mods: MOD_CONTROL, vk: 0x11 })];
+        assert!(SettingsManager::validate_shortcuts(&mod_only, &[]).is_err());
+
+        // Duplicate global blocked
+        let dup_g = [
+            ("Open", KeyBinding { mods: MOD_CONTROL, vk: b'K' as u32 }),
+            ("Plain", KeyBinding { mods: MOD_CONTROL, vk: b'K' as u32 }),
+        ];
+        assert!(SettingsManager::validate_shortcuts(&dup_g, &[]).is_err());
+
+        // Duplicate in-app blocked
+        let dup_i = [
+            ("Pin", KeyBinding { mods: MOD_CONTROL, vk: b'P' as u32 }),
+            ("Edit", KeyBinding { mods: MOD_CONTROL, vk: b'P' as u32 }),
+        ];
+        assert!(SettingsManager::validate_shortcuts(&[], &dup_i).is_err());
+
+        // Alt+1..9 reserved for Quick-Paste slots
+        let quick = [("Pin", KeyBinding { mods: MOD_ALT, vk: b'1' as u32 })];
+        assert!(SettingsManager::validate_shortcuts(&[], &quick).is_err());
+    }
 }

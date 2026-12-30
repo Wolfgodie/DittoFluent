@@ -126,9 +126,15 @@ fn bounded_request<T>(
 
 impl LocalAiManager {
     pub fn new(db: Arc<Database>, settings: Arc<Mutex<SettingsManager>>) -> Self {
-        let root = Self::compute_root_dir(&settings.lock().unwrap());
-        let _ = fs::create_dir_all(root.join("runtime"));
-        let _ = fs::create_dir_all(root.join("models"));
+        let (root, is_custom) = {
+            let sm = settings.lock().unwrap();
+            let custom = !sm.settings().ai_storage_path.trim().is_empty();
+            (Self::compute_root_dir(&sm), custom)
+        };
+        if !is_custom || root.exists() || root.parent().is_some_and(Path::exists) {
+            let _ = fs::create_dir_all(root.join("runtime"));
+            let _ = fs::create_dir_all(root.join("models"));
+        }
         Self {
             db,
             settings,
@@ -149,6 +155,15 @@ impl LocalAiManager {
             return PathBuf::from(custom);
         }
         sm.data_dir().join("AI")
+    }
+
+    pub fn ai_root_available(&self) -> bool {
+        let custom = self.settings.lock().unwrap().settings().ai_storage_path.trim().to_string();
+        if custom.is_empty() {
+            return true;
+        }
+        let p = PathBuf::from(&custom);
+        p.exists() && p.is_dir()
     }
 
     pub fn ai_root_dir(&self) -> PathBuf {
@@ -217,7 +232,9 @@ impl LocalAiManager {
         self.shutdown_worker();
         {
             let mut sm = self.settings.lock().unwrap();
-            sm.settings_mut().ai_storage_path = new_dir.trim().to_string();
+            let trimmed = new_dir.trim().to_string();
+            sm.settings_mut().ai_storage_path = trimmed.clone();
+            sm.persist_ai_location_pointer(&trimmed);
             sm.save();
         }
         let new_root = self.ai_root_dir();
@@ -305,22 +322,29 @@ impl LocalAiManager {
         } else {
             "Not installed".into()
         };
+        let available = self.ai_root_available();
         let (running, backend) = {
             let w = self.worker.lock().unwrap();
             let alive = !w.process.is_invalid()
                 && unsafe { WaitForSingleObject(w.process, 0) == WAIT_TIMEOUT };
             (
                 alive,
-                if alive { w.last_backend.clone() } else { "Idle (0 MB AI RAM)".into() },
+                if !available {
+                    "Storage path unavailable (setting preserved)".into()
+                } else if alive {
+                    w.last_backend.clone()
+                } else {
+                    "Idle (0 MB AI RAM)".into()
+                },
             )
         };
         AiStatusSnapshot {
             worker_running: running,
-            has_llama_runtime: has_rt,
-            has_active_model: chat.is_some(),
+            has_llama_runtime: available && has_rt,
+            has_active_model: available && chat.is_some(),
             active_model_name: active_name,
             backend_label: backend,
-            disk_usage_mb: dir_size_mb(&self.ai_root_dir()),
+            disk_usage_mb: if available { dir_size_mb(&self.ai_root_dir()) } else { 0.0 },
         }
     }
 
@@ -538,28 +562,60 @@ impl LocalAiManager {
         self.shutdown_worker();
         self.db.clear_all_embeddings();
 
-        let worker_src = self.runtime_dir().join("DittoFluentAI.exe");
-        let tmp_worker = self.settings.lock().unwrap().data_dir().join("_worker_keep.exe");
-        let saved = worker_src.exists() && fs::copy(&worker_src, &tmp_worker).is_ok();
-
-        // Delete ONLY our managed runtime/ and models/ subdirectories — never remove_dir_all(root)!
-        let rt_dir = self.runtime_dir();
-        let models_dir = self.models_dir();
-        let _ = fs::remove_dir_all(&rt_dir);
-        let _ = fs::remove_dir_all(&models_dir);
-        let _ = fs::create_dir_all(&rt_dir);
-        let _ = fs::create_dir_all(&models_dir);
-        *self.downloader.lock().unwrap() = Arc::new(MultiSegmentDownloader::new(self.ai_root_dir()));
-
-        if saved {
-            let dst = rt_dir.join("DittoFluentAI.exe");
-            let _ = fs::copy(&tmp_worker, &dst);
-            let _ = fs::remove_file(&tmp_worker);
+        let root = self.ai_root_dir();
+        if crate::updater::verify_no_reparse_ancestors(&root).is_err() {
+            return Err("Refusing to remove AI files: storage path contains a symlink or junction.".into());
         }
+
+        // Delete ONLY concrete app-owned catalog models & pinned b13751 runtime files.
+        // Never call remove_dir_all on runtime/ or models/ so unrelated/custom files are never lost.
+        let rt_dir = self.runtime_dir();
+        let pinned_dir = self.pinned_dir();
+        let models_dir = self.models_dir();
+        let mut removed = 0usize;
+
+        let remove_if_regular = |p: &Path, count: &mut usize| {
+            if let Ok(meta) = fs::symlink_metadata(p) {
+                if !meta.file_type().is_symlink() && meta.is_file() && fs::remove_file(p).is_ok() {
+                    *count += 1;
+                }
+            }
+        };
+
+        for asset in Self::catalog() {
+            if !asset.is_runtime_zip {
+                remove_if_regular(&models_dir.join(asset.file_name), &mut removed);
+            }
+        }
+
+        let known_rt: &[&str] = &[
+            "llama-cli.exe", "llama.dll", "llama-common.dll", "llama-fit-params-impl.dll",
+            "llama-bench-impl.dll", "llama-quantize-impl.dll", "llama-batched-bench-impl.dll",
+            "llama-server-impl.dll", "llama-completion-impl.dll", "llama-cli-impl.dll",
+            "llama-perplexity-impl.dll", "mtmd.dll", "libomp.dll", "ggml.dll", "ggml-base.dll",
+            "ggml-rpc.dll", "ggml-vulkan.dll", "ggml-cpu-x64.dll", "ggml-cpu-sse42.dll",
+            "ggml-cpu-sandybridge.dll", "ggml-cpu-ivybridge.dll", "ggml-cpu-haswell.dll",
+            "ggml-cpu-piledriver.dll", "ggml-cpu-skylakex.dll", "ggml-cpu-cannonlake.dll",
+            "ggml-cpu-cascadelake.dll", "ggml-cpu-icelake.dll", "ggml-cpu-cooperlake.dll",
+            "ggml-cpu-alderlake.dll", "ggml-cpu-sapphirerapids.dll", "ggml-cpu-zen4.dll",
+        ];
+        for dir in [&rt_dir, &pinned_dir] {
+            if dir.is_dir() && crate::updater::verify_no_reparse_ancestors(dir).is_ok() {
+                for name in known_rt {
+                    remove_if_regular(&dir.join(name), &mut removed);
+                }
+            }
+        }
+        // Non-recursive remove_dir succeeds only if the directory is completely empty.
+        let _ = fs::remove_dir(&pinned_dir);
+        let _ = fs::remove_dir(&rt_dir);
+        let _ = fs::remove_dir(&models_dir);
+        *self.downloader.lock().unwrap() = Arc::new(MultiSegmentDownloader::new(root));
 
         let mut sm = self.settings.lock().unwrap();
         sm.settings_mut().enable_offline_ai = false;
         sm.save();
+        let _ = removed;
         Ok(())
     }
 
@@ -1290,6 +1346,55 @@ mod watchdog_tests {
         let (vector, name) = ai.compute_embedding("blue notebook");
         assert_eq!(name, "local-hash-128");
         assert_eq!(vector.len(), 128);
+    }
+
+    #[test]
+    fn unavailable_custom_ai_path_is_preserved_and_warned() {
+        let root = std::env::temp_dir().join(format!("DittoMissingAiPath-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let missing = root.join("disconnected_drive").join("AI");
+        let controller = crate::AppController::with_data_dir(root.clone()).unwrap();
+        {
+            let mut sm = controller.settings.lock().unwrap();
+            sm.settings_mut().ai_storage_path = missing.to_string_lossy().into_owned();
+            sm.save();
+        }
+        assert!(!controller.ai.ai_root_available());
+        let snap = controller.ai.status_snapshot();
+        assert!(snap.backend_label.contains("unavailable"));
+        // Setting must remain verbatim and never be silently cleared
+        assert_eq!(
+            controller.settings.lock().unwrap().settings().ai_storage_path,
+            missing.to_string_lossy().into_owned()
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_runtime_and_models_preserves_unrelated_files_in_custom_root() {
+        let root = std::env::temp_dir().join(format!("DittoSafeAiDel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let custom = root.join("custom_ai");
+        let models = custom.join("models");
+        let rt = custom.join("runtime");
+        fs::create_dir_all(&models).unwrap();
+        fs::create_dir_all(&rt).unwrap();
+        let catalog_model = models.join("qwen2.5-1.5b-instruct-q4_k_m.gguf");
+        let unrelated_model = models.join("my-personal-model.gguf");
+        let unrelated_note = rt.join("notes.txt");
+        fs::write(&catalog_model, b"dummy").unwrap();
+        fs::write(&unrelated_model, b"keep-me").unwrap();
+        fs::write(&unrelated_note, b"keep-note").unwrap();
+
+        let controller = crate::AppController::with_data_dir(root.join("data")).unwrap();
+        controller.settings.lock().unwrap().settings_mut().ai_storage_path = custom.to_string_lossy().into_owned();
+        controller.ai.delete_runtime_and_models().unwrap();
+
+        assert!(!catalog_model.exists());
+        assert_eq!(fs::read(&unrelated_model).unwrap(), b"keep-me");
+        assert_eq!(fs::read(&unrelated_note).unwrap(), b"keep-note");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

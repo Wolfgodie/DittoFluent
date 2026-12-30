@@ -9,7 +9,7 @@ fn main() {
         res.set_manifest(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="2.0.0.0" processorArchitecture="amd64" name="Wolfgodie.DittoFluent" type="win32"/>
+  <assemblyIdentity version="2.0.2.0" processorArchitecture="amd64" name="Wolfgodie.DittoFluent" type="win32"/>
   <description>DittoFluent Modern Clipboard Manager</description>
   <dependency>
     <dependentAssembly>

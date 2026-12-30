@@ -841,17 +841,20 @@ mod tests {
         let exported = fs::read_to_string(&export_path).unwrap();
         assert!(n_exp >= 1 && !exported.contains("Image 10 × 10"));
 
-        // 9. delete_runtime_and_models never deletes sibling files in ai_root_dir
+        // 9. delete_runtime_and_models deletes only concrete app-owned files (never unknown/sibling files)
         let ai_root = ctrl.ai.ai_root_dir();
         let sentinel = ai_root.join("keep_me_sentinel.txt");
         let _ = fs::create_dir_all(&ai_root);
         fs::write(&sentinel, "do not delete").unwrap();
-        let rt_junk = ctrl.ai.runtime_dir().join("junk.dll");
+        let rt_unknown = ctrl.ai.runtime_dir().join("junk.dll");
+        let rt_known = ctrl.ai.runtime_dir().join("llama.dll");
         let _ = fs::create_dir_all(ctrl.ai.runtime_dir());
-        fs::write(&rt_junk, "junk").unwrap();
+        fs::write(&rt_unknown, "unknown-keep").unwrap();
+        fs::write(&rt_known, "known-remove").unwrap();
         ctrl.ai.delete_runtime_and_models().unwrap();
         assert!(sentinel.exists());
-        assert!(!rt_junk.exists());
+        assert!(rt_unknown.exists());
+        assert!(!rt_known.exists());
 
         // 10. extract_sha256_for_asset prefers asset-matched line over earlier generic sha256 line
         let notes = "OtherFile-sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nDittoFluent-Setup-v2.0.1-win-x64.exe: deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";

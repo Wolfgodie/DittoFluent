@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const APP_NAME: &str = "DittoFluent";
-pub const APP_VERSION: &str = "2.0.1";
+pub const APP_VERSION: &str = "2.0.2";
 pub const APP_PUBLISHER: &str = "Wolfgodie";
 pub const APP_REPO_OWNER: &str = "Wolfgodie";
 pub const APP_REPO_NAME: &str = "DittoFluent";
